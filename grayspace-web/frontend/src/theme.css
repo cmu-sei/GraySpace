@@ -260,7 +260,7 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-app .leaflet-control-attribution { background: rgba(21, 27, 34, 0.8) !important; color: var(--gs-muted); }
 .gs-app .leaflet-control-attribution a { color: var(--gs-accent); }
 
-/* Form controls in the views, which set no colours of their own */
+/* Form controls in the views, which set no colors of their own */
 .gs-app input:not([type=checkbox]):not([type=radio]):not([type=range]), .gs-app select, .gs-app textarea {
   background-color: #0e1318; color: var(--gs-text); border-color: var(--gs-line);
 }
@@ -274,11 +274,11 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-app .tab-button { background: transparent; color: var(--gs-muted); border: 0; border-bottom: 2px solid transparent; }
 .gs-app .tab-button:hover { color: var(--gs-text); background: transparent; }
 .gs-app .tab-button.active { background: transparent; color: #fff; border-bottom-color: var(--gs-accent); }
-/* Buttons in the views that set no text colour; :where() keeps it below any class's own */
+/* Buttons in the views that set no text color; :where() keeps it below any class's own */
 :where(.gs-app) button { color: var(--gs-text); }
 
 /* The map's tiles, dark: OpenStreetMap's own, inverted with the hues turned back and toned down.
-   Only the tile pane: routers, links and enclave sites keep their colours. */
+   Only the tile pane: routers, links and enclave sites keep their colors. */
 .gs-app .leaflet-container { background: #0d1117; }
 .gs-app .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.55); }
 .gs-app .leaflet-bar a.leaflet-disabled { background: var(--gs-panel2); color: #4a5563; }

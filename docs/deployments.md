@@ -235,7 +235,7 @@ stays revoked, since a CA can't take a revocation back. An instance's runtime ac
 `POST /api/v1/instances/{id}/actions {"action": "reset"}` clears the link conditions actions set,
 brings up the links they took down, deletes the DNS records they added and starts stopped hosts.
 `POST /api/v1/reset/quick` and the `/api/v1/scenarios/changes`, `/scenarios/mutations/count` and
-`/scenarios/discard-changes` routes are deprecated in favour of `/changes`.
+`/scenarios/discard-changes` routes are deprecated in favor of `/changes`.
 
 ### Presets
 

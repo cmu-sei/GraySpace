@@ -416,7 +416,7 @@ class Actions(Api):
         self.ready()
         self.assertEqual(self.act("link.condition", "lum-chi:ntt-tok", latency_ms=1).json()["detail"]["code"], "UNKNOWN_LINK")
         self.assertEqual(self.act("link.condition", self.link(), latency_ms=-1).status_code, 422)
-        self.assertEqual(self.act("link.condition", self.link(), colour=1).status_code, 422)
+        self.assertEqual(self.act("link.condition", self.link(), color=1).status_code, 422)
 
     def test_dns_records(self):
         self.ready()

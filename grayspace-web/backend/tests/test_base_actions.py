@@ -77,7 +77,7 @@ class Actions(Base):
     def test_params_are_checked_as_the_routes_check_bodies(self):
         link = self.link()
         self.assertEqual(self.post("link.condition", link, latency_ms=-1).status_code, 422)
-        self.assertEqual(self.post("link.condition", link, colour=1).status_code, 422)
+        self.assertEqual(self.post("link.condition", link, color=1).status_code, 422)
         self.assertEqual(self.post("interface.zone", f"{ROUTER}:eth1", zone_id="z", vlan_tag=5000).status_code, 422)
         self.assertEqual(self.post("host.stop", "x").status_code, 422)
         self.assertEqual(self.post("dns.record.set", None, server="nope", zone="com", name="a", type="A", data="1.2.3.4").status_code, 404)

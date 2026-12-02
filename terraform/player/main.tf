@@ -2,7 +2,7 @@ locals {
   admin     = var.crucible_user_id == "" ? [] : [{ name = "Admin", role = "View Admin", permissions = [], applications = [for a in var.applications : a.name], user = var.crucible_user_id }]
   all_teams = concat([for t in var.teams : merge(t, { user = "" })], local.admin)
   # The provider (2.6+) matches inline team and application blocks by position against the view as
-  # the API returns it, by name: out of order, a plan "updates" each team into its neighbour
+  # the API returns it, by name: out of order, a plan "updates" each team into its neighbor
   # (swapping names, roles and members). So both go in name order.
   teams        = [for n in sort([for t in local.all_teams : t.name]) : one([for t in local.all_teams : t if t.name == n])]
   applications = [for n in sort([for a in var.applications : a.name]) : one([for a in var.applications : a if a.name == n])]
