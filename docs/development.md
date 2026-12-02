@@ -60,10 +60,11 @@ No Proxmox and no routers, but the application behaves as if a core were deploye
   ```bash
   curl -X POST localhost:9342/links/lum-seo:lum-tok/down     # both ends, OSPF and eBGP go down
   curl -X POST localhost:9342/routers/lum-chi/down           # the router stops reporting
+  curl -X POST localhost:9342/interfaces/lum-chi:eth1/down   # one end; its peer's interface stays up
   curl -X POST localhost:9342/reset                          # everything up (also a dashboard command)
   ```
 
-  Stopping a router in `dev` takes it down in the metrics too (the simulator follows the first deployment). Link states reach the UI within
+  Stopping a router in `dev`, or shutting down one of its interfaces in the Interfaces tab, takes it down in the metrics too (the simulator follows the first deployment). Link states reach the UI within
   about 10 seconds (5 s scrape, 5 s poll).
 
 The topology is `terraform/terraform.tfvars.json` if `task parse` made one, else the golden

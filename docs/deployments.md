@@ -86,7 +86,7 @@ see the deployment: it is missing from the list and its routes are 404. Each dep
 | Permission | What it allows | Who |
 |---|---|---|
 | `read` | Every `GET`, the topology and events websockets | members, owner |
-| `operate` | Consoles and desktops; instance actions (link conditions, DNS records, host stop and start); traffic shaping; interface zones; DNS and certificate changes; Reset changes (`POST /api/v1/changes/discard`); applying presets | members, owner |
+| `operate` | Consoles and desktops; instance actions (link conditions, DNS records, host stop and start); traffic shaping; interface zones; shutting down interfaces; DNS and certificate changes; Reset changes (`POST /api/v1/changes/discard`); applying presets | members, owner |
 | `build` | Deploy and configure the core; enclaves; creating and destroying instances; job cancel and retry; saving and deleting presets; images; core container power; restarting the worker | build members, owner |
 | `members:manage`, `delete` | Rename, members, where it runs (connection, node) and its Player view; destroy the core; remove the deployment | owner |
 
@@ -227,7 +227,7 @@ listed as `unmanaged` and left alone; a draft prefix that one of them uses is a 
 
 ### Reset changes
 
-Runtime changes (traffic shaping, interface zones, DNS domains and records,
+Runtime changes (traffic shaping, interface zones, backbone interfaces shut down, DNS domains and records,
 certificates issued and revoked) are tracked, with who made each and when.
 `GET /api/v1/changes` lists the ones since the active core preset; `POST /api/v1/changes/discard`
 (Reset changes, operate access) undoes them back to that preset. A certificate issued is revoked; one revoked
@@ -242,11 +242,12 @@ brings up the links they took down, deletes the DNS records they added and start
 A preset is a named set of runtime changes, applied after a reset (`services/presets.py`; the web
 UI's side is in docs/web-app.md, Presets). A preset belongs to a core version and is the
 server's: every deployment on the version sees it. It is a list of actions in the shape
-`POST /api/v1/core/actions` takes: `link.condition`, `interface.zone`, `dns.domain.create` and
-`dns.record.set`. Every change to the core is made by
+`POST /api/v1/core/actions` takes: `link.condition`, `interface.zone`, `interface.down` (target `hostname:interface`:
+one end of a backbone link, or a router's customer network, whose answer names the enclave instances it cuts off), `dns.domain.create` and `dns.record.set`. Every change to the core is made by
 `services/base_changes.py`: the web UI's routes (links, interface zones, DNS) turn their
 request into one of these actions, `POST /api/v1/core/actions` (operate access) takes one directly
-(`link.clear` too), and applying a preset replays them, so a preset does what the UI does.
+(`link.clear` and `interface.up` too; the Interfaces tab's port button uses it), and applying a preset replays them,
+so a preset does what the UI does.
 
 | Route | Access |
 |---|---|

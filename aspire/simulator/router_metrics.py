@@ -13,11 +13,13 @@ Everything is up unless taken down, here or by stopping a router in the web UI:
 
     POST /links/<r1:r2>/down | /up     both ends' interfaces, the OSPF adjacency and eBGP session
     POST /routers/<hostname>/down | /up    the router stops reporting; its neighbors see it down
+    POST /interfaces/<hostname:ethN>/down | /up    one end's interface: it reports down, the peer's
+                                        stays up, and the link's OSPF adjacency and eBGP session go down
     POST /reset                         everything up again
     GET  /                              what is down, as JSON
 
 STATE_FILE (JSON list of stopped hostnames), written by grayspace-web's simulated deployment
-(DEV_SIMULATE_DEPLOYMENT), also takes routers down.
+(DEV_SIMULATE_DEPLOYMENT), also takes routers down, and router interfaces (hostname:ethN entries).
 
     TFVARS=terraform/terraform.tfvars.json PORT=9342 python3 router_metrics.py
 """
@@ -61,6 +63,7 @@ class Network:
         self.state_file = Path(state_file) if state_file else None
         self.links_down = set()
         self.routers_down = set()
+        self.interfaces_down = set()  # (hostname, interface index)
         self.lock = threading.Lock()
         self.counters = {}
         self.last = time.monotonic()
@@ -94,9 +97,20 @@ class Network:
     def down_routers(self) -> set:
         return self.routers_down | (self.stopped() & set(self.routers))
 
-    def link_up(self, link_id: str, down_routers: set) -> bool:
+    def down_interfaces(self) -> set:
+        """(hostname, index): taken down here, or shut down in the web UI (hostname:ethN in the state file)."""
+        down = set(self.interfaces_down)
+        for entry in self.stopped():
+            hostname, _, iface = entry.partition(":")
+            if hostname in self.routers and re.fullmatch(r"eth\d+", iface):
+                down.add((hostname, int(iface[3:])))
+        return down
+
+    def link_up(self, link_id: str, down_routers: set, down_interfaces: set = frozenset()) -> bool:
+        """Up unless taken down, one of its routers is down, or one end's interface is."""
         link = self.links[link_id]
-        return link_id not in self.links_down and not any(h in down_routers for h, _, _ in link["ends"])
+        return (link_id not in self.links_down and not any(h in down_routers for h, _, _ in link["ends"])
+                and not any((h, idx) in down_interfaces for h, idx, _ in link["ends"]))
 
     def status(self) -> dict:
         with self.lock:
@@ -107,13 +121,14 @@ class Network:
                 "links_down": sorted(self.links_down),
                 "routers_down": sorted(down),
                 "routers_stopped_in_ui": sorted(self.stopped() & set(self.routers)),
+                "interfaces_down": sorted(f"{h}:eth{i}" for h, i in self.down_interfaces()),
             }
 
     # --- metrics ---
 
     def frr(self) -> str:
         with self.lock:
-            down = self.down_routers()
+            down, down_ifaces = self.down_routers(), self.down_interfaces()
             lines = [
                 "# HELP frr_bgp_peer_state State of the BGP peer (0 = down, 1 = up, 2 = shutdown).",
                 "# TYPE frr_bgp_peer_state gauge",
@@ -127,7 +142,7 @@ class Network:
                     if up and n.get("type") != "INTERNAL_LINK":
                         # An eBGP session runs over the link between the two routers.
                         link_id = self.canonical(f"{hostname}:{peer}")
-                        up = link_id is None or self.link_up(link_id, down)
+                        up = link_id is None or self.link_up(link_id, down, down_ifaces)
                     lines.append(
                         f'frr_bgp_peer_state{{instance="{hostname}",peer="{n["ip"]}",peer_as="{n.get("asn")}",'
                         f'vrf="default",afi="ipv4",safi="unicast"}} {1 if up else 0}'
@@ -139,7 +154,7 @@ class Network:
             for link_id, link in self.links.items():
                 if link["ospf_area"] is None:
                     continue
-                up = self.link_up(link_id, down)
+                up = self.link_up(link_id, down, down_ifaces)
                 for (h, idx, _), (peer, _, peer_iface) in (link["ends"], link["ends"][::-1]):
                     if h in down:
                         continue
@@ -156,7 +171,7 @@ class Network:
 
     def node(self) -> str:
         with self.lock:
-            down = self.down_routers()
+            down, down_ifaces = self.down_routers(), self.down_interfaces()
             now = time.monotonic()
             dt, self.last = now - self.last, now
             series = {name: [] for name in (
@@ -173,7 +188,8 @@ class Network:
                 devices = [(f"eth{i}", (hostname, i)) for i in range(len(interfaces))] + [(f"eth{len(interfaces)}", None), ("lo", None)]
                 for device, key in devices:
                     link_id = self.iface_link.get(key) if key else None
-                    up = link_id is None or self.link_up(link_id, down)
+                    # An interface shut down at one end leaves the peer's carrier up (a bridge, not a cable)
+                    up = (link_id is None or self.link_up(link_id, down)) and key not in down_ifaces
                     counter = self.counters.setdefault((hostname, device), [0.0, 0.0])
                     if up:
                         rate = self._rate(hostname, device)
@@ -216,11 +232,12 @@ def handler_for(network: Network):
                 self._send(404, {"detail": "not found"})
 
         def do_POST(self):
-            match = re.fullmatch(r"/(links|routers)/([^/]+)/(down|up)", self.path)
+            match = re.fullmatch(r"/(links|routers|interfaces)/([^/]+)/(down|up)", self.path)
             if self.path == "/reset":
                 with network.lock:
                     network.links_down.clear()
                     network.routers_down.clear()
+                    network.interfaces_down.clear()
                 return self._send(200, network.status())
             if not match:
                 return self._send(404, {"detail": "not found"})
@@ -231,6 +248,11 @@ def handler_for(network: Network):
                     if link_id is None:
                         return self._send(404, {"detail": f"no link {target}"})
                     (network.links_down.add if action == "down" else network.links_down.discard)(link_id)
+                elif kind == "interfaces":
+                    hostname, _, iface = target.partition(":")
+                    if hostname not in network.routers or not re.fullmatch(r"eth\d+", iface):
+                        return self._send(404, {"detail": f"no interface {target}"})
+                    (network.interfaces_down.add if action == "down" else network.interfaces_down.discard)((hostname, int(iface[3:])))
                 else:
                     if target not in network.routers:
                         return self._send(404, {"detail": f"no router {target}"})

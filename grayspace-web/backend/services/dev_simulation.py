@@ -5,7 +5,8 @@ deployed. In this mode the backend instead reports every guest of the tfvars, an
 live slice instances, as running containers. Start, stop and restart change that in memory, and
 the stopped hostnames are written to settings.dev_simulation_state_file, which the router-metrics
 simulator (aspire/simulator/router_metrics.py) reads, so a router stopped in the UI goes down on
-the map too. Nothing here is reachable over SSH, so DNS, CA, console and traffic views report
+the map too. A router interface shut down (the core's interface.down) is written there as well, as
+hostname:interface, and goes down in the simulator. Nothing here is reachable over SSH, so DNS, CA, console and traffic views report
 errors, and slice jobs are unavailable.
 
 Never enable it against a real deployment: the Aspire AppHost turns it on only in its simulated mode.
@@ -102,6 +103,20 @@ def set_running(hostname: str, running: bool) -> bool:
         (stopped.discard if running else stopped.add)(hostname)
         _save()
     logger.info(f"Simulated deployment: {hostname} {'started' if running else 'stopped'}")
+    return True
+
+
+def set_interface(hostname: str, interface: str, up: bool) -> bool:
+    """A router's interface up or down, as hostname:interface in the state file."""
+    from services.topology_service import topology_service
+
+    if hostname not in (topology_service.tfvars_data.get("routers") or {}):
+        return False
+    with _lock:
+        stopped = _load()
+        (stopped.discard if up else stopped.add)(f"{hostname}:{interface}")
+        _save()
+    logger.info(f"Simulated deployment: {hostname} {interface} {'up' if up else 'down'}")
     return True
 
 

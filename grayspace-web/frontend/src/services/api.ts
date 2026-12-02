@@ -198,6 +198,14 @@ class APIService {
     return this.fetchJSON<RouterLiveState>(`/api/v1/topology/router/${hostname}/state`);
   }
 
+  /** Shut down one end of a backbone link (interface.down), or bring it up: a core change, undone by Reset changes */
+  async setInterfaceAdminState(hostname: string, interfaceName: string, up: boolean): Promise<{ message: string; admin_down: boolean }> {
+    return this.fetchJSON('/api/v1/core/actions', {
+      method: 'POST',
+      body: JSON.stringify({ action: up ? 'interface.up' : 'interface.down', target: `${hostname}:${interfaceName}` }),
+    });
+  }
+
   async getRouterInterfaceStats(hostname: string): Promise<RouterInterfaceStats> {
     return this.fetchJSON<RouterInterfaceStats>(`/api/v1/topology/router/${hostname}/interface-stats`);
   }

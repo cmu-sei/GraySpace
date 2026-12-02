@@ -6,6 +6,7 @@ from services.network_service import network_service
 from services.proxmox_client import proxmox_client
 from models.presets import PresetAction
 from routers.base_actions import act
+from services import base_changes
 import logging
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,8 @@ def get_customer_interfaces(hostname: str):
 
     try:
         interfaces = network_service.get_customer_interfaces(hostname)
-        return interfaces
+        attached = base_changes.attached_instances(hostname)
+        return [i.model_copy(update={"attached_instances": attached}) for i in interfaces]
     except Exception as e:
         logger.error(f"Error getting customer interfaces for {hostname}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

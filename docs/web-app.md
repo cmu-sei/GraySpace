@@ -89,9 +89,12 @@ Lists all network interfaces on the router, split into two groups:
 
 **Backbone interfaces** connect to other routers. Each entry shows the peer router, interface names on both sides, link type, and operational state.
 
+With operate access, the port button next to the state shuts a backbone interface down (a port with a red X) or brings it up (a green arrow). It takes down this end of the link only (`ip link set <interface> down` on the router, the core's `interface.down`): the interface shows **ADMIN DOWN**, while the peer's shows up until its BGP hold timer and OSPF dead interval expire, as on real routers. It is a runtime change like a zone change: Reset changes brings the interface up, and a preset saved now includes it. A link held by an enclave instance can't be shut down here, and a link with an interface shut down can't be taken by an instance's link actions.
+
 **Customer interfaces** are ingress points for customer/stub networks. Each entry shows the interface name, IP address, customer CIDR, and current SDN zone assignment. Customer interfaces support:
 
 - **Zone changes** — Reassign the interface to a different SDN zone (simple or VLAN-backed). This is how you connect GraySpace networks to external infrastructure.
+- **Shutdown** — The same port button as on backbone interfaces (operate access). The customer network goes offline: BGP withdraws it, and the enclaves attached to the router (listed on the card as **Enclaves**) lose the simulated internet, with routed sites' BGP sessions dropping. With enclaves attached, a confirmation names those that will lose connectivity; with none, the interface goes down without asking.
 - **Traffic stats** — View live RX/TX byte counts and rates.
 
 ### Attached tab

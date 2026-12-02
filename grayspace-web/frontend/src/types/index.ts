@@ -112,6 +112,8 @@ export interface OSPFNeighborLiveState {
 export interface InterfaceLiveState {
   interface: string;
   state: "up" | "down" | "unknown";
+  /** Shut down from GraySpace (the core's interface.down), not just found down */
+  admin_down?: boolean;
 }
 
 export interface RouterLiveState {
@@ -220,6 +222,8 @@ export interface CustomerInterfaceInfo {
   zone: string | null;
   zone_type: string | null;
   vlan_tag: number | null;
+  /** Live enclave instances on this customer network */
+  attached_instances?: string[];
 }
 
 // Reset Types

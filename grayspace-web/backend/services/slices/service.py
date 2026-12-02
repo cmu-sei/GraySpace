@@ -22,15 +22,18 @@ def context() -> base.BaseContext:
 def taken(exclude: Optional[str] = None) -> plan.Taken:
     """What live instances other than `exclude` hold, and what the overlay holds: its DNS domains
     and link conditions, which a slice must not take over (C14)."""
+    from services.base_changes import interface_link
     from services.mutation_tracker import mutation_tracker
 
     links = base.links(tfvars())
+    # The overlay may have stored a link in either router order; an interface shut down holds its link too.
+    overlay_links = [k if k in links else ":".join(reversed(k.split(":", 1))) for k in mutation_tracker.traffic_configs]
+    overlay_links += [link for link in (interface_link(k, tfvars()) for k in mutation_tracker.interfaces_down) if link]
     return plan.Taken.from_instances(
         store.live_instances(),
         exclude=exclude,
         overlay_domains=[d.get("domain") for d in mutation_tracker.dns_domains],
-        # The overlay may have stored a link in either router order.
-        overlay_links=[k if k in links else ":".join(reversed(k.split(":", 1))) for k in mutation_tracker.traffic_configs],
+        overlay_links=overlay_links,
     )
 
 

@@ -1,7 +1,7 @@
 """Centralized mutation tracker for persisting runtime customizations.
 
 Tracks all user-driven changes (traffic shaping, DNS mutations,
-SDN zone changes, certificates issued and revoked) to an active_mutations.json file so they
+SDN zone changes, backbone interfaces shut down, certificates issued and revoked) to an active_mutations.json file so they
 survive backend restarts. Cleared when the user resets them (POST /api/v1/changes/discard, /clear).
 
 `preset` is the base preset last applied (services/presets.py), or None for the base as deployed.
@@ -28,6 +28,7 @@ class MutationTracker:
         self.dns_domains: List[dict] = []
         self.dns_records: List[dict] = []
         self.zone_changes: Dict[str, dict] = {}  # "hostname:interface" -> zone params
+        self.interfaces_down: List[str] = []  # "hostname:interface", backbone interfaces shut down
         self.certificates_issued: List[dict] = []  # {ca_hostname, domain, serial}
         self.certificates_revoked: List[dict] = []  # {ca_hostname, serial}: a CA can't take a revocation back
         self.changes: List[dict] = []  # {kind, key, summary, by, at}, oldest first
@@ -61,6 +62,7 @@ class MutationTracker:
             self.dns_domains = data.get("dns_domains", [])
             self.dns_records = data.get("dns_records", [])
             self.zone_changes = data.get("zone_changes", {})
+            self.interfaces_down = data.get("interfaces_down", [])
             self.certificates_issued = data.get("certificates_issued", [])
             self.certificates_revoked = data.get("certificates_revoked", [])
             # Client moves went with base clients (contract 1.18); a file from before keeps none
@@ -85,6 +87,7 @@ class MutationTracker:
                 "dns_domains": self.dns_domains,
                 "dns_records": self.dns_records,
                 "zone_changes": self.zone_changes,
+                "interfaces_down": self.interfaces_down,
                 "certificates_issued": self.certificates_issued,
                 "certificates_revoked": self.certificates_revoked,
                 "changes": self.changes,
@@ -107,6 +110,7 @@ class MutationTracker:
         self.dns_domains = []
         self.dns_records = []
         self.zone_changes = {}
+        self.interfaces_down = []
         self.certificates_issued = []
         self.certificates_revoked = []
         self.changes = []
@@ -147,6 +151,13 @@ class MutationTracker:
             logger.info(f"Dropped stale traffic config for '{link_id}'")
             changed = True
 
+        # Interfaces shut down: the router must exist
+        kept = [k for k in self.interfaces_down if k.split(":", 1)[0] in routers]
+        if kept != self.interfaces_down:
+            logger.info(f"Dropped stale interfaces down: {sorted(set(self.interfaces_down) - set(kept))}")
+            self.interfaces_down = kept
+            changed = True
+
         if changed:
             self.save()
 
@@ -162,7 +173,7 @@ class MutationTracker:
 
     def count(self) -> int:
         return (len(self.traffic_configs) + len(self.dns_domains) + len(self.dns_records)
-                + len(self.zone_changes) + len(self.certificates_issued) + len(self.certificates_revoked))
+                + len(self.zone_changes) + len(self.interfaces_down) + len(self.certificates_issued) + len(self.certificates_revoked))
 
     # --- Traffic shaping tracking ---
     def set_traffic_config(self, link_id: str, config: dict):
@@ -174,6 +185,17 @@ class MutationTracker:
     def remove_traffic_config(self, link_id: str):
         self.traffic_configs.pop(link_id, None)
         self._forget("traffic", link_id)
+        self.save()
+
+    # --- Backbone interfaces shut down ---
+    def set_interface_down(self, key: str, down: bool):
+        """key: hostname:interface. Brought back up, it's no change."""
+        if down and key not in self.interfaces_down:
+            self.interfaces_down.append(key)
+            self._note("interface_down", key, f"{key} shut down")
+        elif not down and key in self.interfaces_down:
+            self.interfaces_down.remove(key)
+            self._forget("interface_down", key)
         self.save()
 
     # --- DNS tracking ---
