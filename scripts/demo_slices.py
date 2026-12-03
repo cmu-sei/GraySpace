@@ -464,8 +464,8 @@ class Api:
                 return e.code, text
 
     def show(self, method, path, status):
-        colour = green if status < 300 else red
-        out(f"  {dim(method):<{14 if COLOR else 6}} {path:<52} {colour(status)}", 0.1)
+        color = green if status < 300 else red
+        out(f"  {dim(method):<{14 if COLOR else 6}} {path:<52} {color(status)}", 0.1)
 
 
 def probe(api):

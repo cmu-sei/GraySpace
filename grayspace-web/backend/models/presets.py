@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, computed_field
 PRESET_NAME = r"^[a-z0-9][a-z0-9-]{0,47}$"
 
 # The base's changes: what the web UI's map and DNS views make, and Reset changes undoes
-BASE_ACTIONS = ["link.condition", "interface.zone", "dns.domain.create", "dns.record.set"]
+BASE_ACTIONS = ["link.condition", "interface.zone", "interface.down", "dns.domain.create", "dns.record.set"]
 
 
 class PresetAction(BaseModel):

@@ -95,6 +95,31 @@ class Simulator(unittest.TestCase):
         self.assertEqual(self.post("/reset")["routers_down"], ["are-chi"])
         self.assertFalse([1 for n, lbl, _ in parse(self.get("/metrics/node")) if lbl.get("instance") == "are-chi"])
 
+    def test_one_interface_shut_down_in_the_ui(self):
+        """hostname:ethN in the state file (the core's interface.down): that end reports down, the
+        peer's interface stays up, and the link's OSPF adjacency goes down at both ends."""
+        link_id = self.link()
+        (h1, i1, _), (h2, i2, _) = self.server.network.links[link_id]["ends"]
+        self.state.write_text(json.dumps([f"{h1}:eth{i1}"]))
+        self.assertEqual(self.post("/reset")["interfaces_down"], [f"{h1}:eth{i1}"])
+        state = {(lbl["instance"], lbl["device"]): v for n, lbl, v in parse(self.get("/metrics/node")) if n == "node_network_up"}
+        self.assertEqual((state[(h1, f"eth{i1}")], state[(h2, f"eth{i2}")]), (0, 1))
+        ospf = {(lbl["instance"], lbl["iface"]): v for n, lbl, v in parse(self.get("/metrics/frr")) if n == "frr_ospf_neighbor_state"}
+        self.assertEqual((ospf[(h1, f"eth{i1}")], ospf[(h2, f"eth{i2}")]), (0, 0))
+        self.state.write_text(json.dumps([]))
+        self.post(f"/interfaces/{h2}:eth{i2}/down")
+        state = {(lbl["instance"], lbl["device"]): v for n, lbl, v in parse(self.get("/metrics/node")) if n == "node_network_up"}
+        self.assertEqual((state[(h1, f"eth{i1}")], state[(h2, f"eth{i2}")]), (1, 0))
+
+    def test_a_customer_interface_shut_down_in_the_ui(self):
+        linked = {(h, i) for link in self.server.network.links.values() for h, i, _ in link["ends"]}
+        hostname, idx = next((h, i) for h, r in self.tfvars["routers"].items() if r.get("customer_net")
+                             for i, f in enumerate(r["interfaces"]) if f.get("bridge") and (h, i) not in linked)
+        self.state.write_text(json.dumps([f"{hostname}:eth{idx}"]))
+        state = {(lbl["instance"], lbl["device"]): v for n, lbl, v in parse(self.get("/metrics/node")) if n == "node_network_up"}
+        self.assertEqual(state[(hostname, f"eth{idx}")], 0)
+        self.assertEqual([k for k, v in state.items() if v == 0], [(hostname, f"eth{idx}")])
+
     def test_counters_increase(self):
         def rx():
             return {(lbl["instance"], lbl["device"]): v for n, lbl, v in parse(self.get("/metrics/node")) if n == "node_network_receive_bytes_total"}

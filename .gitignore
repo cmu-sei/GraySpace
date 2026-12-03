@@ -43,6 +43,8 @@ __pycache__/
 # Separate clone of cmu-sei/GHOSTS for integration work; never commit it here
 GHOSTS/
 docs/thought_tracker.md
+# Design proposals, kept local
+docs/proposals/
 
 #Allow
 !.devcontainer/

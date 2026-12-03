@@ -14,11 +14,13 @@ interface RouterDetailPanelProps {
   router: RouterDetail | null;
   onClose: () => void;
   onOpenConsole: (hostname: string) => void;
+  /** May shut down and bring up interfaces (operate access) */
+  canOperate?: boolean;
 }
 
 type ActivePanel = 'info' | 'interfaces' | 'attached';
 
-export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, onClose, onOpenConsole }) => {
+export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, onClose, onOpenConsole, canOperate = false }) => {
   const [activePanel, setActivePanel] = useState<ActivePanel>('info');
   const [routerState, setRouterState] = useState<RouterLiveState | null>(null);
   const [bgpExpanded, setBgpExpanded] = useState(false);
@@ -230,7 +232,7 @@ export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, on
 
       {/* Interfaces Tab */}
       {activePanel === 'interfaces' && (
-        <InterfacesTab hostname={router.hostname} />
+        <InterfacesTab hostname={router.hostname} canOperate={canOperate} />
       )}
 
       {/* Attached Tab */}

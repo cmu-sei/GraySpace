@@ -1,7 +1,7 @@
 """Runtime changes to the base as actions (services/base_changes.py).
 
     POST /api/v1/core/actions   one change: link.condition, link.clear, interface.zone,
-                                dns.domain.create, dns.record.set
+                                interface.down, interface.up, dns.domain.create, dns.record.set
 
 POST /api/v1/base/actions is the same, the path before contract 1.26 (deprecated).
 The web UI's routes for the same changes (links, interface zones, DNS) call act() too.

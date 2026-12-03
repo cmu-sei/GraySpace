@@ -856,6 +856,32 @@
   text-transform: uppercase;
 }
 
+.interface-state-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.interface-admin-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.3rem;
+  background: transparent;
+  border: 1px solid var(--gs-line);
+  border-radius: 4px;
+  color: var(--gs-text, inherit);
+  cursor: pointer;
+}
+
+.interface-admin-button:hover:not(:disabled) {
+  background-color: var(--gs-panel);
+}
+
+.interface-admin-button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 .interface-card-body {
   padding: 0.6rem 0.75rem;
 }

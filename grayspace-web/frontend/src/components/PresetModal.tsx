@@ -11,7 +11,7 @@ import { ago } from '../pages/jobs/format';
 const NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
 const KIND_LABEL: Record<string, string> = {
-  'link.condition': 'link', 'interface.zone': 'zone', 'dns.domain.create': 'domain', 'dns.record.set': 'record',
+  'link.condition': 'link', 'interface.zone': 'zone', 'interface.down': 'shutdown', 'dns.domain.create': 'domain', 'dns.record.set': 'record',
 };
 
 export const kindsText = (kinds: Record<string, number>) =>

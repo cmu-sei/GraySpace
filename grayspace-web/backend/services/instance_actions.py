@@ -70,10 +70,13 @@ def _held_by(inst: InstanceRecord, link_id: str) -> bool:
 
 def _owner(link_id: str, instance_id: str) -> Optional[str]:
     """Who else holds a link (a canonical ID): another instance or the base overlay."""
+    from services.base_changes import interface_link
     from services.mutation_tracker import mutation_tracker
 
     if any(canonical(k) == link_id for k in mutation_tracker.traffic_configs):
         return "the core overlay"
+    if any(interface_link(k) == link_id for k in mutation_tracker.interfaces_down):
+        return "the core overlay (an interface shut down)"
     for inst in store.live_instances():
         if inst.id != instance_id and _held_by(inst, link_id):
             return f"instance {inst.id}"

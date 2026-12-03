@@ -1,20 +1,25 @@
 """Base changes as actions (services/base_changes.py): the web UI's routes, POST /base/actions and
 presets make each change through the same handler, so they check, track and answer alike."""
 
+import asyncio
+import json
+import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from models.network import AddDNSRecordResult, CreateDomainResult, SDNApplyResult
+from models.network import AddDNSRecordResult, CreateDomainResult, CustomerInterfaceInfo, SDNApplyResult
 from models.presets import PresetAction
 from routers import base_actions, dns, interface_zones
-from services import base_changes
+from services import base_changes, dev_simulation
 from services.mutation_tracker import mutation_tracker
+from services.slices import service, stages
 from tests import test_slice_api
 
 TFVARS = test_slice_api.TFVARS
 ROUTER, OTHER = [h for h, r in TFVARS["routers"].items() if r.get("customer_net")][:2]
 
 
-class Actions(test_slice_api.Api):
+class Base(test_slice_api.Api):
     # Actions' helpers without its tests
     ready, link = test_slice_api.Actions.ready, test_slice_api.Actions.link
 
@@ -29,13 +34,16 @@ class Actions(test_slice_api.Api):
                   patch("services.proxmox_client.proxmox_client", self.proxmox),
                   patch("services.base_changes.asyncio.sleep", AsyncMock()),
                   patch.object(mutation_tracker, "traffic_configs", {}),
-                  patch.object(mutation_tracker, "zone_changes", {}), patch.object(mutation_tracker, "changes", [])):
+                  patch.object(mutation_tracker, "zone_changes", {}), patch.object(mutation_tracker, "interfaces_down", []),
+                  patch.object(mutation_tracker, "changes", [])):
             p.start()
             self.addCleanup(p.stop)
 
     def post(self, action, target=None, **params):
         return self.client.post("/api/v1/core/actions", json={"action": action, "target": target, "params": params})
 
+
+class Actions(Base):
     def test_changing_a_zone_twice_keeps_the_first_original(self):
         key = f"{ROUTER}:eth1"
         zones = iter(["z0", "z1"])  # what the interface is on before each change
@@ -69,7 +77,7 @@ class Actions(test_slice_api.Api):
     def test_params_are_checked_as_the_routes_check_bodies(self):
         link = self.link()
         self.assertEqual(self.post("link.condition", link, latency_ms=-1).status_code, 422)
-        self.assertEqual(self.post("link.condition", link, colour=1).status_code, 422)
+        self.assertEqual(self.post("link.condition", link, color=1).status_code, 422)
         self.assertEqual(self.post("interface.zone", f"{ROUTER}:eth1", zone_id="z", vlan_tag=5000).status_code, 422)
         self.assertEqual(self.post("host.stop", "x").status_code, 422)
         self.assertEqual(self.post("dns.record.set", None, server="nope", zone="com", name="a", type="A", data="1.2.3.4").status_code, 404)
@@ -108,3 +116,128 @@ class Actions(test_slice_api.Api):
         self.assertEqual(make.await_args.kwargs["domain"], "example.com")
 
 
+
+
+class Interfaces(Base):
+    """interface.down and interface.up: one end of a backbone link, tracked, and undone by Reset changes."""
+
+    act = test_slice_api.Actions.act
+
+    def end(self):
+        link_id = self.link()
+        link = service.context().links[link_id]
+        return link_id, f"{link['source']}:{link['source_interface']}", f"{link['target']}:{link['target_interface']}"
+
+    def ssh(self, result=(0, "", "")):
+        ssh = AsyncMock(return_value=result)
+        for p in (patch("services.ssh_client.ssh_client.execute_command", ssh),
+                  patch.object(stages, "base_mgmt_ip", AsyncMock(return_value="10.0.8.1"))):
+            p.start()
+            self.addCleanup(p.stop)
+        return ssh
+
+    def test_down_and_up_one_end(self):
+        ssh = self.ssh()
+        link_id, key, _ = self.end()
+        r = self.post("interface.down", key)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["link"], r.json()["admin_down"]), (link_id, True))
+        self.assertEqual(ssh.await_args.args, ("10.0.8.1", f"ip link set {key.split(':')[1]} down"))
+        self.assertEqual(ssh.await_count, 1)  # the peer is left alone
+        self.assertEqual(mutation_tracker.interfaces_down, [key])
+        self.assertEqual([(c["kind"], c["key"]) for c in mutation_tracker.changes], [("interface_down", key)])
+        self.assertEqual([(a.action, a.target) for a in base_changes.from_tracker()], [("interface.down", key)])
+        self.assertEqual(self.post("interface.up", key).json()["admin_down"], False)
+        self.assertEqual((mutation_tracker.interfaces_down, mutation_tracker.changes), ([], []))
+
+    def test_the_router_state_says_which_were_shut_down(self):
+        from routers import topology
+
+        self.client.app.include_router(topology.router)
+        self.ssh()
+        key = self.end()[1]
+        hostname, _, iface = key.partition(":")
+        self.post("interface.down", key)
+        state = {"bgp_peers": [], "ospf_neighbors": [], "interfaces": [{"interface": iface, "state": "down"}, {"interface": "eth99", "state": "down"}]}
+        with patch("routers.topology.prometheus_client.get_router_state", AsyncMock(return_value=state)), \
+             patch("services.topology_service.topology_service.get_deployed_hostnames", return_value={hostname}):
+            r = self.client.get(f"/api/v1/topology/router/{hostname}/state")
+        self.assertEqual([(i["interface"], i["admin_down"]) for i in r.json()["interfaces"]], [(iface, True), ("eth99", False)])
+
+    def customer(self, hostname):
+        bridge = next(b for b in (i.get("bridge") for i in TFVARS["routers"][hostname]["interfaces"])
+                      if b == service.context().routers[hostname].customer_bridge)
+        index = [i.get("bridge") for i in TFVARS["routers"][hostname]["interfaces"]].index(bridge)
+        return f"{hostname}:eth{index}"
+
+    def test_backbone_and_customer_interfaces_only(self):
+        self.ssh()
+        mgmt = f"{ROUTER}:eth{len(TFVARS['routers'][ROUTER]['interfaces'])}"
+        for target in (mgmt, f"{ROUTER}:lo", "nope:eth0", None):
+            self.assertEqual(self.post("interface.down", target).status_code, 404, target)
+        self.assertEqual(self.post("interface.down", self.end()[1], now=True).status_code, 422)
+        self.assertEqual(mutation_tracker.interfaces_down, [])
+        found = base_changes.problems([PresetAction(action="interface.down", target=mgmt),
+                                       PresetAction(action="interface.down", target=self.end()[1]),
+                                       PresetAction(action="interface.down", target=self.customer(ROUTER))], TFVARS)
+        self.assertEqual(found, [f"No router interface {mgmt}"])
+
+    def test_a_customer_interface_names_the_enclaves_it_cuts_off(self):
+        ssh = self.ssh()
+        rec = self.ready()
+        hostname = rec.allocation.sites[0].wans[0].router
+        key = self.customer(hostname)
+        r = self.post("interface.down", key)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["link"], r.json()["attached_instances"]), (None, ["mb"]))
+        self.assertIn("mb are cut off", r.json()["message"])
+        self.assertEqual(ssh.await_args.args[1], f"ip link set {key.split(':')[1]} down")
+        self.assertEqual(mutation_tracker.interfaces_down, [key])
+        info = CustomerInterfaceInfo(hostname=hostname, interface_name=key.split(":")[1], customer_net="198.51.100.0/24", bridge="v1")
+        with patch("services.network_service.network_service.get_customer_interfaces", return_value=[info]), \
+             patch.object(interface_zones, "proxmox_client", self.proxmox):
+            listed = self.client.get(f"/api/v1/router/{hostname}/customer-interfaces")
+        self.assertEqual([i["attached_instances"] for i in listed.json()], [["mb"]])
+        other = next(h for h in TFVARS["routers"] if h != hostname and service.context().routers[h].customer_bridge)
+        self.assertEqual(self.post("interface.down", self.customer(other)).json()["attached_instances"], [])
+
+    def test_a_failure_is_not_tracked(self):
+        self.ssh((1, "", "RTNETLINK answers: Operation not permitted"))
+        r = self.post("interface.down", self.end()[1])
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("Operation not permitted", r.json()["detail"])
+        self.assertEqual(mutation_tracker.interfaces_down, [])
+
+    def test_the_core_and_instances_hold_the_link_in_turn(self):
+        self.ssh()
+        link_id, key, _ = self.end()
+        self.ready()
+        self.assertEqual(self.act("link.down", link_id).status_code, 200)
+        r = self.post("interface.down", key)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("slice instance mb", r.json()["detail"])
+        self.assertEqual(self.act("link.up", link_id).status_code, 200)
+        self.assertEqual(self.post("interface.down", key).status_code, 200)
+        r = self.act("link.condition", link_id, latency_ms=5)
+        self.assertEqual(r.json()["detail"]["code"], "LINK_OWNED")
+        self.assertIn(link_id, service.taken().links)
+
+    def test_reset_brings_it_up(self):
+        ssh = self.ssh()
+        key = self.end()[1]
+        self.post("interface.down", key)
+        with patch("services.mutation_tracker.MutationTracker.clear") as clear:
+            errors = asyncio.run(base_changes.revert_all())
+        self.assertEqual(errors, [])
+        self.assertTrue(ssh.await_args.args[1].endswith(" up"))
+        clear.assert_called_once_with(keep_preset=True)
+
+    def test_simulated_in_development(self):
+        key = self.end()[1]
+        state = Path(tempfile.mkdtemp()) / "stopped.json"
+        with patch.object(dev_simulation, "enabled", return_value=True), patch.object(dev_simulation, "_stopped", None), \
+             patch.object(dev_simulation, "state_file", return_value=state):
+            self.assertEqual(self.post("interface.down", key).status_code, 200)
+            self.assertEqual(json.loads(state.read_text()), [key])
+            self.assertEqual(self.post("interface.up", key).status_code, 200)
+            self.assertEqual(json.loads(state.read_text()), [])

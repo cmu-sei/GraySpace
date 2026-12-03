@@ -262,6 +262,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
               router={selectedRouter}
               onClose={handleClosePanel}
               onOpenConsole={handleOpenConsole}
+              canOperate={canIn(deployment, 'operate')}
             />
           </ResizablePanel>
         )}

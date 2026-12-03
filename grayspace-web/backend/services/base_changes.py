@@ -9,6 +9,11 @@ actions for a preset:
 - link.condition {target: link ID, params: latency_ms, jitter_ms, bandwidth_mbps, packet_loss_percent}
 - link.clear {target: link ID}: not in presets, which start from a reset
 - interface.zone {target: hostname:interface, params: zone_id, vlan_tag}
+- interface.down {target: hostname:interface}: shut down a router interface (ip link set down): one end
+  of a backbone link (the peer's interface stays up, and the BGP session and OSPF adjacency over the
+  link time out), or the router's customer network, which cuts off the enclaves attached there
+  (attached_instances in the answer; they aren't asked)
+- interface.up {target: hostname:interface}: bring it up again; not in presets, which start from a reset
 - dns.domain.create {params: domain, hosting_server, ip_address, mx_records, create_www, additional_records}
 - dns.record.set {params: server, zone, name, type, data, ttl}
 
@@ -17,7 +22,7 @@ Certificates aren't actions: one issued is revoked by a reset, one revoked stays
 import asyncio
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from models.presets import PresetAction
 from services.mutation_tracker import mutation_tracker
@@ -46,7 +51,46 @@ def from_tracker() -> List[PresetAction]:
     actions += [PresetAction(action="dns.record.set", params=dict(r)) for r in mutation_tracker.dns_records]
     actions += [PresetAction(action="link.condition", target=link, params={k: c.get(k) for k in TRAFFIC_PARAMS if c.get(k) is not None})
                 for link, c in mutation_tracker.traffic_configs.items()]
+    actions += [PresetAction(action="interface.down", target=key) for key in mutation_tracker.interfaces_down]
     return actions
+
+
+def interface_link(key: str, tfvars: Optional[Dict] = None) -> Optional[str]:
+    """The link (its canonical ID) a backbone interface (hostname:ethN) is on; None for any other
+    interface, such as a customer or the management one."""
+    from services.slices import base, service
+
+    hostname, _, iface = (key or "").partition(":")
+    links = base.from_tfvars(tfvars).links if tfvars is not None else service.context().links
+    for link_id, link in links.items():
+        if (hostname, iface) in ((link["source"], link["source_interface"]), (link["target"], link["target_interface"])):
+            return link_id
+    return None
+
+
+def customer_interface(key: str, tfvars: Optional[Dict] = None) -> bool:
+    """Whether hostname:ethN is the router's interface on its customer network."""
+    from services.slices import base
+    from services.topology_service import topology_service
+
+    tfvars = topology_service.tfvars_data if tfvars is None else tfvars
+    hostname, _, iface = (key or "").partition(":")
+    router = (tfvars.get("routers") or {}).get(hostname)
+    bridge = base._customer_bridge(router) if router else None
+    return bool(bridge) and any(i.get("bridge") == bridge and f"eth{n}" == iface for n, i in enumerate(router.get("interfaces") or []))
+
+
+def attached_instances(hostname: str) -> List[str]:
+    """The live enclave instances on a router's customer network: site WANs, internet hosts, static addresses."""
+    from services.slices import store
+
+    found = []
+    for inst in store.live_instances():
+        alloc = inst.allocation
+        if alloc and (any(w.router == hostname for s in alloc.sites for w in s.wans) or any(h.router == hostname for h in alloc.hosts)
+                      or any(a.router == hostname for a in alloc.static_addresses)):
+            found.append(inst.id)
+    return found
 
 
 def _bridges(tfvars: Dict, router: str) -> set:
@@ -68,6 +112,9 @@ def problems(actions: List[PresetAction], tfvars: Dict) -> List[str]:
         elif a.action == "interface.zone":
             if (a.target or "").split(":", 1)[0] not in hosts:
                 found.append(f"No host for {a.target}")
+        elif a.action in ("interface.down", "interface.up"):
+            if interface_link(a.target or "", tfvars) is None and not customer_interface(a.target or "", tfvars):
+                found.append(f"No router interface {a.target}")
         elif a.action == "dns.record.set":
             if a.params.get("server") not in hosts:
                 found.append(f"No DNS server {a.params.get('server')}")
@@ -165,6 +212,57 @@ async def _interface_zone(a: PresetAction):
     return result
 
 
+def _router_interface(a: PresetAction) -> Tuple[str, str, Optional[str]]:
+    """(hostname, interface, link) for a backbone interface, once no instance holds its link, or
+    (hostname, interface, None) for a router's customer interface."""
+    from services.instance_actions import link_owner
+
+    if a.params:
+        raise ChangeError(422, f"Unknown params: {', '.join(sorted(a.params))}")
+    link_id = interface_link(a.target or "")
+    if link_id is None:
+        if customer_interface(a.target or ""):
+            hostname, _, interface = a.target.partition(":")
+            return hostname, interface, None
+        raise ChangeError(404, f"No router interface {a.target}: give hostname:interface of a link between two routers "
+                               "or of a router's customer network, e.g. lum-chi:eth1")
+    owner = link_owner(link_id)
+    if owner:
+        raise ChangeError(409, f"Link {link_id} is held by slice instance {owner}; change it with that instance's actions")
+    hostname, _, interface = a.target.partition(":")
+    return hostname, interface, link_id
+
+
+async def set_interface(hostname: str, interface: str, up: bool) -> None:
+    """ip link set on a core router (the simulated network's state in development)."""
+    from services import dev_simulation
+    from services.slices.stages import base_mgmt_ip
+    from services.ssh_client import ssh_client
+
+    if dev_simulation.enabled():
+        if not dev_simulation.set_interface(hostname, interface, up):
+            raise ChangeError(404, f"Router {hostname} not found or not in this deployment")
+        return
+    ip = await base_mgmt_ip(hostname)
+    if not ip:
+        raise ChangeError(502, f"No management address for {hostname}")
+    code, _, err = await ssh_client.execute_command(ip, f"ip link set {interface} {'up' if up else 'down'}", timeout=15)
+    if code != 0:
+        raise ChangeError(502, f"{hostname}: {err.strip() or f'ip link set {interface} failed'}")
+
+
+async def _interface_power(a: PresetAction, up: bool) -> Dict[str, Any]:
+    hostname, interface, link_id = _router_interface(a)
+    await set_interface(hostname, interface, up)
+    mutation_tracker.set_interface_down(a.target, not up)
+    attached = [] if link_id else attached_instances(hostname)
+    message = f"{a.target} is {'up' if up else 'shut down'}"
+    if attached and not up:
+        message += f": enclave instances {', '.join(attached)} are cut off"
+    return {"status": "success", "message": message, "interface": a.target, "link": link_id, "admin_down": not up,
+            "attached_instances": attached}
+
+
 async def _dns_domain(a: PresetAction):
     from services.dns_service import dns_service
 
@@ -201,6 +299,8 @@ HANDLERS = {
     "link.condition": _link_condition,
     "link.clear": _link_clear,
     "interface.zone": _interface_zone,
+    "interface.down": lambda a: _interface_power(a, False),
+    "interface.up": lambda a: _interface_power(a, True),
     "dns.domain.create": _dns_domain,
     "dns.record.set": _dns_record,
 }
@@ -220,6 +320,14 @@ async def revert_all() -> List[str]:
                     errors.append(f"Traffic {link_id}: {msg}")
             except Exception as e:
                 errors.append(f"Traffic {link_id}: {e}")
+
+    # 1b. Backbone interfaces shut down — bring them up
+    for key in list(mutation_tracker.interfaces_down):
+        hostname, _, interface = key.partition(":")
+        try:
+            await set_interface(hostname, interface, True)
+        except Exception as e:
+            errors.append(f"Interface {key}: {e}")
 
     # 2. DNS records — remove from zone files
     if mutation_tracker.dns_records:

@@ -65,6 +65,7 @@ class CustomerInterfaceInfo(BaseModel):
     zone: Optional[str] = Field(default=None, description="Current zone assignment")
     zone_type: Optional[str] = Field(default=None, description="Zone type (simple/vlan)")
     vlan_tag: Optional[int] = Field(default=None, description="VLAN tag if in VLAN zone")
+    attached_instances: List[str] = Field(default_factory=list, description="Live enclave instances on this customer network")
 
 
 class AddDNSRecordRequest(BaseModel):

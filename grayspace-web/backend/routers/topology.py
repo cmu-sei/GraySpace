@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from typing import List, Dict, Any
 from services.topology_service import topology_service
 from services.prometheus_client import prometheus_client
+from services.mutation_tracker import mutation_tracker
 import logging
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,8 @@ async def get_router_state(hostname: str):
         hostname: Router hostname.
 
     Returns:
-        Combined state with bgp_peers, ospf_neighbors, and interfaces.
+        Combined state with bgp_peers, ospf_neighbors, and interfaces; an interface's admin_down is
+        whether it was shut down from here (the core's interface.down), not just found down.
     """
     try:
         deployed = await asyncio.to_thread(topology_service.get_deployed_hostnames)
@@ -132,6 +134,9 @@ async def get_router_state(hostname: str):
             peer["peer_hostname"] = ip_map.get(peer["peer_address"], peer["peer_address"])
         for neighbor in state["ospf_neighbors"]:
             neighbor["neighbor_hostname"] = ip_map.get(neighbor["neighbor_address"], neighbor["neighbor_address"])
+        shut = set(mutation_tracker.interfaces_down)
+        for iface in state["interfaces"]:
+            iface["admin_down"] = f"{hostname}:{iface['interface']}" in shut
 
         return state
     except HTTPException:
