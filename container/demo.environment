@@ -2,10 +2,11 @@
 # Aspire AppHost runs it (aspire/GraySpace.AppHost/AppHost.cs). For demos only: the token and the
 # passwords below are public.
 
-# Two simulated deployments of the sample topology, the first the default
+# One simulated deployment of the sample topology. Only the first bootstrap deployment writes the
+# stopped-routers file the simulator reads (control/worker_env.py), so a second would share its map.
 export GRAYSPACE_SIMULATE=true
 export GRAYSPACE_SIMULATE_TFVARS=/opt/grayspace/tests/golden/tfvars-full.json
-export GRAYSPACE_BOOTSTRAP_DEPLOYMENTS=dev,dev2
+export GRAYSPACE_BOOTSTRAP_DEPLOYMENTS=dev
 # Routers stopped in the web UI; the router-metrics service reads it to take them down
 export GRAYSPACE_SIMULATE_STATE_FILE=/simulation/stopped.json
 export PROMETHEUS_URL=http://prometheus:9090

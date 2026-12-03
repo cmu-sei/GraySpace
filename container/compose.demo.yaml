@@ -4,25 +4,23 @@
 # deployed core. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
 # See docs/install.md ("Run a demo").
 #
-#   docker compose -f container/compose.demo.yaml up -d             # the published image
-#   docker compose -f container/compose.demo.yaml up -d --build     # built from this checkout
+#   docker compose -f container/compose.demo.yaml pull && docker compose -f container/compose.demo.yaml up -d
 #
-# Then open http://localhost:8080 (GRAYSPACE_PORT changes it) and sign in as admin, builder or user,
-# password grayspace-dev; it listens on this machine only. GRAYSPACE_IMAGE picks the image, default
-# cmusei/grayspace:main.
+# Then open http://localhost:8081 (GRAYSPACE_PORT changes it) and sign in as admin, password
+# grayspace-dev; it listens on this machine only. GRAYSPACE_IMAGE picks the image, default
+# cmusei/grayspace:main: a release (cmusei/grayspace:1.2.3), or grayspace:local, which
+# docker compose -f container/compose.yaml build makes from this checkout.
 # docker compose -f container/compose.demo.yaml down -v starts the next demo from scratch.
 name: grayspace-demo
 services:
   grayspace:
+    # No build here: a build tagged cmusei/grayspace:main would stand in for the published image.
     image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
-    build:
-      context: ..
-      dockerfile: container/Dockerfile
     restart: unless-stopped
     ports:
       # This machine only, since the demo's passwords and token are public. GRAYSPACE_BIND=0.0.0.0
       # opens it to the network.
-      - "${GRAYSPACE_BIND:-127.0.0.1}:${GRAYSPACE_PORT:-8080}:80"
+      - "${GRAYSPACE_BIND:-127.0.0.1}:${GRAYSPACE_PORT:-8081}:80"
     volumes:
       - grayspace-demo-data:/data
       - simulation:/simulation
@@ -48,6 +46,8 @@ services:
     # The version the Aspire AppHost runs (aspire/GraySpace.AppHost/AppHost.cs)
     image: prom/prometheus:v3.6.0
     restart: unless-stopped
+    # A day of data, as the Aspire AppHost keeps
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=1d"]
     volumes:
       - ./demo-prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:
