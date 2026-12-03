@@ -1,0 +1,31 @@
+# The GraySpace container image (container/Dockerfile), built with Crucible's shared docker-build workflow
+# (amd64 and arm64, a startup test) and published to Docker Hub as cmusei/grayspace: the branch name on pushes
+# to main, the version on v* releases. Pull requests build and test the image without publishing it.
+name: Build and Publish Image
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  release:
+    types: ["published"]
+
+jobs:
+  build-and-publish:
+    name: Build and Publish
+    # images-* releases publish the LXC and VM images, not the container
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    uses: cmu-sei/Crucible-Github-Actions/.github/workflows/docker-build.yaml@docker-v1
+    with:
+      imageName: cmusei/grayspace
+      dockerfilePath: container/Dockerfile
+      # The control plane's health through nginx, so it needs both running
+      startupTestPath: /health
+      startupTestEnv: |
+        GRAYSPACE_ALLOW_UNCONFIGURED=1
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

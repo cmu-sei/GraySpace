@@ -20,8 +20,15 @@ mkdir -p "$WORK" /data/root-ssh /data/terraform-plugins /data/deployments
 # task runs .venv/bin/python and sources .environment, both from the tree's root.
 ln -sfn /opt/venv-ops "$WORK/.venv"
 if [ ! -f "$ENV_FILE" ]; then
-    echo "grayspace: mount the site's environment file at $ENV_FILE (see scripts/environment.template)" >&2
-    exit 1
+    if [ "${GRAYSPACE_ALLOW_UNCONFIGURED:-}" = "1" ]; then
+        # For image smoke tests (CI): nginx and the control plane with no site settings.
+        echo "grayspace: no $ENV_FILE; starting unconfigured (GRAYSPACE_ALLOW_UNCONFIGURED=1)" >&2
+        ENV_FILE=/tmp/grayspace-empty-environment
+        : > "$ENV_FILE"
+    else
+        echo "grayspace: mount the site's environment file at $ENV_FILE (see scripts/environment.template)" >&2
+        exit 1
+    fi
 fi
 # Terraform also writes the default deployment's key to /root/.ssh; keep it on the volume with the rest.
 if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; ln -s /data/root-ssh /root/.ssh; fi
