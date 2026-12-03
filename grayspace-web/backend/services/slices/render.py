@@ -234,13 +234,16 @@ def _mgmt_routes(role_vars: dict) -> List[str]:
 
 
 def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca_bundle: Optional[str],
-                 certificates: Dict[str, dict], neighbors: Optional[Dict[str, list]] = None) -> dict:
+                 certificates: Dict[str, dict], neighbors: Optional[Dict[str, list]] = None,
+                 desktop_passwords: Optional[Dict[str, str]] = None) -> dict:
     """ansible/slice-inventory/<id>.vars.json, passed with -e @: everything roles need per host.
 
     certificates: {hostname: {cert, key}} file paths. neighbors: {edge: [{ip, asn, router}]} for
-    routed sites' BGP sessions with base routers.
+    routed sites' BGP sessions with base routers. desktop_passwords: {hostname: password} for
+    desktop hosts (services/slices/desktop.py); the vars file is written 0600.
     """
     neighbors = neighbors or {}
+    desktop_passwords = desktop_passwords or {}
     edges = {}
     for site in alloc.sites:
         wans = [{"interface": f"eth{i}", "ip": w.ip, "prefixlen": ipaddress.IPv4Network(w.customer_net).prefixlen, "gateway": w.gateway, "router": w.router}
@@ -279,6 +282,8 @@ def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca
             "mgmt_interface": "eth1",
             "certificate": certificates.get(h.hostname),
         }
+        if h.hostname in desktop_passwords:
+            hosts[h.hostname]["desktop_password"] = desktop_passwords[h.hostname]
     return {
         "slice_instance": alloc.prefix,
         "slice_domains": domains,

@@ -18,7 +18,7 @@ from models.instances import InstanceRecord, SliceRef
 from models.slices import SliceSpec
 from services import dns_service as dns_module
 from services.mutation_tracker import mutation_tracker
-from services.slices import environment, plan, runner, service, stages, store
+from services.slices import desktop, environment, plan, runner, service, stages, store
 from tests import REPO
 from tests.fake_hosts import FakeHosts
 from tests.fake_tools import FakeCheckout
@@ -60,6 +60,10 @@ class FakeCa:
         return {"success": True, "message": f"Certificate {serial} revoked on {hostname}"}
 
 
+async def _once(check, attempts=3, delay=10):
+    return await check()
+
+
 class Jobs(unittest.TestCase):
     def setUp(self):
         self.data = isolate(self)
@@ -87,6 +91,7 @@ class Jobs(unittest.TestCase):
             patch.object(dns_module.topology_service, "tfvars_data", tfvars),
             patch.object(stages, "ssh", side_effect=ssh),
             patch.object(stages, "_port_open", AsyncMock(return_value=True)),
+            patch.object(stages, "desktop_probe", AsyncMock(side_effect=lambda ip, header: 101 if header else 401)),
             patch.object(stages, "base_mgmt_ip", AsyncMock(return_value="10.0.8.1")),
             patch.object(stages, "statuses", AsyncMock(return_value={})),
             patch("services.ca_service.ca_service", self.ca),
@@ -125,6 +130,25 @@ class Jobs(unittest.TestCase):
 
     def log(self, job):
         return store.job_log(job.id).read_text()
+
+    def test_desktop_gets_its_credential_and_is_checked(self):
+        iid, job = self.create("residential-customer")
+        done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        play = self.checkout.calls("ansible-playbook")[-1]
+        hosts = play["vars"]["slice_hosts"]
+        desktops = {h: v for h, v in hosts.items() if "desktop_password" in v}
+        self.assertEqual(len(desktops), 1)
+        (hostname, host), = desktops.items()
+        self.assertEqual(host["desktop_password"], desktop.password(iid, hostname))
+        self.assertIn(f"{hostname} desktop: ok", self.log(job))
+
+    def test_an_open_desktop_fails_the_check(self):
+        iid, job = self.create("residential-customer")
+        with patch.object(stages, "desktop_probe", AsyncMock(return_value=101)), patch.object(stages, "_retrying", new=_once):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "failed")
+        self.assertIn("desktop isn't locked to its credential", self.log(job))
 
     def test_create_and_destroy(self):
         iid, job = self.create("information-environment")
