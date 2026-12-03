@@ -4,7 +4,8 @@
 # deployed core. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
 # See docs/install.md ("Run a demo").
 #
-#   docker compose -f container/compose.demo.yaml pull && docker compose -f container/compose.demo.yaml up -d
+#   docker compose -f container/compose.demo.yaml pull     # skip with a local image (grayspace:local)
+#   docker compose -f container/compose.demo.yaml up -d
 #
 # Then open http://localhost:8081 (GRAYSPACE_PORT changes it) and sign in as admin, password
 # grayspace-dev; it listens on this machine only. GRAYSPACE_IMAGE picks the image, default

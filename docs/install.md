@@ -241,7 +241,7 @@ docker compose -f container/compose.demo.yaml pull     # the published image, cm
 docker compose -f container/compose.demo.yaml up -d
 ```
 
-Open `http://localhost:8081` (`GRAYSPACE_PORT` changes it) and sign in as `admin`, password `grayspace-dev`. The demo has one deployment, `dev`. The `builder` and `user` accounts (same password) see it once admin adds them under the deployment's Settings > Members. `GRAYSPACE_IMAGE` picks another image: a release (`cmusei/grayspace:1.2.3`), or `grayspace:local`, which `docker compose -f container/compose.yaml build` builds from this checkout. The demo keeps its state across restarts; `docker compose -f container/compose.demo.yaml down -v` resets it for the next one.
+Open `http://localhost:8081` (`GRAYSPACE_PORT` changes it) and sign in as `admin`, password `grayspace-dev`. The demo has one deployment, `dev`. The `builder` and `user` accounts (same password) see it once admin adds them under the deployment's Settings > Members. `GRAYSPACE_IMAGE` picks another image: a release (`cmusei/grayspace:1.2.3`), or `grayspace:local`, which `docker compose -f container/compose.yaml build` builds from this checkout (skip `pull` for it: it isn't on Docker Hub). The demo keeps its state across restarts; `docker compose -f container/compose.demo.yaml down -v` resets it for the next one.
 
 Its settings are in `container/demo.environment`, mounted as the site environment file. The token and passwords there are public, so the demo listens on `127.0.0.1` only. `GRAYSPACE_BIND=0.0.0.0` opens it to the network, for example to record from another machine; anyone who can reach it can then sign in as admin.
 
