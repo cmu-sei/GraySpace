@@ -77,8 +77,10 @@ class InstanceInputs(unittest.TestCase):
 
 
 class FakeProxmox:
+    """The egress group: management_allow's rules and direct 80/443, all off."""
+
     def __init__(self):
-        self.rules = {"abc-egress": [{"pos": 0, "enable": 0}]}
+        self.rules = {"abc-egress": [{"pos": 0, "enable": 0}, {"pos": 1, "enable": 0}, {"pos": 2, "enable": 0}]}
         self.history = []
 
     def get_firewall_group_rules(self, group):
@@ -89,56 +91,52 @@ class FakeProxmox:
         self.rules[group][pos]["enable"] = int(enabled)
         return True
 
+    def state(self):
+        return [r["enable"] for r in self.rules["abc-egress"]]
+
 
 class EgressWindow(unittest.TestCase):
     def setUp(self):
         isolate(self)
         self.pve = FakeProxmox()
-        for target, value in (("services.proxmox_client.proxmox_client", self.pve),):
-            p = patch(target, value)
-            p.start()
-            self.addCleanup(p.stop)
+        p = patch("services.proxmox_client.proxmox_client", self.pve)
+        p.start()
+        self.addCleanup(p.stop)
 
-    def run_window(self, env, fail=False):
+    def run_window(self, fail=False, out=OUTPUT):
         async def body():
             async with mgmt_firewall.egress_window():
-                self.during = self.pve.rules["abc-egress"][0]["enable"]
+                self.during = self.pve.state()
                 if fail:
                     raise RuntimeError("ansible failed")
-        with patch.object(mgmt_firewall, "core_output", return_value=OUTPUT), patch.object(environment, "job_env", return_value=env):
+        with patch.object(mgmt_firewall, "core_output", return_value=out):
             asyncio.run(body())
 
-    def test_opens_for_the_run_without_a_proxy(self):
-        self.run_window({"TF_VAR_proxy": ""})
-        self.assertEqual(self.during, 1)
-        self.assertEqual(self.pve.history, [("abc-egress", 0, True), ("abc-egress", 0, False)])
+    def test_opens_every_rule_for_the_run_and_closes_them(self):
+        self.run_window()
+        self.assertEqual(self.during, [1, 1, 1])
+        self.assertEqual(self.pve.state(), [0, 0, 0])
+
+    def test_opens_with_a_proxy_too(self):
+        # The proxy and the resolver are in the window: outside a job guests reach neither
+        with patch.object(environment, "job_env", return_value={"TF_VAR_proxy": "http://proxy.example:3128"}):
+            self.run_window()
+        self.assertEqual(self.during, [1, 1, 1])
 
     def test_closes_when_the_run_fails(self):
         with self.assertRaises(RuntimeError):
-            self.run_window({}, fail=True)
-        self.assertEqual(self.pve.rules["abc-egress"][0]["enable"], 0)
-
-    def test_stays_closed_with_a_proxy(self):
-        self.run_window({"TF_VAR_proxy": "http://proxy.example:3128"})
-        self.assertEqual(self.pve.history, [])
-
-    def test_the_controllers_proxy_counts_when_tf_var_proxy_is_unset(self):
-        self.run_window({"http_proxy": "http://proxy.example:3128"})
-        self.assertEqual(self.pve.history, [])
+            self.run_window(fail=True)
+        self.assertEqual(self.pve.state(), [0, 0, 0])
 
     def test_off_does_nothing(self):
-        async def body():
-            async with mgmt_firewall.egress_window():
-                pass
-        with patch.object(mgmt_firewall, "core_output", return_value=None):
-            asyncio.run(body())
+        self.run_window(out=None)
         self.assertEqual(self.pve.history, [])
 
     def test_startup_closes_a_window_left_open(self):
-        self.pve.rules["abc-egress"][0]["enable"] = 1
+        self.pve.rules["abc-egress"][1]["enable"] = 1
         with patch.object(mgmt_firewall, "core_output", return_value=OUTPUT):
             asyncio.run(mgmt_firewall.close_egress_on_start())
-        self.assertEqual(self.pve.rules["abc-egress"][0]["enable"], 0)
+        self.assertEqual(self.pve.state(), [0, 0, 0])
 
 
 if __name__ == "__main__":

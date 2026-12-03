@@ -6,8 +6,9 @@ the jobs:
 
 - enclave instances follow the core: their tfvars carry the mode and groups (instance_tfvars), so
   an instance never names groups the core hasn't made;
-- jobs that run Ansible open the egress group's rule for the run when the guests have no proxy
-  (egress_window), since package installs then go straight out through the management gateway;
+- jobs that run Ansible open the egress group for the run (egress_window): what guests may reach
+  on management (management_allow: the proxy, the resolver; and the internet on 80 and 443 for
+  installs without a proxy) is reachable only then;
 - the check stage verifies, under enforce, that a guest can't reach management.
 """
 
@@ -85,52 +86,39 @@ def instance_tfvars(alloc: Allocation, images: Dict[str, Image], role_vars: dict
     }
 
 
-def guests_have_proxy() -> bool:
-    """Whether guests install packages through a proxy, as ansible/inventory/proxy.ini decides:
-    TF_VAR_proxy when it is set (even empty), else the controller's http_proxy."""
-    env = environment.job_env()
-    if "TF_VAR_proxy" in env:
-        return bool(env["TF_VAR_proxy"].strip())
-    return bool((env.get("http_proxy") or env.get("HTTP_PROXY") or "").strip())
-
-
-def _egress_rule(group: str) -> Optional[int]:
+def _set_group(group: str, open_: bool) -> bool:
     from services.proxmox_client import proxmox_client
 
     rules = proxmox_client.get_firewall_group_rules(group)
     if not rules:
-        return None
-    return min(r["pos"] for r in rules)
+        logger.error("Security group %s has no rules to %s", group, "open" if open_ else "close")
+        return False
+    return all([proxmox_client.set_firewall_group_rule(group, r["pos"], open_) for r in rules])
 
 
 async def set_egress(open_: bool, out: Optional[dict] = None) -> bool:
-    """Open or close the deployment's egress rule. False when there is none or it can't be set."""
-    from services.proxmox_client import proxmox_client
-
+    """Open or close every rule of the deployment's egress group. False when there are none or one
+    can't be set."""
     out = core_output() if out is None else out
     if not out:
         return False
-    group = out["groups"]["egress"]
-    pos = await asyncio.to_thread(_egress_rule, group)
-    if pos is None:
-        logger.error("Security group %s has no rule to %s", group, "open" if open_ else "close")
-        return False
-    return await asyncio.to_thread(proxmox_client.set_firewall_group_rule, group, pos, open_)
+    return await asyncio.to_thread(_set_group, out["groups"]["egress"], open_)
 
 
 @contextlib.asynccontextmanager
 async def egress_window(ctx=None):
-    """Around an Ansible run: with the firewall on and no proxy for the guests, let them reach the
-    internet on 80 and 443 for the run (the egress group, terraform/mgmt_firewall.tf)."""
+    """Around an Ansible run, with the firewall on: let guests reach management_allow (the proxy, the
+    resolver) and the internet on 80 and 443 for the run (the egress group, terraform/mgmt_firewall.tf),
+    and close it after, whatever happens."""
     out = core_output()
-    if not out or guests_have_proxy():
+    if not out:
         yield
         return
     if await set_egress(True, out):
         if ctx is not None:
-            ctx.log(f"Management firewall: guests may reach the internet on 80 and 443 for this run ({out['groups']['egress']})")
+            ctx.log(f"Management firewall: guests may reach the proxy, the resolver and the internet on 80 and 443 for this run ({out['groups']['egress']})")
     elif ctx is not None:
-        ctx.log("Management firewall: couldn't open the egress rule; package installs without a proxy may fail")
+        ctx.log("Management firewall: couldn't open the egress window; package installs may fail")
     try:
         yield
     finally:

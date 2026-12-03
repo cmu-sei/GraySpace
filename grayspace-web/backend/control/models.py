@@ -48,8 +48,9 @@ class ProxmoxConnectionFields(BaseModel):
         "Addresses or CIDRs GraySpace reaches the management network from, as the guests see it: a NAT's address when there is one "
         "(TF_VAR_mgmt_sources). Required for audit and enforce. Empty clears it"))
     management_allow: Optional[List[str]] = Field(None, description=(
-        "What guests may reach on the management network, as address[/prefix][:port][/udp], e.g. the proxy 192.0.2.10:3128 and the "
-        "management resolver 10.0.0.1:53/udp (TF_VAR_mgmt_allow). Empty clears it"))
+        "What guests may reach on the management network while GraySpace configures them (and only then), as "
+        "address[/prefix][:port][/udp], e.g. the proxy 192.0.2.10:3128 and the management resolver 10.0.0.1:53/udp (TF_VAR_mgmt_allow). "
+        "Empty clears it"))
     api_token: Optional[str] = Field(None, description="user@realm!name=secret (PROXMOX_VE_API_TOKEN). Write-only; empty clears it")
     password: Optional[str] = Field(None, description="PROXMOX_VE_PASSWORD. Write-only; empty clears it")
     ssh_password: Optional[str] = Field(None, description="PROXMOX_VE_SSH_PASSWORD. Write-only; empty clears it")

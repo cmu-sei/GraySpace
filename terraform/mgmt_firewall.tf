@@ -90,7 +90,7 @@ resource "proxmox_virtual_environment_firewall_ipset" "mgmt" {
 resource "proxmox_virtual_environment_cluster_firewall_security_group" "mgmt" {
   count   = local.mgmt_firewall_on ? 1 : 0
   name    = local.mgmt_groups.mgmt
-  comment = "GraySpace ${var.environment_id}: SSH from the controller; the proxy and resolver"
+  comment = "GraySpace ${var.environment_id}: SSH from the controller"
 
   rule {
     type    = "in"
@@ -99,17 +99,6 @@ resource "proxmox_virtual_environment_cluster_firewall_security_group" "mgmt" {
     dport   = "22"
     source  = "+${local.mgmt_ipsets.ctl}"
     comment = "Ansible, checks and jobs over SSH"
-  }
-  dynamic "rule" {
-    for_each = var.mgmt_allow
-    content {
-      type    = "out"
-      action  = "ACCEPT"
-      dest    = rule.value.dest
-      proto   = rule.value.proto
-      dport   = rule.value.dport
-      comment = rule.value.comment
-    }
   }
 
   depends_on = [proxmox_virtual_environment_firewall_ipset.mgmt]
@@ -174,13 +163,28 @@ resource "proxmox_virtual_environment_cluster_firewall_security_group" "desktop"
   depends_on = [proxmox_virtual_environment_firewall_ipset.mgmt]
 }
 
-# Package installs without a proxy go straight out through the management gateway. The rule stays
-# off: jobs that run Ansible turn it on for the run and off again (services/mgmt_firewall.py).
+# What guests reach on management while GraySpace configures them: management_allow (the proxy,
+# the resolver) and, for package installs without a proxy, the internet on 80 and 443 through the
+# management gateway. Every rule stays off: jobs that run Ansible turn them on for the run and off
+# again (services/mgmt_firewall.py; scripts/mgmt_egress.py for task configure), so outside a job a
+# guest reaches nothing on management, not even the site's proxy or resolver.
 resource "proxmox_virtual_environment_cluster_firewall_security_group" "egress" {
   count   = local.mgmt_firewall_on ? 1 : 0
   name    = local.mgmt_groups.egress
-  comment = "GraySpace ${var.environment_id}: package installs without a proxy, on only while a job runs Ansible"
+  comment = "GraySpace ${var.environment_id}: the proxy, the resolver and package installs, on only while a job runs Ansible"
 
+  dynamic "rule" {
+    for_each = var.mgmt_allow
+    content {
+      type    = "out"
+      action  = "ACCEPT"
+      dest    = rule.value.dest
+      proto   = rule.value.proto
+      dport   = rule.value.dport
+      enabled = false
+      comment = rule.value.comment
+    }
+  }
   rule {
     type    = "out"
     action  = "ACCEPT"

@@ -55,11 +55,15 @@ run "enforce" {
     error_message = "SSH only from the controller's IP set"
   }
   assert {
-    condition     = [for r in slice(proxmox_virtual_environment_cluster_firewall_security_group.mgmt[0].rule, 1, 3) : "${r.type} ${r.dest}:${r.dport}/${r.proto}"] == ["out 192.0.2.10:80/tcp", "out 10.0.0.1:53/udp"]
-    error_message = "mgmt_allow becomes outbound rules"
+    condition     = length(proxmox_virtual_environment_cluster_firewall_security_group.mgmt[0].rule) == 1
+    error_message = "The always-on group allows SSH from the controller and nothing else"
   }
   assert {
-    condition     = proxmox_virtual_environment_cluster_firewall_security_group.egress[0].rule[0].enabled == false
+    condition     = [for r in proxmox_virtual_environment_cluster_firewall_security_group.egress[0].rule : "${r.type} ${coalesce(r.dest, "any")}:${r.dport}/${r.proto}"] == ["out 192.0.2.10:80/tcp", "out 10.0.0.1:53/udp", "out any:80,443/tcp"]
+    error_message = "mgmt_allow and direct 80/443 are in the egress window"
+  }
+  assert {
+    condition     = alltrue([for r in proxmox_virtual_environment_cluster_firewall_security_group.egress[0].rule : r.enabled == false])
     error_message = "The egress window is closed unless a job opens it"
   }
   assert {

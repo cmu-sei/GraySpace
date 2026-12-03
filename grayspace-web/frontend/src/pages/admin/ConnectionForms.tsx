@@ -167,7 +167,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
           <div className="gs-field">
             <label htmlFor="px-mgmt-allow">Guests may reach</label>
             <input id="px-mgmt-allow" className="gs-mono" value={mgmtAllow} onChange={(e) => setMgmtAllow(e.target.value)} placeholder="192.0.2.10:3128, 10.0.0.1:53/udp" />
-            <div className="gs-hint">The proxy and the management resolver: address[/prefix][:port][/udp]</div>
+            <div className="gs-hint">The proxy and the management resolver, reachable only while GraySpace configures guests: address[/prefix][:port][/udp]</div>
           </div>
         </div>}
         <div className="gs-grid2">

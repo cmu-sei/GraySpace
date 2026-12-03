@@ -206,10 +206,10 @@ it) lets through only what GraySpace needs:
 | The exporters (9100, 9342) on core routers | in, from Prometheus |
 | Prometheus (9090) | in, from `management_sources`; out to the core routers' exporters |
 | An enclave desktop's websockify (6080) | in, from `management_sources` |
-| The proxy, the management resolver, anything else listed | out, to `management_allow` |
+| The proxy, the management resolver, anything else listed | out, to `management_allow`, only while a GraySpace job runs Ansible |
 | A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port |
 | DHCP on management | both ways |
-| Package installs without a proxy (80, 443) | out, only while a GraySpace job runs Ansible |
+| Package installs without a proxy (80, 443) | out, to anywhere, only while a GraySpace job runs Ansible |
 
 Everything else on management is dropped both ways: guest to guest, guest to the controller, the
 gateway and the Proxmox hosts. The simulation's NICs never meet the firewall, so its routing and
@@ -240,9 +240,14 @@ no management NIC.
 - **The IP filter** (enforce): each guest may send only from its management address, which the
   module writes into the guest's `ipfilter-net<N>` from the address the guest reports (the one the
   jobs' `mgmt_ips` use). A lease that changes is picked up by the next apply.
-- **The egress window.** Without a proxy for the guests, packages install straight through the
-  management gateway, so jobs that run Ansible open the egress group's rule for the run and close it
-  after; a worker closes one a crashed job left open when it starts. With a proxy it stays closed.
+- **The egress window.** Guests need the proxy and the resolver only while Ansible installs
+  packages, and a trainee with root who could reach the proxy would reach the real internet
+  through it. So `management_allow` and direct 80/443 (for installs without a proxy) are in the
+  egress group, every rule off: jobs that run Ansible open them for the run and close them after,
+  whatever happens, and `task configure` does the same (`scripts/mgmt_egress.py run --
+  ansible-playbook main.yml`; `scripts/mgmt_egress.py close` after a crash). A worker closes a
+  window a crashed job left open when it starts. Outside a job a guest reaches nothing on
+  management; a `ghosts-client` host keeps its GHOSTS API.
 - **Checks.** Preflight errors without `management_sources` and warns while the datacenter firewall
   is off (the rules exist and nothing enforces them). Under enforce, an enclave's check stage
   verifies from one host per site that Prometheus and the edge's SSH don't answer over management.

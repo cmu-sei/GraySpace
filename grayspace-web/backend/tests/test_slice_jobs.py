@@ -151,7 +151,7 @@ class Jobs(unittest.TestCase):
                 return 1, ""
             return 0, "200"
         iid, job = self.create("residential-customer")
-        with patch.object(stages, "ssh", side_effect=ssh), patch.object(mgmt_firewall, "guests_have_proxy", return_value=False):
+        with patch.object(stages, "ssh", side_effect=ssh):
             done = self.run_job(job)
         self.assertEqual(done.state, "succeeded", self.log(job))
         applied = self.checkout.state("slice", iid)
@@ -160,7 +160,7 @@ class Jobs(unittest.TestCase):
         self.assertEqual(len(applied["mgmt_desktops"]), 1)
         self.assertTrue(any("10.0.5.2', 9090" in c for c in blocked))
         self.assertIn("over management: blocked", self.log(job))
-        # No proxy for the guests: configure opened the egress rule and closed it
+        # Configure opened the egress window and closed it
         self.assertEqual([c.args[0] for c in self.egress.call_args_list], [True, False])
 
     def test_a_guest_reaching_management_fails_the_check(self):

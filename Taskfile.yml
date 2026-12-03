@@ -95,7 +95,8 @@ tasks:
     desc: Run Ansible to configure all containers, holding the node lock
     dir: ansible
     cmds:
-      - source {{.ENV_FILE}} && {{.ROOT_DIR}}/scripts/with-node-lock.sh ansible-playbook main.yml
+      # With the management firewall on, the guests reach the proxy and the resolver only for the run
+      - source {{.ENV_FILE}} && {{.ROOT_DIR}}/scripts/with-node-lock.sh python3 {{.ROOT_DIR}}/scripts/mgmt_egress.py run -- ansible-playbook main.yml
 
   backend:venv:
     desc: Create or update grayspace-web/backend/.venv (Python 3.10-3.13; PYTHON= to choose) for slice tasks, tests and Aspire
