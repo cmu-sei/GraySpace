@@ -232,6 +232,19 @@ docker compose -f container/compose.yaml exec grayspace task slice:up SLICE=exam
 docker compose -f container/compose.yaml exec -w /data/deployments/abd/work grayspace task plan
 ```
 
+### Run a demo
+
+`container/compose.demo.yaml` runs GraySpace in simulated mode, for demos and screen recordings, on any Docker host: no Proxmox and no environment file of your own. Every router of a sample topology reports as running, and a router-metrics simulator feeds Prometheus, so the map's links, BGP sessions and the core's health behave as on a deployed core. Stopping a router in the web UI takes its links down, and starting it brings them back. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
+
+```bash
+docker compose -f container/compose.demo.yaml pull     # the published image, cmusei/grayspace:main
+docker compose -f container/compose.demo.yaml up -d
+```
+
+Open `http://localhost:8081` (`GRAYSPACE_PORT` changes it) and sign in as `admin`, password `grayspace-dev`. The demo has one deployment, `dev`. The `builder` and `user` accounts (same password) see it once admin adds them under the deployment's Settings > Members. `GRAYSPACE_IMAGE` picks another image: a release (`cmusei/grayspace:1.2.3`), or `grayspace:local`, which `docker compose -f container/compose.yaml build` builds from this checkout (skip `pull` for it: it isn't on Docker Hub). The demo keeps its state across restarts; `docker compose -f container/compose.demo.yaml down -v` resets it for the next one.
+
+Its settings are in `container/demo.environment`, mounted as the site environment file. The token and passwords there are public, so the demo listens on `127.0.0.1` only. `GRAYSPACE_BIND=0.0.0.0` opens it to the network, for example to record from another machine; anyone who can reach it can then sign in as admin.
+
 ### Test the image in the devcontainer
 
 The devcontainer has Docker-in-Docker. Nested containers there can't reach a DNS server on their own network, so add the test-only override, which builds and runs on the devcontainer's network (the UI is then on port 80 of the devcontainer):

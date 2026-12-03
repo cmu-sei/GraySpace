@@ -1,0 +1,59 @@
+# GraySpace in simulated mode, for demos and screen recordings: no Proxmox, no site environment file.
+# Every router of a sample topology (tests/golden/tfvars-full.json) reports as running, and a router
+# metrics simulator feeds Prometheus, so the map's links, BGP sessions and failures behave as on a
+# deployed core. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
+# See docs/install.md ("Run a demo").
+#
+#   docker compose -f container/compose.demo.yaml pull     # skip with a local image (grayspace:local)
+#   docker compose -f container/compose.demo.yaml up -d
+#
+# Then open http://localhost:8081 (GRAYSPACE_PORT changes it) and sign in as admin, password
+# grayspace-dev; it listens on this machine only. GRAYSPACE_IMAGE picks the image, default
+# cmusei/grayspace:main: a release (cmusei/grayspace:1.2.3), or grayspace:local, which
+# docker compose -f container/compose.yaml build makes from this checkout.
+# docker compose -f container/compose.demo.yaml down -v starts the next demo from scratch.
+name: grayspace-demo
+services:
+  grayspace:
+    # No build here: a build tagged cmusei/grayspace:main would stand in for the published image.
+    image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
+    restart: unless-stopped
+    ports:
+      # This machine only, since the demo's passwords and token are public. GRAYSPACE_BIND=0.0.0.0
+      # opens it to the network.
+      - "${GRAYSPACE_BIND:-127.0.0.1}:${GRAYSPACE_PORT:-8081}:80"
+    volumes:
+      - grayspace-demo-data:/data
+      - simulation:/simulation
+      - ./demo.environment:/config/environment:ro
+    depends_on:
+      - prometheus
+
+  # The routers' frr_exporter and node_exporter, simulated (aspire/simulator/router_metrics.py). It
+  # reads the routers the web UI stops from the shared state file.
+  router-metrics:
+    image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
+    restart: unless-stopped
+    entrypoint: ["python3", "/opt/grayspace/aspire/simulator/router_metrics.py"]
+    environment:
+      TFVARS: /opt/grayspace/tests/golden/tfvars-full.json
+      STATE_FILE: /simulation/stopped.json
+      PORT: "9342"
+      SIM_QUIET: "1"
+    volumes:
+      - simulation:/simulation
+
+  prometheus:
+    # The version the Aspire AppHost runs (aspire/GraySpace.AppHost/AppHost.cs)
+    image: prom/prometheus:v3.6.0
+    restart: unless-stopped
+    # A day of data, as the Aspire AppHost keeps
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=1d"]
+    volumes:
+      - ./demo-prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - router-metrics
+
+volumes:
+  grayspace-demo-data:
+  simulation:

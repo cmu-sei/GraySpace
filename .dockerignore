@@ -1,5 +1,6 @@
 # The GraySpace image (container/Dockerfile) gets code only: no state, keys, credentials, site
 # settings, caches or large artifacts. Patterns with **/ apply at any depth.
+# container/compose.demo.yaml runs aspire/simulator/ and tests/golden/tfvars-full.json from the image: keep them.
 .git
 GHOSTS/
 **/.claude/

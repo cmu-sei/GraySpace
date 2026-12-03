@@ -1,0 +1,16 @@
+# Prometheus for container/compose.demo.yaml: the simulated routers' metrics. The simulator labels
+# every series with instance="<router>", which honor_labels keeps, as relabelling does on a core.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: frr
+    honor_labels: true
+    metrics_path: /metrics/frr
+    static_configs:
+      - targets: ["router-metrics:9342"]
+  - job_name: node
+    honor_labels: true
+    metrics_path: /metrics/node
+    static_configs:
+      - targets: ["router-metrics:9342"]
