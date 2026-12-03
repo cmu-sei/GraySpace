@@ -222,6 +222,44 @@ class ProxmoxClient:
             self._connected = False
             return None
 
+    def get_cluster_firewall_options(self) -> Optional[Dict[str, Any]]:
+        """The datacenter firewall's options ({"enable": 1, ...}; no "enable" means off), or None
+        when they can't be read."""
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            return self.proxmox.cluster.firewall.options.get()
+        except Exception as e:
+            logger.error(f"Error reading the datacenter firewall options: {e}")
+            self._connected = False
+            return None
+
+    def get_firewall_group_rules(self, group: str) -> Optional[List[Dict[str, Any]]]:
+        """A cluster security group's rules (pos, enable, ...), or None when it can't be read."""
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            return self.proxmox.cluster.firewall.groups(group).get()
+        except Exception as e:
+            logger.error(f"Error reading security group {group}: {e}")
+            self._connected = False
+            return None
+
+    def set_firewall_group_rule(self, group: str, pos: int, enabled: bool) -> bool:
+        """Turn one rule of a cluster security group on or off."""
+        if dev_simulation.enabled():
+            return True
+        try:
+            self._connect()
+            self.proxmox.cluster.firewall.groups(group)(pos).put(enable=1 if enabled else 0)
+            return True
+        except Exception as e:
+            logger.error(f"Error setting rule {pos} of security group {group}: {e}")
+            self._connected = False
+            return False
+
     def get_sdn_zones(self) -> Optional[List[Dict[str, Any]]]:
         """The cluster's SDN zones, or None when SDN can't be read."""
         if dev_simulation.enabled():

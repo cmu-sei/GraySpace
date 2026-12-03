@@ -140,3 +140,47 @@ run "crucible_on_all_marked" {
     error_message = "Registrations join the base's team; VM hosts are QEMU, containers LXC"
   }
 }
+
+# Management isolation (mgmt_firewall.tf): only each guest's management NIC meets the firewall
+run "mgmt_firewall_enforce" {
+  command = plan
+  variables {
+    mgmt_firewall = "enforce"
+    mgmt_groups   = { mgmt = "abc-mgmt", exporter = "abc-exp", prom = "abc-prom", desktop = "abc-dsk", egress = "abc-egress" }
+  }
+
+  assert {
+    condition = alltrue([
+      for c in concat(values(proxmox_virtual_environment_container.edge), values(proxmox_virtual_environment_container.lxc)) :
+      c.network_interface[length(c.network_interface) - 1].firewall == true && alltrue([for nic in slice(c.network_interface, 0, length(c.network_interface) - 1) : nic.firewall != true])
+    ])
+    error_message = "Containers: the management NIC (the last) has the firewall, the simulation's don't"
+  }
+
+  assert {
+    condition     = alltrue([for v in values(proxmox_virtual_environment_vm.vm) : v.network_device[1].firewall == true && v.network_device[0].firewall != true])
+    error_message = "VMs: the management NIC (the second) has the firewall, the simulated one doesn't"
+  }
+
+  assert {
+    condition     = alltrue([for c in values(proxmox_virtual_environment_container.oci) : alltrue([for nic in c.network_interface : nic.firewall != true])])
+    error_message = "OCI hosts have no management NIC, so no firewall"
+  }
+
+  assert {
+    condition     = length(module.mgmt_firewall) == 1
+    error_message = "The guests' rules"
+  }
+}
+
+run "mgmt_firewall_off" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for c in concat(values(proxmox_virtual_environment_container.edge), values(proxmox_virtual_environment_container.lxc), values(proxmox_virtual_environment_container.oci)) :
+      alltrue([for nic in c.network_interface : nic.firewall != true])
+    ]) && length(module.mgmt_firewall) == 0
+    error_message = "Off by default: no firewall anywhere"
+  }
+}

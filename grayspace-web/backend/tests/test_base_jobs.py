@@ -389,6 +389,34 @@ class RealPreflight(unittest.TestCase):
         self.assertNotIn("leak-safeguard", checks)  # not checked yet: not shown
         self.assertNotIn("ghosts-vm", checks)  # the base has no GHOSTS VM to warn about (contract 1.25)
 
+    def with_env(self, **extra):
+        path = self.checkout.root / ".environment"
+        path.write_text(path.read_text() + "".join(f"export {k}='{v}'\n" for k, v in extra.items()))
+        environment._load_env.cache_clear()
+
+    def test_management_firewall_off_isnt_checked(self):
+        _, checks = self.checks()
+        self.assertNotIn("mgmt_firewall", checks)
+
+    def test_management_firewall_needs_sources(self):
+        self.with_env(TF_VAR_mgmt_firewall="enforce")
+        result, checks = self.checks()
+        self.assertEqual(checks["mgmt_firewall"].status, "error")
+        self.assertFalse(result.ready)
+
+    def test_management_firewall_warns_while_the_datacenter_firewall_is_off(self):
+        from services.proxmox_client import proxmox_client
+
+        self.with_env(TF_VAR_mgmt_firewall="audit", TF_VAR_mgmt_sources='["10.0.0.2"]')
+        with patch.object(proxmox_client, "get_cluster_firewall_options", MagicMock(return_value={"digest": "x"})):
+            result, checks = self.checks()
+        self.assertEqual(checks["mgmt_firewall"].status, "warning")
+        self.assertIn("datacenter firewall is off", checks["mgmt_firewall"].message)
+        self.assertTrue(result.ready)
+        with patch.object(proxmox_client, "get_cluster_firewall_options", MagicMock(return_value={"enable": 1})):
+            _, checks = self.checks()
+        self.assertEqual(checks["mgmt_firewall"].status, "ok")
+
     def test_nothing_deployed_needs_a_version(self):
         result, checks = self.checks(version=None)
         self.assertFalse(result.ready)

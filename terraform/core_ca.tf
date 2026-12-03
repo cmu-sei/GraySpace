@@ -30,6 +30,9 @@ resource "proxmox_virtual_environment_container" "core_ca" {
   network_interface {
     name   = "eth${length(each.value.interfaces)}"
     bridge = var.proxmox_mgmt_bridge
+    # Management isolation (mgmt_firewall.tf): only this NIC meets the Proxmox firewall; unset when
+    # off, as before it existed
+    firewall = local.mgmt_firewall_on ? true : null
   }
   initialization {
     hostname = each.key

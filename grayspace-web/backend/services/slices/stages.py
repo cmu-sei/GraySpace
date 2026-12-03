@@ -27,6 +27,7 @@ from models.instances import (
 from models.slices import SliceSpec
 from services import events
 from services.base_service import version_ref
+from services import mgmt_firewall
 from services.slices import catalog, desktop, environment, manifest, plan, render, service, store
 from services.slices.runner import FAILURE_HOOKS, KINDS, JobContext, StageError
 
@@ -450,9 +451,48 @@ async def stage_render(ctx: JobContext, record: InstanceRecord):
     if missing:
         raise StageError(f"Images no longer in the catalog: {', '.join(missing)}")
     team = crucible_team_id()
-    store.write_text(instance_tfvars(record.id), render.dumps(render.instance_tfvars(record.allocation, images, env, certs, team)))
+    store.write_text(instance_tfvars(record.id), render.dumps(rendered_tfvars(record, images, env, certs, team)))
     write_images_tfvars(env, images_in_use(extra=record.allocation.images))
     ctx.log(f"Wrote {instance_tfvars(record.id)}" + (f"; guests join the core's Crucible team {team}" if team else ""))
+    firewall = mgmt_firewall.mode()
+    if firewall != "off":
+        ctx.log(f"Management firewall ({firewall}): the guests' management NICs join the core's security groups")
+
+
+def rendered_tfvars(record: InstanceRecord, images, env, certs=None, team=None) -> dict:
+    """The instance's tfvars: its allocation, plus the core's management firewall when it has one."""
+    out = render.instance_tfvars(record.allocation, images, env, certs, team)
+    out.update(mgmt_firewall.instance_tfvars(record.allocation, images, spec_of(record).role_vars))
+    return out
+
+
+MGMT_KEYS = ("mgmt_firewall", "mgmt_groups", "mgmt_desktops", "mgmt_rules")
+
+
+async def sync_mgmt_firewall(ctx: JobContext, out: Optional[dict]):
+    """Bring every applied instance's management firewall to the core's (out, the core's
+    mgmt_firewall output; None is off): an instance renders it only when it is created, so a core
+    that turns the firewall on, changes its mode or turns it off re-applies its instances. Only the
+    instances whose inputs change are applied. Runs inside a core job, under the node lock."""
+    module = environment.slice_module()
+    images = catalog.images()
+    initialized = False
+    for record in store.live_instances():
+        path = instance_tfvars(record.id)
+        if record.allocation is None or not path.exists():
+            continue
+        current = json.loads(path.read_text())
+        wanted = mgmt_firewall.instance_tfvars(record.allocation, images, spec_of(record).role_vars, out) if out else {}
+        if {k: current[k] for k in MGMT_KEYS if k in current} == wanted:
+            continue
+        updated = {k: v for k, v in current.items() if k not in MGMT_KEYS}
+        updated.update(wanted)
+        store.write_text(path, render.dumps(updated))
+        if not initialized:
+            await tf_init(ctx, module)
+            initialized = True
+        ctx.log(f"Instance {record.id}: management firewall {wanted.get('mgmt_firewall', 'off')}")
+        await converge(ctx, module, [f"-var-file={path}"], workspace=record.id, what=f"{record.id} management firewall")
 
 
 async def stage_apply(ctx: JobContext, record: InstanceRecord):
@@ -542,9 +582,10 @@ async def stage_configure(ctx: JobContext, record: InstanceRecord):
     store.write_text(vars_file(record.id), render.ansible_vars_yaml(variables), mode=0o600)
     # inventory/proxy.ini: the proxy variables (from the environment) that the base's plays use too
     proxy_vars = environment.codebase() / "ansible" / "inventory" / "proxy.ini"
-    await ctx.run(["ansible-playbook", "-i", str(proxy_vars), "-i", str(inventory_file(record.id)),
-                   "-e", f"@{vars_file(record.id)}", "slice.yml"],
-                  environment.codebase() / "ansible", env=ansible_env())
+    async with mgmt_firewall.egress_window(ctx):
+        await ctx.run(["ansible-playbook", "-i", str(proxy_vars), "-i", str(inventory_file(record.id)),
+                       "-e", f"@{vars_file(record.id)}", "slice.yml"],
+                      environment.codebase() / "ansible", env=ansible_env())
 
 
 def record_target(record: InstanceRecord, host_name: str) -> Optional[str]:
@@ -612,6 +653,12 @@ async def stage_conditions(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{canonical}: {cond.model_dump(exclude_none=True)}")
 
 
+def _connect_script(addr: str, port: int) -> str:
+    """A shell command that exits 0 when a TCP connection to addr:port opens within 3 seconds."""
+    return (f"python3 -c \"import socket,sys; s=socket.socket(); s.settimeout(3); "
+            f"sys.exit(0 if s.connect_ex(('{addr}', {port})) == 0 else 1)\"")
+
+
 async def desktop_probe(ip: str, header: Optional[str]) -> Optional[int]:
     return await desktop.probe(ip, header)
 
@@ -635,6 +682,8 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
     base = service.context()
     problems = []
     tld = sorted(base.tlds)[0] if base.tlds else None
+    firewall = mgmt_firewall.core_output()
+    isolated = firewall is not None and firewall["mode"] == "enforce"
     internet_hosts = [h for h in alloc.hosts if h.site is None]
     target = internet_hosts[0].ip if internet_hosts else next((s.ip for s in base.dns.values() if s.role == "resolver"), None)
 
@@ -651,6 +700,17 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         if probe is None:
             ctx.log(f"Site {site.name}: no Linux host to probe from")
             continue
+        if isolated:
+            # Under enforce, a site host reaches nothing on management: not Prometheus, not
+            # another guest's SSH. Not retried: a firewall that holds holds at once.
+            targets = [(firewall.get("prometheus"), 9090, "Prometheus"), (ips.get(site.edge), 22, f"{site.edge}'s SSH")]
+            for addr, port, what in targets:
+                if not addr:
+                    continue
+                code, _ = await ssh(ips[probe.hostname], _connect_script(addr, port))
+                ctx.log(f"{probe.hostname} -> {what} ({addr}:{port}) over management: {'REACHABLE' if code == 0 else 'blocked'}")
+                if code == 0:
+                    problems.append(f"{probe.hostname} reaches {what} ({addr}:{port}) over management; the management firewall isn't holding")
         if tld:
             async def resolve_check(ip=ips[probe.hostname]):
                 code, out = await ssh(ip, f"getent hosts ns1.{tld}")
@@ -837,8 +897,7 @@ async def destroy_resources(ctx: JobContext, record: InstanceRecord):
             ctx.log("No allocation: nothing to destroy")
             return
         env = render_env()
-        store.write_text(instance_tfvars(record.id), render.dumps(render.instance_tfvars(record.allocation, catalog.images(), env,
-                                                                                         crucible_team_id=crucible_team_id())))
+        store.write_text(instance_tfvars(record.id), render.dumps(rendered_tfvars(record, catalog.images(), env, team=crucible_team_id())))
     env = tf_env(record.id)
     # As for the base: the Crucible provider's refresh can panic, and its delete path works
     crucible = ["-refresh=false"] if registered_in_crucible(record.id) else []
@@ -943,7 +1002,9 @@ async def run_plan(ctx: JobContext, job: JobRecord):
     ctx.update(result=result)
     ctx.stage("render")
     scratch = store.data_dir() / "jobs" / f"{job.id}.tfvars.json"
-    store.write_text(scratch, render.dumps(render.instance_tfvars(allocation, catalog.images(), env, crucible_team_id=crucible_team_id())))
+    images = catalog.images()
+    store.write_text(scratch, render.dumps({**render.instance_tfvars(allocation, images, env, crucible_team_id=crucible_team_id()),
+                                            **mgmt_firewall.instance_tfvars(allocation, images, spec.role_vars)}))
     ctx.stage("plan")
     module = environment.slice_module()
     workspace = f"plan-{job.id}"

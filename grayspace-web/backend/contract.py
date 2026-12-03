@@ -147,6 +147,10 @@ stays up, and the BGP session and OSPF adjacency over the link time out) or on i
 the enclave instances attached there (the answer's `attached_instances`). Reset changes brings it up, and a preset
 may hold `interface.down`. A link with an interface shut down is held by the core, like one with conditions: an
 instance's link actions on it get `LINK_OWNED`, and an enclave can't take it over.
+Since 1.28 a Proxmox connection can put the Proxmox firewall on the management NIC of every guest of its deployments, so
+users of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with
+the addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there
+(`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -179,7 +183,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.27.0",
+        version="1.28.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

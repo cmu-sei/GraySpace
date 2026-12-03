@@ -28,7 +28,11 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
     name: existing.name, host: existing.host, port: existing.port, verify_ssl: existing.verify_ssl, auth: existing.auth,
     username: existing.username ?? '', ssh_username: existing.ssh_username ?? '', default_node: existing.default_node,
     proxy_mode: existing.proxy_mode ?? 'site', proxy: existing.proxy ?? '', no_proxy: existing.no_proxy ?? '',
-  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site' });
+    management_firewall: existing.management_firewall ?? 'off',
+  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'off' });
+  // Comma- or space-separated in the form, lists in the API
+  const [mgmtSources, setMgmtSources] = useState((existing?.management_sources ?? []).join(', '));
+  const [mgmtAllow, setMgmtAllow] = useState((existing?.management_allow ?? []).join(', '));
   const [nodes, setNodes] = useState<ProxmoxNode[]>(existing?.nodes ?? [{ name: '' }]);
   // Empty: the server's default
   const [applyParallelism, setApplyParallelism] = useState(existing?.apply_parallelism ? String(existing.apply_parallelism) : '');
@@ -41,8 +45,10 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
   const setNode = (i: number, patch: Partial<ProxmoxNode>) => setNodes(nodes.map((n, j) => (j === i ? { ...n, ...patch } : n)));
   const parallelismValid = (v: string) => v === '' || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 100);
   const proxyValid = form.proxy_mode !== 'custom' || /^https?:\/\/\S+$/.test(form.proxy ?? '');
+  const list = (v: string) => v.split(/[\s,]+/).filter(Boolean);
+  const mgmtValid = form.management_firewall === 'off' || list(mgmtSources).length > 0;
   const valid = (existing || ID.test(id)) && form.host && nodes.length > 0 && nodes.every((n) => n.name)
-    && parallelismValid(applyParallelism) && parallelismValid(planParallelism) && proxyValid;
+    && parallelismValid(applyParallelism) && parallelismValid(planParallelism) && proxyValid && mgmtValid;
   // A value: that; emptied: 0, which clears a saved one back to the server's default; never set: left out
   const parallelism = (v: string, saved?: number | null) => (v !== '' ? Number(v) : saved ? 0 : undefined);
 
@@ -69,6 +75,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
       ...form, nodes: nodes.map((n) => ({ ...n })),
       apply_parallelism: parallelism(applyParallelism, existing?.apply_parallelism),
       plan_parallelism: parallelism(planParallelism, existing?.plan_parallelism),
+      management_sources: list(mgmtSources), management_allow: list(mgmtAllow),
     };
     try {
       if (existing) {
@@ -136,6 +143,31 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
           <div className="gs-field">
             <label htmlFor="px-no-proxy">Reached without it</label>
             <input id="px-no-proxy" className="gs-mono" value={form.no_proxy ?? ''} onChange={(e) => set({ no_proxy: e.target.value })} placeholder="localhost,10.0.0.0/8,.example.org" />
+          </div>
+        </div>}
+        <div className="gs-row" style={{ gap: 16, margin: '4px 0 8px' }}>
+          <span>Management firewall</span>
+          <div className="gs-seg" role="radiogroup" aria-label="Management firewall">
+            <button type="button" className={form.management_firewall === 'off' ? 'on' : ''} onClick={() => set({ management_firewall: 'off' })}>Off</button>
+            <button type="button" className={form.management_firewall === 'audit' ? 'on' : ''} onClick={() => set({ management_firewall: 'audit' })}>Audit</button>
+            <button type="button" className={form.management_firewall === 'enforce' ? 'on' : ''} onClick={() => set({ management_firewall: 'enforce' })}>Enforce</button>
+          </div>
+        </div>
+        <div className="gs-hint" style={{ marginBottom: 8 }}>
+          {form.management_firewall === 'off' ? 'Users of the simulation can reach the management network from any guest'
+            : form.management_firewall === 'audit' ? 'Rules on every guest\'s management NIC; what enforce would drop is logged, not dropped'
+              : 'Guests reach nothing on management but what GraySpace needs. Applied at the next core deploy; the datacenter firewall must be on'}
+        </div>
+        {form.management_firewall !== 'off' && <div className="gs-grid2">
+          <div className="gs-field">
+            <label htmlFor="px-mgmt-sources">GraySpace reaches guests from</label>
+            <input id="px-mgmt-sources" className="gs-mono" value={mgmtSources} onChange={(e) => setMgmtSources(e.target.value)} placeholder="10.0.0.2" />
+            <div className="gs-hint">{mgmtValid ? 'As the guests see it: a NAT\'s address when there is one' : 'Required: without it GraySpace couldn\'t reach its guests'}</div>
+          </div>
+          <div className="gs-field">
+            <label htmlFor="px-mgmt-allow">Guests may reach</label>
+            <input id="px-mgmt-allow" className="gs-mono" value={mgmtAllow} onChange={(e) => setMgmtAllow(e.target.value)} placeholder="192.0.2.10:3128, 10.0.0.1:53/udp" />
+            <div className="gs-hint">The proxy and the management resolver, reachable only while GraySpace configures guests: address[/prefix][:port][/udp]</div>
           </div>
         </div>}
         <div className="gs-grid2">

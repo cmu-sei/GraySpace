@@ -123,6 +123,12 @@ export interface ProxmoxConnection {
   proxy_mode?: 'site' | 'none' | 'custom';
   proxy?: string | null;
   no_proxy?: string | null;
+  /** The Proxmox firewall on every guest's management NIC (contract 1.28): off, audit (logs what enforce would drop) or enforce */
+  management_firewall?: 'off' | 'audit' | 'enforce';
+  /** Where GraySpace reaches the guests from, as they see it (a NAT's address when there is one); required unless off */
+  management_sources?: string[];
+  /** What guests may reach on management while GraySpace configures them: address[/prefix][:port][/udp], e.g. the proxy and the management resolver */
+  management_allow?: string[];
   secrets: string[];
   deployments: string[];
 }
