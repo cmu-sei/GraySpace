@@ -76,9 +76,10 @@ resource "proxmox_virtual_environment_firewall_ipset" "ipfilter" {
 
   # Always one entry: a block count that depends on an address unknown at plan time is one the
   # provider can't keep (bpg 0.114: "block count changed from 0 to 1"). Without an address the IP
-  # filter is off (options below), so the placeholder filters nothing.
+  # filter is off (options below), so the placeholder filters nothing. A plain address, as Proxmox
+  # stores it: "0.0.0.0/32" comes back as "0.0.0.0" and would replace the set at every apply.
   cidr {
-    name    = coalesce(each.value.mgmt_ip, "0.0.0.0/32")
+    name    = coalesce(each.value.mgmt_ip, "0.0.0.0")
     comment = "The guest's management address"
   }
 }
