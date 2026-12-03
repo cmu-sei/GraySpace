@@ -60,29 +60,32 @@ module "mgmt_firewall" {
   guests = merge(
     {
       for k, c in proxmox_virtual_environment_container.edge : k => {
-        vm_id   = c.vm_id
-        kind    = "lxc"
-        iface   = "net${length(var.edges[k].interfaces)}"
-        mgmt_ip = try(c.ipv4["eth${length(var.edges[k].interfaces)}"], null)
-        groups  = local.mgmt_base_groups
-        rules   = lookup(var.mgmt_rules, k, [])
+        vm_id    = c.vm_id
+        instance = c.network_interface[length(c.network_interface) - 1].mac_address
+        kind     = "lxc"
+        iface    = "net${length(var.edges[k].interfaces)}"
+        mgmt_ip  = try(c.ipv4["eth${length(var.edges[k].interfaces)}"], null)
+        groups   = local.mgmt_base_groups
+        rules    = lookup(var.mgmt_rules, k, [])
       }
     },
     {
       for k, c in proxmox_virtual_environment_container.lxc : k => {
-        vm_id   = c.vm_id
-        kind    = "lxc"
-        iface   = "net1"
-        mgmt_ip = try(c.ipv4["eth1"], null)
-        groups  = concat(local.mgmt_base_groups, contains(var.mgmt_desktops, k) ? [local.mgmt_desktop] : [])
-        rules   = lookup(var.mgmt_rules, k, [])
+        vm_id    = c.vm_id
+        instance = c.network_interface[1].mac_address
+        kind     = "lxc"
+        iface    = "net1"
+        mgmt_ip  = try(c.ipv4["eth1"], null)
+        groups   = concat(local.mgmt_base_groups, contains(var.mgmt_desktops, k) ? [local.mgmt_desktop] : [])
+        rules    = lookup(var.mgmt_rules, k, [])
       }
     },
     {
       for k, v in proxmox_virtual_environment_vm.vm : k => {
-        vm_id = v.vm_id
-        kind  = "vm"
-        iface = "net1"
+        vm_id    = v.vm_id
+        instance = v.network_device[1].mac_address
+        kind     = "vm"
+        iface    = "net1"
         # As the guests output: the agent's address that is neither loopback nor the simulated one
         mgmt_ip = try([
           for a in flatten(v.ipv4_addresses) : a

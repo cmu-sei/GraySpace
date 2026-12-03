@@ -34,11 +34,14 @@ variable "node_name" {
 variable "guests" {
   description = "Guests by name: Proxmox ID, lxc or vm, the management NIC's config key (net3), its address once known, the security groups and extra rules"
   type = map(object({
-    vm_id   = number
-    kind    = string
-    iface   = string
-    mgmt_ip = optional(string)
-    groups  = list(string)
+    vm_id = number
+    # New with every create of the guest (its management NIC's MAC): the firewall resources are
+    # replaced with the guest, since the provider can't move a guest's rules to a new container
+    instance = string
+    kind     = string
+    iface    = string
+    mgmt_ip  = optional(string)
+    groups   = list(string)
     rules = optional(list(object({
       type    = string
       dest    = optional(string)
@@ -54,6 +57,11 @@ locals {
   enforce = var.mode == "enforce"
 }
 
+resource "terraform_data" "guest" {
+  for_each = var.guests
+  input    = each.value.instance
+}
+
 resource "proxmox_virtual_environment_firewall_ipset" "ipfilter" {
   for_each     = local.enforce ? var.guests : {}
   node_name    = var.node_name
@@ -61,6 +69,10 @@ resource "proxmox_virtual_environment_firewall_ipset" "ipfilter" {
   vm_id        = each.value.kind == "vm" ? each.value.vm_id : null
   name         = "ipfilter-${each.value.iface}"
   comment      = "GraySpace: the management address, the only source the IP filter allows"
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.guest[each.key]]
+  }
 
   # Always one entry: a block count that depends on an address unknown at plan time is one the
   # provider can't keep (bpg 0.114: "block count changed from 0 to 1"). Without an address the IP
@@ -76,6 +88,10 @@ resource "proxmox_virtual_environment_firewall_rules" "guest" {
   node_name    = var.node_name
   container_id = each.value.kind == "lxc" ? each.value.vm_id : null
   vm_id        = each.value.kind == "vm" ? each.value.vm_id : null
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.guest[each.key]]
+  }
 
   dynamic "rule" {
     for_each = each.value.groups
@@ -125,6 +141,10 @@ resource "proxmox_virtual_environment_firewall_options" "guest" {
   ipfilter = local.enforce && each.value.mgmt_ip != null
   ndp      = true
   radv     = false
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.guest[each.key]]
+  }
 
   # The rules first, so turning the firewall on never leaves a guest without them
   depends_on = [proxmox_virtual_environment_firewall_rules.guest, proxmox_virtual_environment_firewall_ipset.ipfilter]

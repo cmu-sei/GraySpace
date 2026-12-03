@@ -223,7 +223,10 @@ no management NIC.
   off: the addresses GraySpace reaches the guests from, as they see it; a NAT's address when there
   is one (a guest's `$SSH_CONNECTION` shows it). `management_allow`: what guests may reach there, as
   `address[/prefix][:port][/udp]`, at least the proxy by address and the management resolver
-  (`10.0.0.1:53/udp`, `10.0.0.1:53`); the proxy's hostname must resolve through that resolver. The
+  over UDP and TCP (`<resolver>:53/udp`, `<resolver>:53`); the proxy's hostname must resolve
+  through it. The resolver is the one the management DHCP hands out, which isn't necessarily its
+  gateway: read it on a guest (`DNS=` in `/run/systemd/netif/leases/*`, or `/etc/resolv.conf`).
+  Audit first: every guest's firewall log then lists what enforce would drop. The
   deployment's environment file exports them as `TF_VAR_mgmt_firewall`, `TF_VAR_mgmt_sources` and
   `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself.
 - **Applied by the core deploy.** The core's Terraform (`terraform/mgmt_firewall.tf`) makes the

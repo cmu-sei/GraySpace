@@ -51,6 +51,8 @@ locals {
     prom = "${var.environment_id}-prom"
     rtr  = "${var.environment_id}-rtr"
   }
+  prom_entries   = [coalesce(try(proxmox_virtual_environment_container.prometheus.ipv4["veth0"], null), "127.255.255.254")]
+  router_entries = [for i, k in sort(keys(var.routers)) : coalesce(local.core_mgmt_ip[k], cidrhost("127.255.0.0/17", i + 1))]
   # The management address of a core container: its last NIC's
   core_mgmt_ip = {
     for k, c in merge(
@@ -66,8 +68,12 @@ resource "proxmox_virtual_environment_firewall_ipset" "mgmt" {
   name     = each.value
   comment  = "GraySpace ${var.environment_id}: ${each.key == "ctl" ? "the controller's sources" : each.key == "prom" ? "Prometheus" : "core routers (scrape targets)"}"
 
+  # A known number of entries in a stable order: one per guest, by name. A count that depends on
+  # addresses unknown at plan time is one the provider can't keep ("block count changed"), and
+  # entries that shift position replace the set. A guest without an address yet holds a loopback
+  # placeholder, unique per position, which no guest sends from.
   dynamic "cidr" {
-    for_each = each.key == "ctl" ? var.mgmt_sources : each.key == "prom" ? compact([try(proxmox_virtual_environment_container.prometheus.ipv4["veth0"], null)]) : compact([for k in keys(var.routers) : local.core_mgmt_ip[k]])
+    for_each = each.key == "ctl" ? var.mgmt_sources : each.key == "prom" ? local.prom_entries : local.router_entries
     content {
       name = cidr.value
     }
@@ -194,29 +200,32 @@ module "mgmt_firewall" {
   guests = merge(
     {
       for k, c in proxmox_virtual_environment_container.routers : k => {
-        vm_id   = c.vm_id
-        kind    = "lxc"
-        iface   = "net${length(var.routers[k].interfaces)}"
-        mgmt_ip = local.core_mgmt_ip[k]
-        groups  = [local.mgmt_groups.mgmt, local.mgmt_groups.exporter, local.mgmt_groups.egress]
+        vm_id    = c.vm_id
+        instance = c.network_interface[length(c.network_interface) - 1].mac_address
+        kind     = "lxc"
+        iface    = "net${length(var.routers[k].interfaces)}"
+        mgmt_ip  = local.core_mgmt_ip[k]
+        groups   = [local.mgmt_groups.mgmt, local.mgmt_groups.exporter, local.mgmt_groups.egress]
       }
     },
     {
       for k, c in merge(proxmox_virtual_environment_container.core_dns, proxmox_virtual_environment_container.core_ca) : k => {
-        vm_id   = c.vm_id
-        kind    = "lxc"
-        iface   = "net${length(merge(var.core_dns, var.core_ca)[k].interfaces)}"
-        mgmt_ip = local.core_mgmt_ip[k]
-        groups  = [local.mgmt_groups.mgmt, local.mgmt_groups.egress]
+        vm_id    = c.vm_id
+        instance = c.network_interface[length(c.network_interface) - 1].mac_address
+        kind     = "lxc"
+        iface    = "net${length(merge(var.core_dns, var.core_ca)[k].interfaces)}"
+        mgmt_ip  = local.core_mgmt_ip[k]
+        groups   = [local.mgmt_groups.mgmt, local.mgmt_groups.egress]
       }
     },
     {
       prometheus = {
-        vm_id   = proxmox_virtual_environment_container.prometheus.vm_id
-        kind    = "lxc"
-        iface   = "net0"
-        mgmt_ip = try(proxmox_virtual_environment_container.prometheus.ipv4["veth0"], null)
-        groups  = [local.mgmt_groups.mgmt, local.mgmt_groups.prom, local.mgmt_groups.egress]
+        vm_id    = proxmox_virtual_environment_container.prometheus.vm_id
+        instance = proxmox_virtual_environment_container.prometheus.network_interface[0].mac_address
+        kind     = "lxc"
+        iface    = "net0"
+        mgmt_ip  = try(proxmox_virtual_environment_container.prometheus.ipv4["veth0"], null)
+        groups   = [local.mgmt_groups.mgmt, local.mgmt_groups.prom, local.mgmt_groups.egress]
       }
     },
   )
