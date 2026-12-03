@@ -106,6 +106,13 @@ async def startup_event():
     if dev_simulation.enabled():
         from services import dev_jobs
         dev_jobs.register()
+    else:
+        # Before any job runs: a job that died with the management firewall's egress rule open
+        from services import mgmt_firewall
+        try:
+            await asyncio.wait_for(mgmt_firewall.close_egress_on_start(), 20)
+        except asyncio.TimeoutError:
+            logger.warning("Timed out checking the management firewall's egress rule")
     await runner.start()
 
     # Start state monitoring background task

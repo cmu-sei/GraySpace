@@ -68,6 +68,9 @@ resource "proxmox_virtual_environment_container" "edge" {
   network_interface {
     name   = "eth${length(each.value.interfaces)}"
     bridge = var.proxmox_mgmt_bridge
+    # Management isolation (mgmt_firewall.tf): only this NIC meets the Proxmox firewall; unset when
+    # off, as before it existed
+    firewall = local.mgmt_firewall_on ? true : null
   }
   initialization {
     hostname = each.key
@@ -120,6 +123,9 @@ resource "proxmox_virtual_environment_container" "lxc" {
   network_interface {
     name   = "eth1"
     bridge = var.proxmox_mgmt_bridge
+    # Management isolation (mgmt_firewall.tf): only this NIC meets the Proxmox firewall; unset when
+    # off, as before it existed
+    firewall = local.mgmt_firewall_on ? true : null
   }
   features {
     nesting = true
@@ -224,6 +230,9 @@ resource "proxmox_virtual_environment_vm" "vm" {
   }
   network_device {
     bridge = var.proxmox_mgmt_bridge
+    # Management isolation (mgmt_firewall.tf): only this NIC meets the Proxmox firewall; unset when
+    # off, as before it existed
+    firewall = local.mgmt_firewall_on ? true : null
   }
   operating_system {
     type = each.value.os_family == "windows" ? "win11" : "l26"

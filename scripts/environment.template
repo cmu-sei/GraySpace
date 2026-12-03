@@ -45,6 +45,14 @@ export TF_VAR_router_password=""
 # export TF_VAR_proxy="http://proxy.corp.com:80"
 # Hosts and networks reached without the proxy, comma-separated
 # export TF_VAR_no_proxy="localhost,127.0.0.1,192.168.0.1/24,.corp.com"
+# Management isolation (docs/deployments.md): the Proxmox firewall on every guest's management NIC.
+# off (default), audit or enforce; needs the datacenter firewall on. A Proxmox connection in Admin >
+# Platform sets these for its deployments.
+# export TF_VAR_mgmt_firewall="off"
+# The addresses GraySpace reaches the guests from, as they see it (a NAT's when there is one)
+# export TF_VAR_mgmt_sources='["10.0.0.2"]'
+# What guests may reach on management: the proxy by address, the management resolver
+# export TF_VAR_mgmt_allow='[{"dest": "192.0.2.10", "dport": "80"}, {"dest": "10.0.0.1", "dport": "53", "proto": "udp"}, {"dest": "10.0.0.1", "dport": "53"}]'
 # Bearer token for the GraySpace Terrain API and the web UI's write routes ("generate" makes a random one)
 export GRAYSPACE_API_TOKEN="generate"
 # The web UI's first admin account, created on first start; its one-time password is in the API's log.

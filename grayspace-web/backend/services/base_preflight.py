@@ -168,7 +168,37 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
     if crucible_enabled(env):
         checks.extend(await _crucible_checks(env))
 
+    if node is not None:
+        check = await _mgmt_firewall_check(env)
+        if check is not None:
+            checks.append(check)
+
     return Preflight(ready=not any(c.status == "error" for c in checks), version=version, scope=scope, checks=checks)
+
+
+async def _mgmt_firewall_check(env: Dict[str, str]) -> Optional[PreflightCheck]:
+    """With the management firewall on (TF_VAR_mgmt_firewall audit or enforce): its rules apply only
+    while the datacenter firewall is on, which GraySpace leaves to an admin (docs/install.md), and
+    GraySpace needs the addresses it reaches its guests from. None when it is off."""
+    from services import mgmt_firewall
+
+    mode = (env.get("TF_VAR_mgmt_firewall") or "off").strip()
+    if mode == "off":
+        return None
+    try:
+        sources = json.loads(env.get("TF_VAR_mgmt_sources") or "[]")
+    except ValueError:
+        sources = None
+    if not sources:
+        return _check("mgmt_firewall", "error", f"The management firewall is {mode} but TF_VAR_mgmt_sources names no address "
+                      "GraySpace reaches its guests from; GraySpace couldn't configure them")
+    enabled = await asyncio.to_thread(mgmt_firewall.datacenter_enabled)
+    if enabled is None:
+        return _check("mgmt_firewall", "warning", f"The management firewall is {mode}, but the datacenter firewall's options can't be read")
+    if not enabled:
+        return _check("mgmt_firewall", "warning", f"The management firewall is {mode}, but the datacenter firewall is off: the rules "
+                      "are made and nothing enforces them. An admin turns it on (docs/install.md)")
+    return _check("mgmt_firewall", "ok", f"The management firewall is {mode}, and the datacenter firewall is on")
 
 
 async def _node_checks(env: Dict[str, str]) -> List[PreflightCheck]:

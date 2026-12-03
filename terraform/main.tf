@@ -109,6 +109,9 @@ resource "proxmox_virtual_environment_container" "prometheus" {
   network_interface {
     name   = "veth0"
     bridge = var.proxmox_mgmt_bridge
+    # Management isolation (mgmt_firewall.tf): only this NIC meets the Proxmox firewall; unset when
+    # off, as before it existed
+    firewall = local.mgmt_firewall_on ? true : null
   }
   unprivileged  = true
   start_on_boot = true

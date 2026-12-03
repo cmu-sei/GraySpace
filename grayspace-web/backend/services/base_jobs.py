@@ -22,10 +22,10 @@ from typing import Dict, List, Optional
 
 from config import settings
 from models.instances import STAGE_TITLES, JobRecord
-from services import base_preflight
+from services import base_preflight, mgmt_firewall
 from services.slices import environment, store
 from services.slices.runner import KINDS, JobContext, StageError, new_job
-from services.slices.stages import ansible_env, converge, tf_env, tf_init
+from services.slices.stages import ansible_env, converge, sync_mgmt_firewall, tf_env, tf_init
 
 TARGET = "base"
 DEPLOY_STAGES = ["preflight", "parse", "guard", "init", "apply", "configure", "refresh", "check"]
@@ -111,16 +111,25 @@ async def stage_init(ctx: JobContext):
 async def stage_apply(ctx: JobContext):
     from services import player
 
+    # Turning the management firewall off: the enclaves let go of the core's security groups first,
+    # since Proxmox won't delete a group a guest still names
+    requested = (environment.job_env().get("TF_VAR_mgmt_firewall") or "off").strip()
+    if requested == "off" and mgmt_firewall.core_output():
+        ctx.log("Management firewall off: removing it from the enclaves before the core's groups")
+        await sync_mgmt_firewall(ctx, None)
     # The base module's view from before terraform/player/ goes first: refreshing it panics
     await player.migrate_legacy(ctx)
     await converge(ctx, environment.base_module(), _var_file_args(), what="core apply")
+    # Turned on or changed: the enclaves join the groups the core now has
+    await sync_mgmt_firewall(ctx, mgmt_firewall.core_output())
 
 
 async def stage_configure(ctx: JobContext, request: Dict):
     argv = ["ansible-playbook", "main.yml"]
     if request.get("mgmt_gateway"):
         argv += ["-e", f"mgmt_gateway={request['mgmt_gateway']}"]
-    await ctx.run(argv, environment.codebase() / "ansible", env=ansible_env())
+    async with mgmt_firewall.egress_window(ctx):
+        await ctx.run(argv, environment.codebase() / "ansible", env=ansible_env())
 
 
 def prometheus_from_inventory() -> Optional[str]:

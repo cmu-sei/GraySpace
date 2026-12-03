@@ -18,6 +18,7 @@ from models.instances import InstanceRecord, SliceRef
 from models.slices import SliceSpec
 from services import dns_service as dns_module
 from services.mutation_tracker import mutation_tracker
+from services import mgmt_firewall
 from services.slices import desktop, environment, plan, runner, service, stages, store
 from tests import REPO
 from tests.fake_hosts import FakeHosts
@@ -130,6 +131,60 @@ class Jobs(unittest.TestCase):
 
     def log(self, job):
         return store.job_log(job.id).read_text()
+
+    def enforce(self):
+        out = {"mode": "enforce", "sources": ["10.0.0.2"], "prometheus": "10.0.5.2",
+               "groups": {"mgmt": "abc-mgmt", "exporter": "abc-exp", "prom": "abc-prom", "desktop": "abc-dsk", "egress": "abc-egress"}}
+        self.egress = AsyncMock(return_value=True)
+        for p in (patch.object(mgmt_firewall, "core_output", return_value=out), patch.object(mgmt_firewall, "set_egress", self.egress)):
+            p.start()
+            self.addCleanup(p.stop)
+        return out
+
+    def test_enforce_renders_the_firewall_and_checks_it_holds(self):
+        self.enforce()
+        blocked = []
+
+        async def ssh(ip, command, timeout=30):
+            if "connect_ex" in command:
+                blocked.append(command)
+                return 1, ""
+            return 0, "200"
+        iid, job = self.create("residential-customer")
+        with patch.object(stages, "ssh", side_effect=ssh), patch.object(mgmt_firewall, "guests_have_proxy", return_value=False):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        applied = self.checkout.state("slice", iid)
+        self.assertEqual(applied["mgmt_firewall"], "enforce")
+        self.assertEqual(applied["mgmt_groups"]["desktop"], "abc-dsk")
+        self.assertEqual(len(applied["mgmt_desktops"]), 1)
+        self.assertTrue(any("10.0.5.2', 9090" in c for c in blocked))
+        self.assertIn("over management: blocked", self.log(job))
+        # No proxy for the guests: configure opened the egress rule and closed it
+        self.assertEqual([c.args[0] for c in self.egress.call_args_list], [True, False])
+
+    def test_a_guest_reaching_management_fails_the_check(self):
+        self.enforce()
+        iid, job = self.create("residential-customer")
+        done = self.run_job(job)  # the fake SSH answers 0 to everything: every connection "opens"
+        self.assertEqual(done.state, "failed")
+        self.assertIn("the management firewall isn't holding", self.log(job))
+
+    def test_a_live_instance_follows_the_core(self):
+        iid, job = self.create("residential-customer")
+        self.assertEqual(self.run_job(job).state, "succeeded", self.log(job))
+        self.assertNotIn("mgmt_firewall", self.checkout.state("slice", iid))
+        out = self.enforce()
+        ctx_job = runner.new_job("deploy_base", "base", ["apply"])
+        ctx = runner.JobContext(ctx_job.id)
+        self.addCleanup(ctx.close)
+        asyncio.run(stages.sync_mgmt_firewall(ctx, out))
+        self.assertEqual(self.checkout.state("slice", iid)["mgmt_firewall"], "enforce")
+        applies = len([c for c in self.checkout.calls("terraform") if c["args"][0] == "apply"])
+        asyncio.run(stages.sync_mgmt_firewall(ctx, out))  # unchanged: nothing applied
+        self.assertEqual(len([c for c in self.checkout.calls("terraform") if c["args"][0] == "apply"]), applies)
+        asyncio.run(stages.sync_mgmt_firewall(ctx, None))  # turned off
+        self.assertNotIn("mgmt_firewall", self.checkout.state("slice", iid))
 
     def test_desktop_gets_its_credential_and_is_checked(self):
         iid, job = self.create("residential-customer")

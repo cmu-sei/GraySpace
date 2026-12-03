@@ -286,6 +286,41 @@ class Routes(Base):
         site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
         self.assertEqual((site["proxy_mode"], site["proxy"]), ("site", "http://px.test:3128"))
 
+    def test_a_clusters_management_firewall_reaches_its_deployments(self):
+        alice = self.login("alice")
+        self.client.post("/api/v1/deployments", json={"id": "d1"}, headers=AUTH)
+        site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
+        self.assertEqual((site["management_firewall"], site["management_sources"]), ("off", []))
+        self.assertNotIn("TF_VAR_mgmt_firewall", registry.effective_env(registry.get("d1")))
+        r = self.client.patch("/api/v1/platform/proxmox/site", json={"management_firewall": "enforce"}, headers=alice)
+        self.assertEqual(r.status_code, 422, "enforce needs the controller's sources")
+        for bad in ({"management_sources": ["not-an-address"]}, {"management_allow": ["proxy.example:3128"]},
+                    {"management_allow": ["10.0.0.1:53/icmp"]}, {"management_firewall": "on"}):
+            r = self.client.patch("/api/v1/platform/proxmox/site", json={"management_firewall": "audit", "management_sources": ["10.0.0.2"], **bad},
+                                  headers=alice)
+            self.assertEqual(r.status_code, 422, bad)
+        r = self.client.patch("/api/v1/platform/proxmox/site", json={
+            "management_firewall": "enforce", "management_sources": ["10.0.0.2", " 10.9.0.0/24 "],
+            "management_allow": ["192.0.2.10:3128", "10.0.0.1:53/udp", "10.0.0.1:53", "198.51.100.0/24"]}, headers=alice)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.nothing_deployed.assert_not_awaited()  # changes any time; the next core deploy applies it
+        env = registry.effective_env(registry.get("d1"))
+        self.assertEqual(env["TF_VAR_mgmt_firewall"], "enforce")
+        self.assertEqual(json.loads(env["TF_VAR_mgmt_sources"]), ["10.0.0.2", "10.9.0.0/24"])
+        self.assertEqual(json.loads(env["TF_VAR_mgmt_allow"]), [
+            {"dest": "192.0.2.10", "proto": "tcp", "dport": "3128", "comment": "192.0.2.10:3128"},
+            {"dest": "10.0.0.1", "proto": "udp", "dport": "53", "comment": "10.0.0.1:53/udp"},
+            {"dest": "10.0.0.1", "proto": "tcp", "dport": "53", "comment": "10.0.0.1:53"},
+            {"dest": "198.51.100.0/24", "proto": "tcp", "comment": "198.51.100.0/24"},
+        ])
+        # off again: nothing exported, and the site file's settings are unset too
+        self.client.patch("/api/v1/platform/proxmox/site", json={"management_firewall": "off"}, headers=alice)
+        env = registry.effective_env(registry.get("d1"))
+        self.assertNotIn("TF_VAR_mgmt_firewall", env)
+        self.assertIn("TF_VAR_mgmt_firewall", registry.environment_file(registry.get("d1")).read_text())
+        site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
+        self.assertEqual((site["management_firewall"], site["management_sources"]), ("off", ["10.0.0.2", "10.9.0.0/24"]))
+
     def test_crucible_connections_and_player(self):
         alice = self.login("alice")
         cru = {"id": "cru", "token_url": "https://c.test/token", "player_api_url": "https://c.test/player/api", "username": "svc",

@@ -13,6 +13,7 @@ On first start the site file's Proxmox and Crucible settings become the connecti
 and existing deployments get a placement (import_site, migrate_records).
 """
 import contextlib
+import ipaddress
 import json
 import logging
 import re
@@ -29,12 +30,15 @@ _secrets = Store("platform-secrets.json")
 
 PROXMOX_SECRETS = ("api_token", "password", "ssh_password")
 PROXMOX_PUBLIC = ("name", "host", "port", "verify_ssl", "auth", "username", "ssh_username", "default_node", "apply_parallelism",
-                  "plan_parallelism", "proxy_mode", "proxy", "no_proxy")
+                  "plan_parallelism", "proxy_mode", "proxy", "no_proxy", "management_firewall", "management_sources", "management_allow")
 # Terraform's -parallelism, read by the jobs (services/slices/environment.parallelism) and task apply
 PARALLELISM_VARS = {"apply_parallelism": "GRAYSPACE_APPLY_PARALLELISM", "plan_parallelism": "GRAYSPACE_PLAN_PARALLELISM"}
 # The guests' proxy (ansible/inventory/proxy.ini). Not in MANAGED_VARS: with proxy_mode site (the
 # default) the site file's apply; none exports them empty, which proxy.ini takes as no proxy
 PROXY_VARS = {"proxy": "TF_VAR_proxy", "no_proxy": "TF_VAR_no_proxy"}
+# Management isolation (terraform/mgmt_firewall.tf): exported when the mode isn't off
+MGMT_VARS = {"management_firewall": "TF_VAR_mgmt_firewall", "management_sources": "TF_VAR_mgmt_sources", "management_allow": "TF_VAR_mgmt_allow"}
+ALLOW_ENTRY = re.compile(r"^(?P<dest>\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?::(?P<dport>\d{1,5}(?:[-:]\d{1,5})?))?(?:/(?P<proto>tcp|udp))?$")
 NODE_VARS = {"name": "TF_VAR_proxmox_node", "blockstore": "TF_VAR_proxmox_blockstore", "filestore": "TF_VAR_proxmox_filestore",
              "mgmt_bridge": "TF_VAR_proxmox_mgmt_bridge", "vm_bridge": "TF_VAR_proxmox_vm_bridge"}
 CRUCIBLE_SECRETS = ("password",)
@@ -47,7 +51,8 @@ CRUCIBLE_VARS = {"username": "username", "password": "password", "auth_url": "au
 # What a connection decides: unset after the site's file is sourced, so only the connection's apply
 MANAGED_VARS = (["TF_VAR_proxmox_host_addr", "PROXMOX_PORT", "PROXMOX_VE_ENDPOINT", "PROXMOX_VE_API_TOKEN", "PROXMOX_VE_USERNAME",
                  "PROXMOX_VE_PASSWORD", "PROXMOX_VE_SSH_USERNAME", "PROXMOX_VE_SSH_PASSWORD", "TF_VAR_configure_crucible", "GRAYSPACE_PLAYER"]
-                + list(NODE_VARS.values()) + list(PARALLELISM_VARS.values()) + [f"TF_VAR_crucible_{k}" for k in CRUCIBLE_VARS])
+                + list(NODE_VARS.values()) + list(PARALLELISM_VARS.values()) + list(MGMT_VARS.values())
+                + [f"TF_VAR_crucible_{k}" for k in CRUCIBLE_VARS])
 
 
 class PlatformError(Exception):
@@ -161,6 +166,42 @@ def _check_nodes(conn: Dict) -> None:
         raise PlatformError(422, f"The default node '{conn['default_node']}' isn't one of the connection's nodes")
 
 
+def mgmt_allow_rule(entry: str) -> Dict:
+    """An allow entry (address[/prefix][:port][/udp]) as terraform/mgmt_firewall.tf's mgmt_allow object."""
+    m = ALLOW_ENTRY.match(entry.strip())
+    if not m:
+        raise PlatformError(422, f"'{entry}' isn't address[/prefix][:port][/udp], e.g. 192.0.2.10:3128 or 10.0.0.1:53/udp")
+    try:
+        ipaddress.ip_network(m["dest"], strict=False)
+    except ValueError:
+        raise PlatformError(422, f"'{entry}': {m['dest']} isn't an address or CIDR")
+    rule = {"dest": m["dest"], "proto": m["proto"] or "tcp", "comment": entry.strip()}
+    if m["dport"]:
+        rule["dport"] = m["dport"].replace("-", ":")
+    return rule
+
+
+def _check_management(conn: Dict) -> None:
+    """Normalize the management firewall settings and refuse a mode GraySpace couldn't work under."""
+    for key in ("management_sources", "management_allow"):
+        if key in conn:
+            conn[key] = [v.strip() for v in conn[key] if v and v.strip()]
+            if not conn[key]:
+                del conn[key]
+    if conn.get("management_firewall") == "off":  # the default
+        del conn["management_firewall"]
+    for source in conn.get("management_sources", []):
+        try:
+            ipaddress.ip_network(source, strict=False)
+        except ValueError:
+            raise PlatformError(422, f"management_sources: '{source}' isn't an address or CIDR")
+    for entry in conn.get("management_allow", []):
+        mgmt_allow_rule(entry)
+    if conn.get("management_firewall") and not conn.get("management_sources"):
+        raise PlatformError(422, "management_firewall needs management_sources: the addresses GraySpace reaches the guests from, "
+                                 "or GraySpace couldn't reach its own guests")
+
+
 def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
     """Create or change a connection. body: the request's fields (None: unchanged; secrets "": cleared)."""
     with _platform.locked():
@@ -183,6 +224,7 @@ def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
                 del conn[key]
         if conn.get("proxy_mode") == "custom" and not conn.get("proxy"):
             raise PlatformError(422, "proxy_mode custom needs a proxy (http://host:port)")
+        _check_management(conn)
         _check_nodes(conn)
         d["proxmox"][connection_id] = conn
         s["proxmox"][connection_id] = {k: v for k, v in {**s["proxmox"].get(connection_id, {}), **secret}.items() if v}
@@ -312,6 +354,10 @@ def exports(record: Dict) -> Optional[Tuple[Dict[str, str], List[str]]]:
     for key, var in PARALLELISM_VARS.items():
         if conn.get(key):
             out[var] = str(conn[key])
+    if conn.get("management_firewall"):
+        out["TF_VAR_mgmt_firewall"] = conn["management_firewall"]
+        out["TF_VAR_mgmt_sources"] = json.dumps(conn.get("management_sources", []))
+        out["TF_VAR_mgmt_allow"] = json.dumps([mgmt_allow_rule(e) for e in conn.get("management_allow", [])])
     if conn.get("proxy_mode") in ("none", "custom"):
         custom = conn["proxy_mode"] == "custom"
         for key, var in PROXY_VARS.items():

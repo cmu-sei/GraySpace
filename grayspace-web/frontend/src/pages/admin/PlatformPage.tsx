@@ -109,6 +109,7 @@ export const PlatformPage: React.FC = () => {
                 {(c.apply_parallelism || c.plan_parallelism) ? <> · {[c.apply_parallelism && `${c.apply_parallelism} created at once`,
                   c.plan_parallelism && `${c.plan_parallelism} parallel reads`].filter(Boolean).join(', ')}</> : null}
                 {c.proxy_mode === 'none' ? ' · no proxy' : c.proxy_mode === 'custom' ? <> · proxy <span className="gs-mono">{c.proxy}</span></> : null}
+                {c.management_firewall && c.management_firewall !== 'off' && <> · management firewall {c.management_firewall}</>}
                 {(c.auth === 'token' ? !c.secrets.includes('api_token') : !c.secrets.includes('password')) && <span className="gs-pill warn" style={{ marginLeft: 6 }}>no credentials</span>}
               </div>
               <div className="gs-row" style={{ flexWrap: 'wrap', gap: 5, marginTop: 6 }}>

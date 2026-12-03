@@ -147,7 +147,7 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
 |---|---|
 | `GET /api/v1/platform` | Both lists, with the deployments using each. Secrets are named, never returned |
 | `PUT /api/v1/platform/defaults` | `{"default_proxmox": "<id>"}`: the connection new deployments get |
-| `POST /api/v1/platform/proxmox` | `{"id", "name", "host", "port", "auth": "token"\|"password", "api_token" or "username"/"password", "ssh_username", "ssh_password", "nodes": [{"name", "blockstore", "filestore", "mgmt_bridge", "vm_bridge"}], "default_node", "apply_parallelism", "plan_parallelism", "proxy_mode": "site"\|"none"\|"custom", "proxy", "no_proxy"}` |
+| `POST /api/v1/platform/proxmox` | `{"id", "name", "host", "port", "auth": "token"\|"password", "api_token" or "username"/"password", "ssh_username", "ssh_password", "nodes": [{"name", "blockstore", "filestore", "mgmt_bridge", "vm_bridge"}], "default_node", "apply_parallelism", "plan_parallelism", "proxy_mode": "site"\|"none"\|"custom", "proxy", "no_proxy", "management_firewall": "off"\|"audit"\|"enforce", "management_sources", "management_allow"}` |
 | `PATCH, DELETE /api/v1/platform/proxmox/{id}` | Fields left out stay; a secret sent empty is cleared |
 | `POST /api/v1/platform/proxmox/{id}/test` | The API and the credentials, each node's storage and bridges, SSH |
 | `GET /api/v1/platform/proxmox/{id}/discover` | The cluster's nodes, storage, bridges and SDN vnets, to fill the node form |
@@ -185,10 +185,66 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
   Terraform and the server reach Proxmox and the internet as their own environment says, and a node
   that downloads images uses the cluster's (`datacenter.cfg`). It changes any time; the next
   configure uses it.
+- **Management isolation.** `management_firewall` puts the Proxmox firewall on every guest's
+  management NIC; see [Management isolation](#management-isolation).
 - **A Player view.** With `options.player`, the deployment's environment file carries the Crucible
   connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player step then defines the view
   ([The Player view](#the-player-view)). Turning it on is allowed any time; turning it off only once
   the view is gone (409 otherwise: deploy the draft without a Player view first).
+
+## Management isolation
+
+Every guest, core and enclave, has a NIC on the shared management network, and without more a user
+with a console on any guest reaches all of it: the other guests and deployments, Prometheus, the
+controller, the Proxmox hosts. With a Proxmox connection's `management_firewall` on, the Proxmox
+firewall on each guest's management NIC (enforced on the host, so root in the guest can't change
+it) lets through only what GraySpace needs:
+
+| Flow | Allowed |
+|---|---|
+| SSH (Ansible, checks, jobs; Windows hosts too) | in, from `management_sources` |
+| The exporters (9100, 9342) on core routers | in, from Prometheus |
+| Prometheus (9090) | in, from `management_sources`; out to the core routers' exporters |
+| An enclave desktop's websockify (6080) | in, from `management_sources` |
+| The proxy, the management resolver, anything else listed | out, to `management_allow` |
+| A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port |
+| DHCP on management | both ways |
+| Package installs without a proxy (80, 443) | out, only while a GraySpace job runs Ansible |
+
+Everything else on management is dropped both ways: guest to guest, guest to the controller, the
+gateway and the Proxmox hosts. The simulation's NICs never meet the firewall, so its routing and
+the trainees' own firewalls are untouched. Consoles (noVNC, xterm.js), `pct exec`, the guest agent
+and Crucible go through the Proxmox API, not the guest's network, and keep working. OCI hosts have
+no management NIC.
+
+- **Settings** (Admin > Platform, a Proxmox connection; contract 1.28). `management_firewall`:
+  `off` (the default), `audit` (the rules are in place, and a final logged ACCEPT shows in each
+  guest's firewall log what enforce would drop) or `enforce`. `management_sources`, required unless
+  off: the addresses GraySpace reaches the guests from, as they see it; a NAT's address when there
+  is one (a guest's `$SSH_CONNECTION` shows it). `management_allow`: what guests may reach there, as
+  `address[/prefix][:port][/udp]`, at least the proxy by address and the management resolver
+  (`10.0.0.1:53/udp`, `10.0.0.1:53`); the proxy's hostname must resolve through that resolver. The
+  deployment's environment file exports them as `TF_VAR_mgmt_firewall`, `TF_VAR_mgmt_sources` and
+  `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself.
+- **Applied by the core deploy.** The core's Terraform (`terraform/mgmt_firewall.tf`) makes the
+  deployment's cluster IP sets and security groups (`<environment_id>-mgmt`, `-exp`, `-prom`,
+  `-dsk`, `-egress`) and the core guests' rules. Enclave instances render the mode and groups from
+  the core's state (`services/mgmt_firewall.py`), and a core deploy that turns the firewall on,
+  changes the mode or turns it off re-applies every live instance whose inputs change (after the
+  core when turning it on, before when turning it off, since Proxmox keeps a group a guest names).
+  `task apply` applies the core only: deploy from the UI or `POST /api/v1/core/deploy` to bring
+  the enclaves along. Turning it on changes running guests live, without a restart.
+- **The IP filter** (enforce): each guest may send only from its management address, which the
+  module writes into the guest's `ipfilter-net<N>` from the address the guest reports (the one the
+  jobs' `mgmt_ips` use). A lease that changes is picked up by the next apply.
+- **The egress window.** Without a proxy for the guests, packages install straight through the
+  management gateway, so jobs that run Ansible open the egress group's rule for the run and close it
+  after; a worker closes one a crashed job left open when it starts. With a proxy it stays closed.
+- **Checks.** Preflight errors without `management_sources` and warns while the datacenter firewall
+  is off (the rules exist and nothing enforces them). Under enforce, an enclave's check stage
+  verifies from one host per site that Prometheus and the edge's SSH don't answer over management.
+- **The datacenter firewall** must be on, and turning it on is an admin's step, never GraySpace's
+  (docs/install.md, Prepare Proxmox).
 
 ## Building a deployment: the draft and the rollout
 
