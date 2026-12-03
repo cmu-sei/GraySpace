@@ -6,7 +6,8 @@
     /deployments/{id}/{path}          the deployment's worker: {path} unchanged (HTTP and websockets)
     /api/apps                         the apps in the header's app switcher (settings.apps)
     /api/{path}, /ws/{path}           the default deployment's worker (deprecated alias)
-    /health                           the control plane itself
+    /health                           the control plane itself, with each deployment's worker state
+    /health/live                      the same without the deployments, for the container's public /health
 """
 import logging
 from contextlib import asynccontextmanager
@@ -78,6 +79,12 @@ app.include_router(platform_api.router)
 @app.get("/health", include_in_schema=False)
 async def health():
     return {"status": "healthy", "deployments": {r["id"]: supervisor.status(r["id"]).state for r in registry.all_records()}}
+
+
+@app.get("/health/live", include_in_schema=False)
+async def health_live():
+    """What nginx serves unauthenticated at the container's /health: up or not, and nothing about deployments."""
+    return {"status": "healthy"}
 
 
 @app.get("/api/apps", response_model=List[SwitcherApp], response_model_exclude_none=True, tags=["shell"],
