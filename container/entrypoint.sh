@@ -11,28 +11,33 @@
 set -euo pipefail
 
 SRC=/opt/grayspace
-WORK=/data/work
+DATA=/data
 ENV_FILE=/config/environment
 
-mkdir -p "$WORK" /data/root-ssh /data/terraform-plugins /data/deployments
-"$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
-
-# task runs .venv/bin/python and sources .environment, both from the tree's root.
-ln -sfn /opt/venv-ops "$WORK/.venv"
 if [ ! -f "$ENV_FILE" ]; then
     if [ "${GRAYSPACE_ALLOW_UNCONFIGURED:-}" = "1" ]; then
-        # For image smoke tests (CI): nginx and the control plane with no site settings.
-        echo "grayspace: no $ENV_FILE; starting unconfigured (GRAYSPACE_ALLOW_UNCONFIGURED=1)" >&2
-        ENV_FILE=/tmp/grayspace-empty-environment
+        # For the image's startup test (CI): nginx and the control plane with no site settings. Its
+        # state goes to a throwaway directory, never the volume: the first start writes platform.json,
+        # after which the site file's connections would never be imported (control/platform.py).
+        echo "grayspace: no $ENV_FILE; starting unconfigured, with nothing kept (GRAYSPACE_ALLOW_UNCONFIGURED=1)" >&2
+        DATA=$(mktemp -d /tmp/grayspace-unconfigured.XXXXXX)
+        ENV_FILE="$DATA/empty-environment"
         : > "$ENV_FILE"
     else
         echo "grayspace: mount the site's environment file at $ENV_FILE (see scripts/environment.template)" >&2
         exit 1
     fi
 fi
+
+WORK="$DATA/work"
+mkdir -p "$WORK" "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
+"$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
+
+# task runs .venv/bin/python and sources .environment, both from the tree's root.
+ln -sfn /opt/venv-ops "$WORK/.venv"
 # Terraform also writes the default deployment's key to /root/.ssh; keep it on the volume with the rest.
-if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; ln -s /data/root-ssh /root/.ssh; fi
-export TF_PLUGIN_CACHE_DIR=/data/terraform-plugins
+if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; ln -s "$DATA/root-ssh" /root/.ssh; fi
+export TF_PLUGIN_CACHE_DIR="$DATA/terraform-plugins"
 
 # The environment file is shell (export X=...), as task uses it.
 set -a +u
@@ -46,8 +51,8 @@ fi
 # The tree's environment file is the site's, plus the Proxmox cluster's lock, which every
 # deployment's jobs on the cluster take (control/registry.lock_file), task in this tree included.
 host="${TF_VAR_proxmox_host_addr:-proxmox}"
-mkdir -p /data/deployments/locks
-lock="${GRAYSPACE_LOCK_FILE:-/data/deployments/locks/${host//[^A-Za-z0-9._-]/_}.lock}"
+mkdir -p "$DATA/deployments/locks"
+lock="${GRAYSPACE_LOCK_FILE:-$DATA/deployments/locks/${host//[^A-Za-z0-9._-]/_}.lock}"
 rm -f "$WORK/.environment"
 (umask 077 && printf '# Written by the container entrypoint on every start (docs/deployments.md)\nsource %q\nexport GRAYSPACE_LOCK_FILE=%q\n' \
     "$ENV_FILE" "$lock" > "$WORK/.environment")
@@ -65,7 +70,7 @@ if [ -z "${GRAYSPACE_API_TOKEN:-}" ]; then
 fi
 # The control plane derives each deployment's backend settings from its environment file
 # (control/worker_env.py); the site's file is the one every deployment's sources.
-export GRAYSPACE_SOURCE_PATH="$SRC" GRAYSPACE_DEPLOYMENTS_PATH=/data/deployments GRAYSPACE_SITE_ENVIRONMENT="$ENV_FILE" \
+export GRAYSPACE_SOURCE_PATH="$SRC" GRAYSPACE_DEPLOYMENTS_PATH="$DATA/deployments" GRAYSPACE_SITE_ENVIRONMENT="$ENV_FILE" \
     GRAYSPACE_ADOPT_PATH="$WORK" GRAYSPACE_OPS_VENV=/opt/venv-ops
 
 nginx -g 'daemon off;' &
