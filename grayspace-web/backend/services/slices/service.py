@@ -61,6 +61,10 @@ async def validate(spec: SliceSpec, prefix: Optional[str] = None, exclude: Optio
             findings.append(Finding(code="CRUCIBLE_OFF", severity="warning", path="hosts",
                                     message="Guests are marked crucible: true, but the deployment has no Crucible Player view (its "
                                     "Settings); they won't be in one"))
+    if allocation is not None:
+        from services import mgmt_firewall
+
+        findings += mgmt_firewall.ghosts_findings(allocation, spec.role_vars)
     if allocation is not None and check_capacity:
         from services.capabilities import capacity
 

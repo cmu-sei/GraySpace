@@ -22,6 +22,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
 from control import api, auth, platform, probes, registry
+from control.access import Principal
 from control.models import (ConnectionChange, ConnectionCheck, ConnectionTest, CreateCrucibleConnection, CreateProxmoxConnection,
                             CrucibleConnectionFields, Discovery, Platform, PlatformDefaults, ProxmoxConnectionFields)
 from control.supervisor import supervisor
@@ -53,10 +54,12 @@ async def _apply(ids: List[str]) -> ConnectionChange:
     return ConnectionChange(restart_pending=pending)
 
 
-@router.get("", response_model=Platform, dependencies=[Depends(auth.require("deployments:create"))])
-async def get_platform():
-    """The connections new deployments choose from. Secrets are named, never returned."""
-    return platform.view()
+@router.get("", response_model=Platform)
+async def get_platform(principal: Principal = Depends(auth.require("deployments:create"))):
+    """The connections new deployments choose from. Secrets are named, never returned. Builders see
+    only the Proxmox connections that isolate management (management_firewall enforce): the others
+    are for admins alone."""
+    return platform.view(platform.restricted(principal.can("platform:manage")))
 
 
 @router.put("/defaults", response_model=Platform, dependencies=manage)

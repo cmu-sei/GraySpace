@@ -40,8 +40,10 @@ describe('a new deployment', () => {
     expect(screen.getByRole('button', { name: 'Create and open the builder' })).toBeEnabled();
   });
 
-  it('says to ask an admin when there are no connections', async () => {
+  it('says to ask an admin when there is no connection to deploy on', async () => {
+    // Builders see only connections that isolate management: none may be left
     open({ proxmox: [], crucible: [], default_proxmox: null });
-    expect(await screen.findByText(/ask an admin to add one/)).toBeInTheDocument();
+    expect(await screen.findByText(/keeps\s+users of the simulation off the management network/)).toBeInTheDocument();
+    expect(screen.getByText(/Ask an admin to add or enforce one/)).toBeInTheDocument();
   });
 });

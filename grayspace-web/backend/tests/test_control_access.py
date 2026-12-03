@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
-from control import access, api, auth, registry, users
+from control import access, api, auth, platform, registry, users
 from control.models import CreateDeployment
 from control.settings import settings
 from control.supervisor import supervisor
@@ -75,6 +75,10 @@ class Base(unittest.TestCase):
         self.addCleanup(self.client.__exit__, None, None, None)
         for name, role in (("alice", "admin"), ("bob", "builder"), ("carol", "builder"), ("uma", "user")):
             users.create(name, role, password=PASSWORD)
+
+    def isolate_site(self):
+        """The site connection at enforce: only then do builders see and use it."""
+        platform.put_proxmox("site", {"management_firewall": "enforce", "management_sources": ["10.0.0.2"]}, False)
 
     def login(self, username, password=PASSWORD):
         r = self.client.post("/api/v1/auth/login", json={"username": username, "password": password})
@@ -285,6 +289,7 @@ class Access(Base):
     def test_who_creates_and_changes_deployments(self):
         self.assertEqual(self.client.post("/api/v1/deployments", json={"id": "d3"}, headers=self.login("uma")).status_code, 403)
         bob = self.login("bob")
+        self.isolate_site()
         r = self.client.post("/api/v1/deployments", json={"id": "d3"}, headers=bob)
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual(r.json()["owner"], "bob")

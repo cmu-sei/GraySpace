@@ -129,6 +129,8 @@ export interface ProxmoxConnection {
   management_sources?: string[];
   /** What guests may reach on management while GraySpace configures them: address[/prefix][:port][/udp], e.g. the proxy and the management resolver */
   management_allow?: string[];
+  /** Where ghosts-client hosts may report (the GHOSTS API), as address[/prefix][:port]: an enclave's GHOSTS API gets a rule only when it is one of these (1.29) */
+  ghosts_api?: string[];
   secrets: string[];
   deployments: string[];
 }

@@ -34,6 +34,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
   // Comma- or space-separated in the form, lists in the API
   const [mgmtSources, setMgmtSources] = useState((existing?.management_sources ?? []).join(', '));
   const [mgmtAllow, setMgmtAllow] = useState((existing?.management_allow ?? []).join(', '));
+  const [ghostsApi, setGhostsApi] = useState((existing?.ghosts_api ?? []).join(', '));
   const [nodes, setNodes] = useState<ProxmoxNode[]>(existing?.nodes ?? [{ name: '' }]);
   // Empty: the server's default
   const [applyParallelism, setApplyParallelism] = useState(existing?.apply_parallelism ? String(existing.apply_parallelism) : '');
@@ -76,7 +77,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
       ...form, nodes: nodes.map((n) => ({ ...n })),
       apply_parallelism: parallelism(applyParallelism, existing?.apply_parallelism),
       plan_parallelism: parallelism(planParallelism, existing?.plan_parallelism),
-      management_sources: list(mgmtSources), management_allow: list(mgmtAllow),
+      management_sources: list(mgmtSources), management_allow: list(mgmtAllow), ghosts_api: list(ghostsApi),
     };
     try {
       if (existing) {
@@ -169,6 +170,11 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
             <label htmlFor="px-mgmt-allow">Guests may reach</label>
             <input id="px-mgmt-allow" className="gs-mono" value={mgmtAllow} onChange={(e) => setMgmtAllow(e.target.value)} placeholder="192.0.2.10:3128, 10.0.0.1:53/udp" />
             <div className="gs-hint">The proxy and the management resolver, reachable only while GraySpace configures guests: address[/prefix][:port][/udp]</div>
+          </div>
+          <div className="gs-field">
+            <label htmlFor="px-ghosts-api">GHOSTS API</label>
+            <input id="px-ghosts-api" className="gs-mono" value={ghostsApi} onChange={(e) => setGhostsApi(e.target.value)} placeholder="192.0.2.20:5000" />
+            <div className="gs-hint">Where enclaves' GHOSTS clients may report, always: address[/prefix][:port]. An enclave naming another GHOSTS API gets no rule to it</div>
           </div>
         </div>}
         <div className="gs-grid2">

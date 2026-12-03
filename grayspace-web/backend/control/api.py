@@ -201,7 +201,8 @@ async def create_deployment(body: CreateDeployment, principal: Principal = Depen
     if body.default and not principal.can("deployments:all"):
         raise HTTPException(403, "Only admins choose the default deployment")
     owner = principal.username if principal.kind == "user" else None
-    record = await asyncio.to_thread(_call, registry.create, body, owner=owner)
+    record = await asyncio.to_thread(_call, registry.create, body, owner=owner,
+                                     restricted=platform.restricted(principal.can("platform:manage")))
     supervisor.start(record["id"])
     publish("deployment.created", record["id"])
     return await view(record, principal)
@@ -231,7 +232,8 @@ async def update_deployment(deployment_id: str, body: UpdateDeployment, principa
         await _no_player_view(record)
     if settings_change and not only_player:
         await _nothing_deployed(record, "change where it runs")
-    record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change)
+    record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change,
+                                     platform.restricted(principal.can("platform:manage")))
     if settings_change:
         await supervisor.worker(deployment_id).restart()
     publish("deployment.updated", deployment_id)

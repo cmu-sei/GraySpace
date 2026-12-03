@@ -208,7 +208,7 @@ it) lets through only what GraySpace needs:
 | Prometheus (9090) | in, from `management_sources`; out to the core routers' exporters |
 | An enclave desktop's websockify (6080) | in, from `management_sources` |
 | The proxy, the management resolver, anything else listed | out, to `management_allow`, only while a GraySpace job runs Ansible |
-| A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port |
+| A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port, when the connection's `ghosts_api` lists it |
 | DHCP on management | both ways |
 | Package installs without a proxy (80, 443) | out, to anywhere, only while a GraySpace job runs Ansible |
 
@@ -233,7 +233,18 @@ no management NIC.
   gateway: read it on a guest (`DNS=` in `/run/systemd/netif/leases/*`, or `/etc/resolv.conf`).
   Audit first: every guest's firewall log then lists what enforce would drop. The
   deployment's environment file exports them as `TF_VAR_mgmt_firewall`, `TF_VAR_mgmt_sources` and
-  `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself.
+  `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself. `ghosts_api`: where
+  enclaves' `ghosts-client` hosts may report, as `address[/prefix][:port]` (the GHOSTS API, e.g.
+  `192.0.2.20:5000`; `GRAYSPACE_GHOSTS_API` in the environment file). A spec is a builder's, so its
+  `api_url` or `api_host` gets a rule only when it is one of these; otherwise the hosts get none,
+  and validation warns (`GHOSTS_API_NOT_ALLOWED`).
+- **Only isolated connections for non-admins** (contract 1.29). Builders and users see only the
+  Proxmox connections at `enforce` (`GET /api/v1/platform` leaves the others out), and can't put a
+  deployment on another: a placement naming one is refused as unknown, and without a placement a new
+  deployment goes to the default connection if it enforces, else the first that does, else it is
+  refused. Admins (and the service token) see and use every connection. Simulated deployments have
+  no management network, so there the rule doesn't apply. A deployment already on such a connection
+  keeps running; only an admin can change its placement or options.
 - **Applied by the core deploy.** The core's Terraform (`terraform/mgmt_firewall.tf`) makes the
   deployment's cluster IP sets and security groups (`<environment_id>-mgmt`, `-exp`, `-prom`,
   `-dsk`, `-egress`) and the core guests' rules. Enclave instances render the mode and groups from

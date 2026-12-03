@@ -61,7 +61,8 @@ class InstanceInputs(unittest.TestCase):
         role_vars = {"ghosts-client": {"api_url": "http://ghosts.example:5000/api"}}
         clients = [h.hostname for h in alloc.hosts if h.managed and "ghosts-client" in h.roles]
         self.assertTrue(clients)
-        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.50"):
+        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.50"), \
+             patch.object(mgmt_firewall, "allowed_ghosts", return_value=[{"dest": "192.0.2.50", "dport": "5000", "proto": "tcp"}]):
             out = mgmt_firewall.instance_tfvars(alloc, IMAGES, role_vars, OUTPUT)
         self.assertEqual(sorted(out["mgmt_rules"]), sorted(clients))
         for rules in out["mgmt_rules"].values():
@@ -69,8 +70,39 @@ class InstanceInputs(unittest.TestCase):
 
     def test_api_host_wins_and_https_defaults_to_443(self):
         with patch.object(mgmt_firewall, "_address", side_effect=lambda h: {"10.9.0.5": "10.9.0.5"}.get(h)):
-            rule = mgmt_firewall.ghosts_rule({"ghosts-client": {"api_url": "https://ghosts.example/api", "api_host": "10.9.0.5"}})
+            rule = mgmt_firewall.ghosts_rule({"ghosts-client": {"api_url": "https://ghosts.example/api", "api_host": "10.9.0.5"}},
+                                             [{"dest": "10.9.0.0/24", "proto": "tcp"}])
         self.assertEqual((rule["dest"], rule["dport"]), ("10.9.0.5", "443"))
+
+    def test_only_to_a_ghosts_api_the_connection_allows(self):
+        # A spec is a builder's: its GHOSTS API can't open management to any address and port
+        role_vars = {"ghosts-client": {"api_url": "https://pve.example:8006/api"}}
+        allowed = [{"dest": "192.0.2.20", "dport": "5000", "proto": "tcp"}, {"dest": "198.51.100.0/24", "dport": "5000:5010", "proto": "tcp"}]
+        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.20"):
+            self.assertIsNone(mgmt_firewall.ghosts_rule(role_vars, allowed), "the right address, another port")
+            self.assertIsNone(mgmt_firewall.ghosts_rule(role_vars, []), "nothing allowed")
+            self.assertIsNotNone(mgmt_firewall.ghosts_rule({"ghosts-client": {"api_url": "http://g:5000/api"}}, allowed))
+        with patch.object(mgmt_firewall, "_address", return_value="198.51.100.7"):
+            self.assertIsNotNone(mgmt_firewall.ghosts_rule({"ghosts-client": {"api_url": "http://g:5007/api"}}, allowed))
+            self.assertIsNone(mgmt_firewall.ghosts_rule({"ghosts-client": {"api_url": "http://g:5011/api"}}, allowed))
+        with patch.object(environment, "job_env", return_value={"GRAYSPACE_GHOSTS_API": json.dumps(allowed)}):
+            self.assertEqual(mgmt_firewall.allowed_ghosts(), allowed)
+        with patch.object(environment, "job_env", return_value={}):
+            self.assertEqual(mgmt_firewall.allowed_ghosts(), [])
+
+    def test_a_ghosts_api_the_connection_doesnt_allow_is_a_finding(self):
+        _, alloc = allocate("meridian-bank")
+        role_vars = {"ghosts-client": {"api_url": "http://ghosts.example:5000/api"}}
+        env = {"TF_VAR_mgmt_firewall": "enforce", "GRAYSPACE_GHOSTS_API": json.dumps([{"dest": "192.0.2.20", "dport": "5000", "proto": "tcp"}])}
+        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.99"), patch.object(environment, "job_env", return_value=env):
+            found = mgmt_firewall.ghosts_findings(alloc, role_vars)
+        self.assertEqual([(f.code, f.severity) for f in found], [("GHOSTS_API_NOT_ALLOWED", "warning")])
+        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.20"), patch.object(environment, "job_env", return_value=env):
+            self.assertEqual(mgmt_firewall.ghosts_findings(alloc, role_vars), [])
+        # Off: nothing to allow
+        with patch.object(mgmt_firewall, "_address", return_value="192.0.2.99"), patch.object(environment, "job_env", return_value={}), \
+             patch.object(mgmt_firewall, "core_output", return_value=None):
+            self.assertEqual(mgmt_firewall.ghosts_findings(alloc, role_vars), [])
 
     def test_unresolvable_api_gets_no_rule(self):
         with patch.object(mgmt_firewall, "_address", return_value=None):

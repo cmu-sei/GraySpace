@@ -155,7 +155,11 @@ Since 1.29 management isolation is the default: a new Proxmox connection is `enf
 so creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode
 (`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the
 datacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall
-permissions. The guests' IP filter follows their DHCP leases.
+permissions. The guests' IP filter follows their DHCP leases. Only admins see and use a Proxmox connection that isn't at
+`enforce`: for everyone else `GET /api/v1/platform` leaves it out (its `default_proxmox` is then the first that is), and a
+deployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where
+`ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a
+management rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""

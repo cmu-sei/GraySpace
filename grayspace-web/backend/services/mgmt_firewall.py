@@ -16,6 +16,7 @@ the jobs:
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
 import re
@@ -28,6 +29,7 @@ from urllib.parse import urlparse
 
 from models.capabilities import Image
 from models.instances import Allocation
+from models.slices import Finding
 from services.slices import desktop, environment
 
 logger = logging.getLogger(__name__)
@@ -56,20 +58,80 @@ def _address(host: str) -> Optional[str]:
         return None
 
 
-def ghosts_rule(role_vars: dict) -> Optional[dict]:
-    """The outbound rule a ghosts-client host needs for its GHOSTS API: api_url's address and port
-    (api_host's address when it is set). None when the address doesn't resolve here."""
+def allowed_ghosts() -> List[dict]:
+    """Where ghosts-client hosts may report, as the Proxmox connection's admins set it (ghosts_api,
+    exported as GRAYSPACE_GHOSTS_API): mgmt_allow-style rules, {dest, dport?, proto}."""
+    try:
+        found = json.loads(environment.job_env().get("GRAYSPACE_GHOSTS_API") or "[]")
+    except ValueError:
+        logger.warning("GRAYSPACE_GHOSTS_API isn't JSON; ghosts-client hosts get no rule")
+        return []
+    return [r for r in found if isinstance(r, dict) and r.get("dest")] if isinstance(found, list) else []
+
+
+def _permits(rule: dict, ip: str, port: int) -> bool:
+    try:
+        if ipaddress.ip_address(ip) not in ipaddress.ip_network(rule["dest"], strict=False):
+            return False
+    except ValueError:
+        return False
+    if not rule.get("dport"):
+        return True
+    low, _, high = str(rule["dport"]).partition(":")
+    return int(low) <= port <= int(high or low)
+
+
+def ghosts_target(role_vars: dict) -> Optional[Tuple[str, Optional[str], int]]:
+    """The GHOSTS API a spec's ghosts-client hosts report to: (host, its address or None when it
+    doesn't resolve here, port). None without one."""
     ghosts = role_vars.get("ghosts-client") or {}
     url = urlparse(ghosts.get("api_url") or "")
     host = ghosts.get("api_host") or url.hostname
     if not host:
         return None
-    ip = _address(host)
+    return host, _address(host), url.port or (443 if url.scheme == "https" else 80)
+
+
+def ghosts_rule(role_vars: dict, allowed: Optional[List[dict]] = None) -> Optional[dict]:
+    """The outbound rule a ghosts-client host needs for its GHOSTS API: api_url's address and port
+    (api_host's address when it is set). Only to a destination the connection's admins allow
+    (ghosts_api): a spec is a builder's, and its rule would otherwise open management to any address
+    and port. None when it isn't allowed or doesn't resolve here."""
+    target = ghosts_target(role_vars)
+    if target is None:
+        return None
+    host, ip, port = target
     if ip is None:
         logger.warning("The GHOSTS API %s doesn't resolve; ghosts-client hosts get no rule for it", host)
         return None
-    port = url.port or (443 if url.scheme == "https" else 80)
+    allowed = allowed_ghosts() if allowed is None else allowed
+    if not any(_permits(r, ip, port) for r in allowed):
+        logger.warning("The GHOSTS API %s (%s:%s) isn't one the Proxmox connection allows (ghosts_api); ghosts-client hosts get no rule",
+                       host, ip, port)
+        return None
     return {"type": "out", "dest": ip, "proto": "tcp", "dport": str(port), "comment": "GHOSTS API"}
+
+
+def ghosts_findings(alloc: Allocation, role_vars: dict) -> List[Finding]:
+    """With the management firewall on (configured or applied): a warning when the spec's
+    ghosts-client hosts would get no rule to their GHOSTS API, so they couldn't report."""
+    if not any(h.managed and "ghosts-client" in h.roles for h in alloc.hosts):
+        return []
+    configured = (environment.job_env().get("TF_VAR_mgmt_firewall") or "off").strip()
+    if configured not in ("audit", "enforce") and mode() == "off":
+        return []
+    target = ghosts_target(role_vars)
+    if target is None:
+        return []
+    host, ip, port = target
+    allowed = allowed_ghosts()
+    if ip is not None and any(_permits(r, ip, port) for r in allowed):
+        return []
+    listed = ", ".join(r.get("comment") or r["dest"] for r in allowed) or "none"
+    why = f"{host} doesn't resolve" if ip is None else f"{host} ({ip}:{port}) isn't a GHOSTS API the Proxmox connection allows ({listed})"
+    return [Finding(code="GHOSTS_API_NOT_ALLOWED", severity="warning", path="role_vars.ghosts-client.api_url",
+                    message=f"The management firewall is on and {why}: the ghosts-client hosts get no rule to it and can't report "
+                    "under enforce. Use the GHOSTS API an admin set for the connection (Admin > Platform, GHOSTS API)")]
 
 
 def instance_tfvars(alloc: Allocation, images: Dict[str, Image], role_vars: dict, out: Optional[dict] = None) -> dict:

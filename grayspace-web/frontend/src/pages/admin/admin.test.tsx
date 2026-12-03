@@ -135,7 +135,7 @@ describe('the platform', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add the connection' })); });
     const post = calls.find((c) => c.url.endsWith('/api/v1/platform/proxmox') && c.init?.method === 'POST')!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ id: 'lab', host: 'pve-lab.example', port: 8006, auth: 'token', ssh_username: 'root',
-      proxy_mode: 'site', management_firewall: 'enforce', management_sources: ['10.0.0.2'], management_allow: [], api_token: 'lab@pve!t=1',
+      proxy_mode: 'site', management_firewall: 'enforce', management_sources: ['10.0.0.2'], management_allow: [], ghosts_api: [], api_token: 'lab@pve!t=1',
       nodes: [{ name: 'lab1', vm_bridge: 'vmbr9' }] });
     expect(await screen.findByText('Added lab')).toBeInTheDocument();
   });
@@ -196,11 +196,12 @@ describe('the platform', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();  // needs the controller's sources
     fireEvent.change(screen.getByLabelText('GraySpace reaches guests from'), { target: { value: '10.0.0.2' } });
     fireEvent.change(screen.getByLabelText('Guests may reach'), { target: { value: '192.0.2.10:3128, 10.0.0.1:53/udp' } });
+    fireEvent.change(screen.getByLabelText('GHOSTS API'), { target: { value: '192.0.2.20:5000' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
     const patch = calls.find((c) => c.url.endsWith('/api/v1/platform/proxmox/site') && c.init?.method === 'PATCH')!;
     const body = JSON.parse(String(patch.init?.body));
-    expect([body.management_firewall, body.management_sources, body.management_allow])
-      .toEqual(['enforce', ['10.0.0.2'], ['192.0.2.10:3128', '10.0.0.1:53/udp']]);
+    expect([body.management_firewall, body.management_sources, body.management_allow, body.ghosts_api])
+      .toEqual(['enforce', ['10.0.0.2'], ['192.0.2.10:3128', '10.0.0.1:53/udp'], ['192.0.2.20:5000']]);
   });
 
   it('never shows a secret, only whether it is set', async () => {

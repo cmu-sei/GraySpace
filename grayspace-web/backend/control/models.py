@@ -52,6 +52,10 @@ class ProxmoxConnectionFields(BaseModel):
         "What guests may reach on the management network while GraySpace configures them (and only then), as "
         "address[/prefix][:port][/udp], e.g. the proxy 192.0.2.10:3128 and the management resolver 10.0.0.1:53/udp (TF_VAR_mgmt_allow). "
         "Empty clears it"))
+    ghosts_api: Optional[List[str]] = Field(None, description=(
+        "Where ghosts-client hosts may report over the management network, as address[/prefix][:port], e.g. the GHOSTS API "
+        "192.0.2.20:5000 (GRAYSPACE_GHOSTS_API). With the management firewall on, an enclave's ghosts-client hosts get a rule to "
+        "their spec's api_url (or api_host) only when it is one of these; otherwise none, and validation says so. Empty clears it"))
     api_token: Optional[str] = Field(None, description="user@realm!name=secret (PROXMOX_VE_API_TOKEN). Write-only; empty clears it")
     password: Optional[str] = Field(None, description="PROXMOX_VE_PASSWORD. Write-only; empty clears it")
     ssh_password: Optional[str] = Field(None, description="PROXMOX_VE_SSH_PASSWORD. Write-only; empty clears it")
@@ -83,6 +87,7 @@ class ProxmoxConnection(BaseModel):
         "Always present. A new connection is enforce unless it says otherwise; off for one made before 1.29 without it"))
     management_sources: List[str] = Field(default_factory=list)
     management_allow: List[str] = Field(default_factory=list)
+    ghosts_api: List[str] = Field(default_factory=list)
     secrets: List[str] = Field(default_factory=list, description="Which write-only settings are set")
     deployments: List[str] = Field(default_factory=list, description="The deployments that run on it")
 

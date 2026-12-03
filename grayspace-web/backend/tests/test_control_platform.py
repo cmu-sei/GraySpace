@@ -67,12 +67,14 @@ class Import(unittest.TestCase):
         mgmt = SITE + """export TF_VAR_mgmt_firewall="enforce"
 export TF_VAR_mgmt_sources='["10.0.0.2"]'
 export TF_VAR_mgmt_allow='[{"dest": "192.0.2.10", "dport": "3128"}, {"dest": "10.0.0.1", "dport": "53", "proto": "udp"}, {"dest": "10.9.0.0/24", "dport": "1000:2000"}]'
+export GRAYSPACE_GHOSTS_API='[{"dest": "192.0.2.20", "dport": "5000"}]'
 """
         control_isolate(self, site=mgmt)
         platform.import_site(lambda *_: None)
         site = platform.view()["proxmox"][0]
         self.assertEqual((site["management_firewall"], site["management_sources"], site["management_allow"]),
                          ("enforce", ["10.0.0.2"], ["192.0.2.10:3128", "10.0.0.1:53/udp", "10.9.0.0/24:1000-2000"]))
+        self.assertEqual(site["ghosts_api"], ["192.0.2.20:5000"])
 
     def test_a_site_file_without_management_sources_imports_it_off(self):
         control_isolate(self, site=SITE + 'export TF_VAR_mgmt_firewall="enforce"\n')
@@ -208,6 +210,7 @@ class Routes(Base):
 
     def test_builders_read_admins_change(self):
         bob, alice = self.login("bob"), self.login("alice")
+        self.isolate_site()
         body = self.client.get("/api/v1/platform", headers=bob).json()
         self.assertEqual([c["id"] for c in body["proxmox"]], ["site"])
         self.assertNotIn("site@pve!t=1", json.dumps(body))
@@ -234,6 +237,7 @@ class Routes(Base):
 
     def test_a_used_connection_stays(self):
         alice = self.login("alice")
+        self.isolate_site()
         r = self.client.post("/api/v1/deployments", json={"id": "d1", "placement": {"connection": "site"}}, headers=self.login("bob"))
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual((r.json()["placement"], r.json()["proxmox"]["host_addr"]), ({"connection": "site", "node": "pve"}, "pve-n1.example"))
@@ -326,7 +330,8 @@ class Routes(Base):
             self.assertEqual(r.status_code, 422, bad)
         r = self.client.patch("/api/v1/platform/proxmox/site", json={
             "management_firewall": "enforce", "management_sources": ["10.0.0.2", " 10.9.0.0/24 "],
-            "management_allow": ["192.0.2.10:3128", "10.0.0.1:53/udp", "10.0.0.1:53", "198.51.100.0/24"]}, headers=alice)
+            "management_allow": ["192.0.2.10:3128", "10.0.0.1:53/udp", "10.0.0.1:53", "198.51.100.0/24"],
+            "ghosts_api": ["192.0.2.20:5000"]}, headers=alice)
         self.assertEqual(r.status_code, 200, r.text)
         self.nothing_deployed.assert_not_awaited()  # changes any time; the next core deploy applies it
         env = registry.effective_env(registry.get("d1"))
@@ -338,6 +343,9 @@ class Routes(Base):
             {"dest": "10.0.0.1", "proto": "tcp", "dport": "53", "comment": "10.0.0.1:53"},
             {"dest": "198.51.100.0/24", "proto": "tcp", "comment": "198.51.100.0/24"},
         ])
+        self.assertEqual(json.loads(env["GRAYSPACE_GHOSTS_API"]), [{"dest": "192.0.2.20", "proto": "tcp", "dport": "5000", "comment": "192.0.2.20:5000"}])
+        r = self.client.patch("/api/v1/platform/proxmox/site", json={"ghosts_api": ["192.0.2.20:5000/udp"]}, headers=alice)
+        self.assertEqual(r.status_code, 422, "the GHOSTS API is TCP")
         # off again: nothing exported, and the site file's settings are unset too
         self.client.patch("/api/v1/platform/proxmox/site", json={"management_firewall": "off"}, headers=alice)
         env = registry.effective_env(registry.get("d1"))
@@ -345,6 +353,44 @@ class Routes(Base):
         self.assertIn("TF_VAR_mgmt_firewall", registry.environment_file(registry.get("d1")).read_text())
         site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
         self.assertEqual((site["management_firewall"], site["management_sources"]), ("off", ["10.0.0.2", "10.9.0.0/24"]))
+
+    def test_builders_see_and_use_only_connections_that_isolate_management(self):
+        alice, bob = self.login("alice"), self.login("bob")
+        new = {"host": "pve-lab.example", "api_token": "lab@pve!t=3", "nodes": [{"name": "lab1"}]}
+        self.assertEqual(self.client.post("/api/v1/platform/proxmox", json={**new, "id": "lab", "management_sources": ["10.0.0.2"]},
+                                          headers=alice).status_code, 201)
+        self.assertEqual(self.client.post("/api/v1/platform/proxmox", json={**new, "id": "audit", "management_firewall": "audit",
+                                                                            "management_sources": ["10.0.0.2"]}, headers=alice).status_code, 201)
+        # The default (site) is off: admins see it as the default, builders the first that isolates
+        admin_view = self.client.get("/api/v1/platform", headers=alice).json()
+        self.assertEqual(([c["id"] for c in admin_view["proxmox"]], admin_view["default_proxmox"]), (["audit", "lab", "site"], "site"))
+        builder_view = self.client.get("/api/v1/platform", headers=bob).json()
+        self.assertEqual(([c["id"] for c in builder_view["proxmox"]], builder_view["default_proxmox"]), (["lab"], "lab"))
+        self.assertIsNone(builder_view["imported_from"])
+        # Without a placement, a builder's deployment goes to lab; naming another is as if it didn't exist
+        r = self.client.post("/api/v1/deployments", json={"id": "b1"}, headers=bob)
+        self.assertEqual((r.status_code, r.json().get("placement", {}).get("connection")), (201, "lab"), r.text)
+        for hidden in ("site", "audit"):
+            r = self.client.post("/api/v1/deployments", json={"id": f"b{hidden[0]}", "placement": {"connection": hidden}}, headers=bob)
+            self.assertEqual(r.status_code, 422, hidden)
+            self.assertIn(f"No Proxmox connection '{hidden}'", r.text)
+            r = self.client.patch("/api/v1/deployments/b1", json={"placement": {"connection": hidden}}, headers=bob)
+            self.assertEqual(r.status_code, 422, hidden)
+        # An admin may still use them
+        r = self.client.post("/api/v1/deployments", json={"id": "a1", "placement": {"connection": "site"}}, headers=alice)
+        self.assertEqual(r.status_code, 201, r.text)
+
+    def test_with_no_connection_that_isolates_builders_cant_create(self):
+        r = self.client.post("/api/v1/deployments", json={"id": "b1"}, headers=self.login("bob"))
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("isolates the management network", r.text)
+        self.assertEqual(self.client.get("/api/v1/platform", headers=self.login("bob")).json()["proxmox"], [])
+        self.assertEqual(self.client.post("/api/v1/deployments", json={"id": "a1"}, headers=self.login("alice")).status_code, 201)
+
+    def test_in_simulation_builders_use_every_connection(self):
+        with patch.object(settings, "simulate", True):
+            r = self.client.post("/api/v1/deployments", json={"id": "b1"}, headers=self.login("bob"))
+        self.assertEqual(r.status_code, 201, r.text)
 
     def test_a_new_connection_enforces_unless_it_says_otherwise(self):
         alice = self.login("alice")
@@ -369,6 +415,7 @@ class Routes(Base):
         cru = {"id": "cru", "token_url": "https://c.test/token", "player_api_url": "https://c.test/player/api", "username": "svc",
                "password": CRUCIBLE_PASSWORD, "client_id": "tf"}
         self.assertEqual(self.client.post("/api/v1/platform/crucible", json=cru, headers=alice).status_code, 201)
+        self.isolate_site()
         r = self.client.post("/api/v1/deployments", json={"id": "d1", "options": {"player": True}}, headers=self.login("bob"))
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual(registry.effective_env(registry.get("d1"))["TF_VAR_crucible_password"], CRUCIBLE_PASSWORD)
