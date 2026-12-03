@@ -188,7 +188,7 @@ def _check_management(conn: Dict) -> None:
             conn[key] = [v.strip() for v in conn[key] if v and v.strip()]
             if not conn[key]:
                 del conn[key]
-    if conn.get("management_firewall") == "off":  # the default
+    if conn.get("management_firewall") == "off":  # as a connection stored without it
         del conn["management_firewall"]
     for source in conn.get("management_sources", []):
         try:
@@ -198,8 +198,9 @@ def _check_management(conn: Dict) -> None:
     for entry in conn.get("management_allow", []):
         mgmt_allow_rule(entry)
     if conn.get("management_firewall") and not conn.get("management_sources"):
-        raise PlatformError(422, "management_firewall needs management_sources: the addresses GraySpace reaches the guests from, "
-                                 "or GraySpace couldn't reach its own guests")
+        raise PlatformError(422, f"management_firewall {conn['management_firewall']} (the default for a new connection) needs "
+                                 "management_sources: the addresses GraySpace reaches the guests from, as they see it (a NAT's when "
+                                 "there is one), or GraySpace couldn't reach its own guests. Set them, or management_firewall off")
 
 
 def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
@@ -214,6 +215,10 @@ def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
         if body.get("nodes") is not None:
             public["nodes"] = [{k: v for k, v in n.items() if v not in (None, "")} for n in body["nodes"]]
         conn = {"port": 8006, "verify_ssl": False, "auth": "token", **d["proxmox"].get(connection_id, {}), **public}
+        if create and body.get("management_firewall") is None:
+            # Management isolation is the default security model for new clusters (contract 1.29). A
+            # connection stored without the setting is off: those predate it
+            conn["management_firewall"] = "enforce"
         for key in PARALLELISM_VARS:
             if conn.get(key) == 0:  # cleared: the server's default
                 del conn[key]
@@ -414,6 +419,30 @@ def _site_node(env: Dict[str, str]) -> Dict:
     return {k: env[v] for k, v in NODE_VARS.items() if env.get(v)}
 
 
+def _allow_entry(rule: Dict) -> str:
+    """terraform/mgmt_firewall.tf's mgmt_allow object as the connection's address[/prefix][:port][/udp]."""
+    port = f":{str(rule['dport']).replace(':', '-')}" if rule.get("dport") else ""
+    return f"{rule['dest']}{port}{'/udp' if rule.get('proto') == 'udp' else ''}"
+
+
+def _site_management(env: Dict[str, str], log) -> Dict:
+    """The site file's management firewall (TF_VAR_mgmt_*) as the imported connection's: what its
+    deployments ran with before connections, since the connection's settings replace the site's. Off
+    when the file has none, or when they can't be read."""
+    mode = (env.get("TF_VAR_mgmt_firewall") or "off").strip()
+    if mode not in ("audit", "enforce"):
+        return {}
+    try:
+        sources = [str(v) for v in json.loads(env.get("TF_VAR_mgmt_sources") or "[]")]
+        allow = [_allow_entry(r) for r in json.loads(env.get("TF_VAR_mgmt_allow") or "[]")]
+        conn = {"management_firewall": mode, "management_sources": sources, "management_allow": allow}
+        _check_management(conn)
+    except (ValueError, TypeError, KeyError, PlatformError) as e:
+        log(f"The site file's management firewall ({mode}) isn't usable ({e}); the connection 'site' has it off: set it in Admin > Platform")
+        return {}
+    return conn
+
+
 def import_site(log=logger.info) -> None:
     """The site file's Proxmox and Crucible settings as the connections named "site". Once: only
     while there is no platform.json. Not in simulation, whose connections are seed_simulated's."""
@@ -433,6 +462,7 @@ def import_site(log=logger.info) -> None:
                                 "ssh_username": env.get("PROXMOX_VE_SSH_USERNAME") or None,
                                 "nodes": [_site_node(env)] if env.get("TF_VAR_proxmox_node") else [{"name": "pve"}],
                                 **{key: int(env[var]) for key, var in PARALLELISM_VARS.items() if env.get(var, "").isdigit() and int(env[var]) > 0}}
+        d["proxmox"]["site"].update(_site_management(env, log))
         d["proxmox"]["site"] = {k: v for k, v in d["proxmox"]["site"].items() if v is not None}
         s["proxmox"]["site"] = {k: v for k, v in {"api_token": token, "password": env.get("PROXMOX_VE_PASSWORD"),
                                                   "ssh_password": env.get("PROXMOX_VE_SSH_PASSWORD")}.items() if v}

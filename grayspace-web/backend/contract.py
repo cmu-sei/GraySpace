@@ -151,6 +151,11 @@ Since 1.28 a Proxmox connection can put the Proxmox firewall on the management N
 users of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with
 the addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there
 (`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).
+Since 1.29 management isolation is the default: a new Proxmox connection is `enforce` unless it sets `management_firewall`,
+so creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode
+(`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the
+datacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall
+permissions. The guests' IP filter follows their DHCP leases.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -183,7 +188,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.28.0",
+        version="1.29.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

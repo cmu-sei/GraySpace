@@ -29,7 +29,8 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
     username: existing.username ?? '', ssh_username: existing.ssh_username ?? '', default_node: existing.default_node,
     proxy_mode: existing.proxy_mode ?? 'site', proxy: existing.proxy ?? '', no_proxy: existing.no_proxy ?? '',
     management_firewall: existing.management_firewall ?? 'off',
-  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'off' });
+    // A new cluster isolates management unless the admin says otherwise (contract 1.29)
+  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'enforce' });
   // Comma- or space-separated in the form, lists in the API
   const [mgmtSources, setMgmtSources] = useState((existing?.management_sources ?? []).join(', '));
   const [mgmtAllow, setMgmtAllow] = useState((existing?.management_allow ?? []).join(', '));
@@ -154,7 +155,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
           </div>
         </div>
         <div className="gs-hint" style={{ marginBottom: 8 }}>
-          {form.management_firewall === 'off' ? 'Users of the simulation can reach the management network from any guest'
+          {form.management_firewall === 'off' ? 'Users of the simulation can reach the management network from any guest: only for a cluster where the datacenter firewall can\'t be on'
             : form.management_firewall === 'audit' ? 'Rules on every guest\'s management NIC; what enforce would drop is logged, not dropped'
               : 'Guests reach nothing on management but what GraySpace needs. Applied at the next core deploy; the datacenter firewall must be on'}
         </div>

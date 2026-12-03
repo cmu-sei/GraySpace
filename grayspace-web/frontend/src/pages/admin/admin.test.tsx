@@ -128,10 +128,14 @@ describe('the platform', () => {
     fireEvent.change(screen.getByLabelText(/API token/), { target: { value: 'lab@pve!t=1' } });
     fireEvent.change(screen.getByLabelText('Node name'), { target: { value: 'lab1' } });
     fireEvent.change(screen.getByLabelText('VM bridge'), { target: { value: 'vmbr9' } });
+    // A new cluster isolates management: enforce, which needs the addresses GraySpace reaches guests from
+    expect(screen.getByRole('button', { name: 'Enforce' })).toHaveClass('on');
+    expect(screen.getByRole('button', { name: 'Add the connection' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('GraySpace reaches guests from'), { target: { value: '10.0.0.2' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add the connection' })); });
     const post = calls.find((c) => c.url.endsWith('/api/v1/platform/proxmox') && c.init?.method === 'POST')!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ id: 'lab', host: 'pve-lab.example', port: 8006, auth: 'token', ssh_username: 'root',
-      proxy_mode: 'site', management_firewall: 'off', management_sources: [], management_allow: [], api_token: 'lab@pve!t=1',
+      proxy_mode: 'site', management_firewall: 'enforce', management_sources: ['10.0.0.2'], management_allow: [], api_token: 'lab@pve!t=1',
       nodes: [{ name: 'lab1', vm_bridge: 'vmbr9' }] });
     expect(await screen.findByText('Added lab')).toBeInTheDocument();
   });
@@ -182,6 +186,8 @@ describe('the platform', () => {
     const patched = (u: string, i?: RequestInit) => (u.endsWith('/api/v1/platform/proxmox/site') && i?.method === 'PATCH' ? { body: { restart_pending: [] } }
       : undefined);
     const calls = app('/admin/platform', me('admin'), undefined, patched);
+    // An existing cluster without it: off, and flagged
+    expect(await screen.findByText('management open')).toBeInTheDocument();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);
     expect(screen.getByRole('button', { name: 'Off' })).toHaveClass('on');
     expect(screen.queryByLabelText('GraySpace reaches guests from')).not.toBeInTheDocument();

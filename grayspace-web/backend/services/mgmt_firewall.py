@@ -9,15 +9,21 @@ the jobs:
 - jobs that run Ansible open the egress group for the run (egress_window): what guests may reach
   on management (management_allow: the proxy, the resolver; and the internet on 80 and 443 for
   installs without a proxy) is reachable only then;
-- the check stage verifies, under enforce, that a guest can't reach management.
+- the check stage verifies, under enforce, that a guest can't reach management;
+- under enforce, the IP filter follows the guests' DHCP leases (refresh_ipfilters): a guest whose
+  management address changes would otherwise be cut off until the next Terraform apply.
 """
 
 import asyncio
 import contextlib
 import json
 import logging
+import re
 import socket
-from typing import Dict, List, Optional
+import threading
+import time
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from models.capabilities import Image
@@ -114,6 +120,10 @@ async def egress_window(ctx=None):
     if not out:
         yield
         return
+    # A guest whose lease changed since the IP filter last followed it would be unreachable to the run
+    for guest, old, new in await refresh_ipfilters_async():
+        if ctx is not None:
+            ctx.log(f"Management firewall: {guest}'s management address is now {new} (was {old}); its IP filter follows")
     if await set_egress(True, out):
         if ctx is not None:
             ctx.log(f"Management firewall: guests may reach the proxy, the resolver and the internet on 80 and 443 for this run ({out['groups']['egress']})")
@@ -146,3 +156,145 @@ def datacenter_enabled() -> Optional[bool]:
     if options is None:
         return None
     return str(options.get("enable", 0)) == "1"
+
+
+# The IP filter follows the leases (docs/deployments.md, Management isolation). Under enforce, a
+# guest's ipfilter-net<N> holds the management address Terraform last saw, and the IP filter drops
+# whatever the guest sends from any other: a lease that changes cuts the guest off (SSH, DNS, the
+# desktop) until Terraform applies again. The core's cluster sets hold guests' addresses too
+# (<env>-rtr, the scrape targets; <env>-prom). So the worker checks each guest's reported address
+# (Proxmox reads it from the container or the guest agent, not over the network) and replaces the
+# stale entry wherever it is. What it writes is what the next plan reads back from Proxmox, so
+# Terraform sees no change.
+
+IPFILTER_SET = re.compile(r"^ipfilter-(net\d+)$")
+PLACEHOLDER = "0.0.0.0"  # terraform/modules/mgmt-firewall: a guest without an address yet
+MAC = re.compile(r"(?:hwaddr|virtio|e1000|rtl8139|vmxnet3)=([0-9A-Fa-f:]{17})")
+REDISCOVER_SECONDS = 600
+
+
+@dataclass
+class _Filtered:
+    """A guest with an IP filter set: its management NIC's MAC, and the address last confirmed in it."""
+    node: str
+    kind: str
+    iface: str
+    mac: str
+    address: Optional[str]
+
+
+# vmid → (when it was looked at, its filter or None: it has none). Looked at again after
+# REDISCOVER_SECONDS, since an instance's guests get the firewall when it is applied
+_filtered: Dict[int, Tuple[float, Optional[_Filtered]]] = {}
+_refresh_lock = threading.Lock()  # the background loop and an egress window, one at a time
+
+
+def _discover(guest: dict) -> Optional[_Filtered]:
+    """A guest's ipfilter-net<N> set and its net<N>'s MAC, or None when it has no set."""
+    from services.proxmox_client import proxmox_client
+
+    node, vmid, kind = guest["node"], guest["vmid"], guest.get("resource_type", "lxc")
+    names = proxmox_client.get_ipsets(node, vmid, kind)
+    if names is None:
+        raise LookupError(f"the IP sets of {guest.get('name') or vmid} can't be read")
+    iface = next((m.group(1) for m in map(IPFILTER_SET.match, names) if m), None)
+    if iface is None:
+        return None
+    mac = MAC.search(str((proxmox_client.get_guest_config(node, vmid, kind) or {}).get(iface, "")))
+    if mac is None:
+        raise LookupError(f"{guest.get('name') or vmid} has ipfilter-{iface} but no MAC on {iface}")
+    return _Filtered(node=node, kind=kind, iface=iface, mac=mac.group(1).lower(), address=None)
+
+
+def _cluster_sets(out: dict) -> List[str]:
+    """The core's cluster IP sets that hold guests' addresses (not ctl, the controller's)."""
+    from services.proxmox_client import proxmox_client
+
+    prefix = out["groups"]["mgmt"][: -len("-mgmt")]
+    names = proxmox_client.get_ipsets() or []
+    return [n for n in (f"{prefix}-rtr", f"{prefix}-prom") if n in names]
+
+
+def refresh_ipfilters() -> List[Tuple[str, Optional[str], str]]:
+    """Under enforce: each running guest's IP filter set, and the cluster sets, made to hold the
+    management address the guest has now. Returns what changed, as (guest, old, new). Blocking: run
+    it in a thread."""
+    with _refresh_lock:
+        return _refresh_ipfilters()
+
+
+def _refresh_ipfilters() -> List[Tuple[str, Optional[str], str]]:
+    from services.proxmox_client import proxmox_client
+
+    out = core_output()
+    if not out or out["mode"] != "enforce":
+        _filtered.clear()
+        return []
+    guests = [g for g in proxmox_client.get_deployment_containers() if g.get("status") == "running"]
+    live = {g["vmid"] for g in guests}
+    for vmid in [v for v in _filtered if v not in live]:
+        del _filtered[vmid]
+    cluster: Optional[Dict[str, List[str]]] = None
+    changed = []
+    now = time.monotonic()
+    for guest in guests:
+        name, vmid = guest.get("name") or str(guest["vmid"]), guest["vmid"]
+        seen, f = _filtered.get(vmid, (None, None))
+        if seen is None or now - seen > REDISCOVER_SECONDS:
+            try:
+                f = _discover(guest)
+            except LookupError as e:
+                logger.warning("Management firewall: %s", e)
+                continue
+            _filtered[vmid] = (now, f)
+        if f is None:
+            continue
+        addresses = (proxmox_client.get_guest_addresses(f.node, vmid, f.kind) or {}).get(f.mac) or []
+        addresses = [a for a in addresses if not a.startswith(("127.", "169.254."))]
+        if not addresses or f.address in addresses:
+            continue  # no lease to follow, or the one already confirmed
+        set_name = f"ipfilter-{f.iface}"
+        entries = proxmox_client.get_ipset_entries(set_name, f.node, vmid, f.kind)
+        if entries is None:
+            continue
+        held = next((a for a in addresses if a in entries), None)
+        if held is not None:
+            f.address = held
+            continue
+        new = addresses[0]
+        stale = [e for e in entries if e != PLACEHOLDER]
+        old = stale[0] if stale else None
+        if old is None:
+            # Never had an address: its IP filter is off (the module's options), and the next apply
+            # turns it on with the address. Nothing is cut off meanwhile, and the set needn't be read
+            # again for this address
+            f.address = new
+            continue
+        if not proxmox_client.replace_ipset_entry(set_name, old, new, "The guest's management address", f.node, vmid, f.kind):
+            continue
+        f.address = new
+        changed.append((name, old, new))
+        logger.warning("Management firewall: %s's management address changed from %s to %s; its IP filter follows", name, old, new)
+        if cluster is None:
+            cluster = {n: proxmox_client.get_ipset_entries(n) or [] for n in _cluster_sets(out)}
+        for set_name, held_by in cluster.items():
+            if old in held_by and new not in held_by:
+                # No comment, as the core's Terraform writes them (terraform/mgmt_firewall.tf)
+                if proxmox_client.replace_ipset_entry(set_name, old, new, None):
+                    held_by[held_by.index(old)] = new
+    return changed
+
+
+async def refresh_ipfilters_async() -> List[Tuple[str, Optional[str], str]]:
+    try:
+        return await asyncio.to_thread(refresh_ipfilters)
+    except Exception as e:
+        logger.warning("Management firewall: couldn't refresh the IP filters: %s", e)
+        return []
+
+
+async def ipfilter_loop(interval: float):
+    """The worker's background refresh: leases change between jobs too."""
+    while True:
+        await refresh_ipfilters_async()
+        await asyncio.sleep(interval)

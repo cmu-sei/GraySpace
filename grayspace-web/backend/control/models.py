@@ -42,11 +42,12 @@ class ProxmoxConnectionFields(BaseModel):
         "Hosts and networks the guests reach directly, comma-separated, for proxy_mode custom (TF_VAR_no_proxy). Empty clears it"))
     management_firewall: Optional[Literal["off", "audit", "enforce"]] = Field(None, description=(
         "The Proxmox firewall on the management NIC of every guest of this cluster's deployments, so users of the simulation can't "
-        "reach the management network (TF_VAR_mgmt_firewall): off (the default); audit, rules in place and what enforce would drop "
-        "logged; enforce. Needs the datacenter firewall on, an admin's step"))
+        "reach the management network (TF_VAR_mgmt_firewall): enforce, the default for a new connection (since 1.29), which then needs "
+        "management_sources; audit, rules in place and what enforce would drop logged; off, users of the simulation reach management "
+        "from any guest. A connection made before 1.29 without it is off. Needs the datacenter firewall on, an admin's step"))
     management_sources: Optional[List[str]] = Field(None, description=(
         "Addresses or CIDRs GraySpace reaches the management network from, as the guests see it: a NAT's address when there is one "
-        "(TF_VAR_mgmt_sources). Required for audit and enforce. Empty clears it"))
+        "(TF_VAR_mgmt_sources). Required for audit and enforce, so for a new connection unless it is off. Empty clears it"))
     management_allow: Optional[List[str]] = Field(None, description=(
         "What guests may reach on the management network while GraySpace configures them (and only then), as "
         "address[/prefix][:port][/udp], e.g. the proxy 192.0.2.10:3128 and the management resolver 10.0.0.1:53/udp (TF_VAR_mgmt_allow). "
@@ -78,7 +79,8 @@ class ProxmoxConnection(BaseModel):
     proxy_mode: Literal["site", "none", "custom"] = Field("site", description="site: the site file's TF_VAR_proxy")
     proxy: Optional[str] = None
     no_proxy: Optional[str] = None
-    management_firewall: Literal["off", "audit", "enforce"] = "off"
+    management_firewall: Literal["off", "audit", "enforce"] = Field("off", description=(
+        "Always present. A new connection is enforce unless it says otherwise; off for one made before 1.29 without it"))
     management_sources: List[str] = Field(default_factory=list)
     management_allow: List[str] = Field(default_factory=list)
     secrets: List[str] = Field(default_factory=list, description="Which write-only settings are set")

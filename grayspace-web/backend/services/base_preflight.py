@@ -196,8 +196,12 @@ async def _mgmt_firewall_check(env: Dict[str, str]) -> Optional[PreflightCheck]:
     if enabled is None:
         return _check("mgmt_firewall", "warning", f"The management firewall is {mode}, but the datacenter firewall's options can't be read")
     if not enabled:
-        return _check("mgmt_firewall", "warning", f"The management firewall is {mode}, but the datacenter firewall is off: the rules "
-                      "are made and nothing enforces them. An admin turns it on (docs/install.md)")
+        # Under enforce, deploying would claim an isolation nothing applies: an error. Under audit,
+        # which only logs, a warning
+        return _check("mgmt_firewall", "error" if mode == "enforce" else "warning",
+                      f"The management firewall is {mode}, but the datacenter firewall is off: the rules would be made and nothing "
+                      "would apply them, so users of the simulation would reach the management network. An admin turns it on "
+                      "(Datacenter > Firewall > Options, docs/install.md), or sets the connection's management firewall off")
     return _check("mgmt_firewall", "ok", f"The management firewall is {mode}, and the datacenter firewall is on")
 
 

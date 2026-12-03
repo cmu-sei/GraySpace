@@ -1,4 +1,5 @@
-"""Management isolation (services/mgmt_firewall.py): the core's output, enclave inputs, the egress window."""
+"""Management isolation (services/mgmt_firewall.py): the core's output, enclave inputs, the egress window,
+the IP filter following the leases."""
 
 import asyncio
 import json
@@ -94,6 +95,9 @@ class FakeProxmox:
     def state(self):
         return [r["enable"] for r in self.rules["abc-egress"]]
 
+    def get_deployment_containers(self):
+        return []
+
 
 class EgressWindow(unittest.TestCase):
     def setUp(self):
@@ -137,6 +141,125 @@ class EgressWindow(unittest.TestCase):
         with patch.object(mgmt_firewall, "core_output", return_value=OUTPUT):
             asyncio.run(mgmt_firewall.close_egress_on_start())
         self.assertEqual(self.pve.state(), [0, 0, 0])
+
+
+class LeasePve:
+    """Guests with an IP filter set on their management NIC, the cluster's sets, and the leases."""
+
+    def __init__(self):
+        self.guests = [
+            {"vmid": 101, "name": "rtr1", "node": "pve", "status": "running", "resource_type": "lxc"},
+            {"vmid": 102, "name": "host1", "node": "pve", "status": "running", "resource_type": "lxc"},
+            {"vmid": 103, "name": "vm1", "node": "pve2", "status": "running", "resource_type": "qemu"},
+            {"vmid": 104, "name": "off1", "node": "pve", "status": "stopped", "resource_type": "lxc"},
+            {"vmid": 105, "name": "oci1", "node": "pve", "status": "running", "resource_type": "lxc"},
+        ]
+        self.config = {101: {"net0": "name=eth0,bridge=abcv100,hwaddr=BC:24:11:00:00:01", "net2": "name=eth2,bridge=vmbr0,firewall=1,hwaddr=BC:24:11:00:00:02"},
+                       102: {"net1": "name=eth1,bridge=vmbr0,firewall=1,hwaddr=BC:24:11:00:01:02"},
+                       103: {"net1": "virtio=BC:24:11:00:02:02,bridge=vmbr0,firewall=1"},
+                       105: {}}
+        self.sets = {(101, "ipfilter-net2"): ["10.0.0.11"], (102, "ipfilter-net1"): ["10.0.0.12"], (103, "ipfilter-net1"): ["0.0.0.0"],
+                     (None, "abc-rtr"): ["10.0.0.11", "127.255.0.2"], (None, "abc-prom"): ["10.0.0.5"], (None, "abc-ctl"): ["10.0.0.2"]}
+        self.leases = {101: {"bc:24:11:00:00:01": ["198.18.0.1"], "bc:24:11:00:00:02": ["10.0.0.11"]},
+                       102: {"bc:24:11:00:01:02": ["10.0.0.12"]}, 103: {"bc:24:11:00:02:02": ["10.0.0.13"]}, 105: {}}
+        self.calls = []
+
+    def get_deployment_containers(self):
+        return [dict(g) for g in self.guests]
+
+    def get_ipsets(self, node=None, vmid=None, resource_type="lxc"):
+        return [name for (v, name) in self.sets if v == vmid]
+
+    def get_ipset_entries(self, name, node=None, vmid=None, resource_type="lxc"):
+        self.calls.append(("entries", vmid, name))
+        return list(self.sets[(vmid, name)])
+
+    def replace_ipset_entry(self, name, old, new, comment, node=None, vmid=None, resource_type="lxc"):
+        self.calls.append(("replace", vmid, name, old, new, comment))
+        entries = self.sets[(vmid, name)]
+        entries.append(new)
+        if old is not None:
+            entries.remove(old)
+        return True
+
+    def get_guest_config(self, node, vmid, resource_type="lxc"):
+        return self.config[vmid]
+
+    def get_guest_addresses(self, node, vmid, resource_type="lxc"):
+        self.calls.append(("addresses", vmid))
+        return self.leases[vmid]
+
+
+class IpfilterFollowsLeases(unittest.TestCase):
+    def setUp(self):
+        self.pve = LeasePve()
+        p = patch("services.proxmox_client.proxmox_client", self.pve)
+        p.start()
+        self.addCleanup(p.stop)
+        mgmt_firewall._filtered.clear()
+        self.addCleanup(mgmt_firewall._filtered.clear)
+
+    def refresh(self, out=OUTPUT):
+        with patch.object(mgmt_firewall, "core_output", return_value=out):
+            return mgmt_firewall.refresh_ipfilters()
+
+    def test_unchanged_leases_change_nothing_and_cost_one_call_a_guest(self):
+        self.assertEqual(self.refresh(), [])
+        self.assertFalse([c for c in self.pve.calls if c[0] == "replace"])
+        self.pve.calls.clear()
+        self.assertEqual(self.refresh(), [])
+        # Confirmed: only the addresses are read, for the running guests with a filter
+        self.assertEqual(sorted(self.pve.calls), [("addresses", 101), ("addresses", 102), ("addresses", 103)])
+
+    def test_a_new_lease_moves_the_guests_filter_and_the_cluster_sets(self):
+        self.refresh()
+        self.pve.leases[101]["bc:24:11:00:00:02"] = ["10.0.0.21"]
+        self.assertEqual(self.refresh(), [("rtr1", "10.0.0.11", "10.0.0.21")])
+        self.assertEqual(self.pve.sets[(101, "ipfilter-net2")], ["10.0.0.21"])
+        self.assertEqual(sorted(self.pve.sets[(None, "abc-rtr")]), ["10.0.0.21", "127.255.0.2"])
+        self.assertEqual(self.pve.sets[(None, "abc-ctl")], ["10.0.0.2"], "the controller's set holds no guest")
+        # The guest's entry as the module writes it; the cluster's without a comment, as the core's
+        self.assertIn(("replace", 101, "ipfilter-net2", "10.0.0.11", "10.0.0.21", "The guest's management address"), self.pve.calls)
+        self.assertIn(("replace", None, "abc-rtr", "10.0.0.11", "10.0.0.21", None), self.pve.calls)
+        self.assertEqual(self.refresh(), [], "followed once")
+
+    def test_only_the_management_nics_address_counts(self):
+        self.pve.leases[101]["bc:24:11:00:00:01"] = ["10.0.0.99"]  # a simulated NIC, whatever it holds
+        self.assertEqual(self.refresh(), [])
+
+    def test_a_guest_without_an_address_yet_is_left_to_terraform(self):
+        # vm1's set holds the placeholder: its IP filter is off until the next apply sets both
+        self.assertEqual(self.refresh(), [])
+        self.assertEqual(self.pve.sets[(103, "ipfilter-net1")], ["0.0.0.0"])
+
+    def test_no_lease_reported_keeps_the_entry(self):
+        self.pve.leases[102] = {}
+        self.assertEqual(self.refresh(), [])
+        self.assertEqual(self.pve.sets[(102, "ipfilter-net1")], ["10.0.0.12"])
+
+    def test_audit_and_off_have_no_filter_to_follow(self):
+        self.pve.leases[102]["bc:24:11:00:01:02"] = ["10.0.0.22"]
+        self.assertEqual(self.refresh(out={**OUTPUT, "mode": "audit"}), [])
+        self.assertEqual(self.refresh(out=None), [])
+        self.assertEqual(self.pve.calls, [])
+
+    def test_the_egress_window_follows_the_leases_first(self):
+        self.pve.leases[102]["bc:24:11:00:01:02"] = ["10.0.0.22"]
+        self.pve.get_firewall_group_rules = lambda group: [{"pos": 0}]
+        self.pve.set_firewall_group_rule = lambda group, pos, enabled: True
+        logged = []
+
+        class Ctx:
+            def log(self, line):
+                logged.append(line)
+
+        async def body():
+            async with mgmt_firewall.egress_window(Ctx()):
+                pass
+        with patch.object(mgmt_firewall, "core_output", return_value=OUTPUT):
+            asyncio.run(body())
+        self.assertEqual(self.pve.sets[(102, "ipfilter-net1")], ["10.0.0.22"])
+        self.assertIn("host1's management address is now 10.0.0.22 (was 10.0.0.12)", logged[0])
 
 
 if __name__ == "__main__":

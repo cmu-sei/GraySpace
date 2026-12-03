@@ -417,6 +417,16 @@ class RealPreflight(unittest.TestCase):
             _, checks = self.checks()
         self.assertEqual(checks["mgmt_firewall"].status, "ok")
 
+    def test_enforce_with_the_datacenter_firewall_off_is_an_error(self):
+        from services.proxmox_client import proxmox_client
+
+        self.with_env(TF_VAR_mgmt_firewall="enforce", TF_VAR_mgmt_sources='["10.0.0.2"]')
+        with patch.object(proxmox_client, "get_cluster_firewall_options", MagicMock(return_value={"digest": "x"})):
+            result, checks = self.checks()
+        self.assertEqual(checks["mgmt_firewall"].status, "error")
+        self.assertIn("datacenter firewall is off", checks["mgmt_firewall"].message)
+        self.assertFalse(result.ready, "enforce that nothing applies isn't isolation")
+
     def test_nothing_deployed_needs_a_version(self):
         result, checks = self.checks(version=None)
         self.assertFalse(result.ready)

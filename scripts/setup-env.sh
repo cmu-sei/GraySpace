@@ -45,6 +45,55 @@ if [[ "$proxy_choice" =~ ^[Yy] ]]; then
     sed -i -E 's/^# export (TF_VAR_(no_)?proxy=)/export \1/' "$WORK"
 fi
 
+# Management isolation (docs/deployments.md): on unless declined, with the addresses it needs
+printf "Keep users of the simulation off the management network with the Proxmox firewall? It needs the datacenter firewall on (Y/n): "
+read -r mgmt_choice < /dev/tty
+if [[ ! "$mgmt_choice" =~ ^[Nn] ]]; then
+    echo "  The addresses GraySpace reaches the guests from, as they see it (a NAT's when there is one), comma-separated"
+    while true; do
+        printf "  GraySpace reaches guests from (required): "
+        read -r mgmt_sources < /dev/tty
+        [ -n "$mgmt_sources" ] && break
+        echo "  This field cannot be blank: without it GraySpace couldn't reach its guests."
+    done
+    echo "  What guests may reach on management while GraySpace configures them: the proxy and the management"
+    echo "  resolver, as address[/prefix][:port][/udp], comma-separated (e.g. 192.0.2.10:3128, 10.0.0.1:53/udp, 10.0.0.1:53)"
+    printf "  Guests may reach: "
+    read -r mgmt_allow < /dev/tty
+    # As terraform/mgmt_firewall.tf's mgmt_sources and mgmt_allow (control/platform.py mgmt_allow_rule)
+    if ! mgmt_json="$(python3 - "$mgmt_sources" "$mgmt_allow" <<'PY'
+import ipaddress, json, re, sys
+entry = re.compile(r"^(?P<dest>\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?::(?P<dport>\d{1,5}(?:[-:]\d{1,5})?))?(?:/(?P<proto>tcp|udp))?$")
+split = lambda v: [x for x in re.split(r"[\s,]+", v) if x]
+sources = split(sys.argv[1])
+for s in sources:
+    ipaddress.ip_network(s, strict=False)
+allow = []
+for e in split(sys.argv[2]):
+    m = entry.match(e)
+    if not m:
+        sys.exit(f"'{e}' isn't address[/prefix][:port][/udp]")
+    ipaddress.ip_network(m["dest"], strict=False)
+    rule = {"dest": m["dest"], "proto": m["proto"] or "tcp", "comment": e}
+    if m["dport"]:
+        rule["dport"] = m["dport"].replace("-", ":")
+    allow.append(rule)
+print(json.dumps(sources))
+print(json.dumps(allow))
+PY
+)"; then
+        echo "  Those addresses aren't valid; management isolation is left off. Set TF_VAR_mgmt_* in .environment by hand."
+    else
+        sources_json="$(sed -n 1p <<<"$mgmt_json")"
+        allow_json="$(sed -n 2p <<<"$mgmt_json")"
+        awk -v s="$sources_json" -v a="$allow_json" '
+            /^# export TF_VAR_mgmt_firewall=/ { print "export TF_VAR_mgmt_firewall=\"enforce\""; next }
+            /^# export TF_VAR_mgmt_sources=/ { print "export TF_VAR_mgmt_sources='"'"'" s "'"'"'"; next }
+            /^# export TF_VAR_mgmt_allow=/ { print "export TF_VAR_mgmt_allow='"'"'" a "'"'"'"; next }
+            { print }' "$WORK" > "${WORK}.swap" && mv "${WORK}.swap" "$WORK"
+    fi
+fi
+
 echo ""
 
 prev_comment=""
@@ -61,6 +110,12 @@ while IFS= read -r line || [ -n "$line" ]; do
 
     # Skip non-export lines and commented-out exports
     if [[ ! "$line" =~ ^export\  ]] || [[ "$line" =~ ^#export ]]; then
+        prev_comment=""
+        continue
+    fi
+
+    # Management isolation was asked above
+    if [[ "$line" =~ ^export\ TF_VAR_mgmt_ ]]; then
         prev_comment=""
         continue
     fi

@@ -46,9 +46,10 @@ export TF_VAR_router_password=""
 # Hosts and networks reached without the proxy, comma-separated
 # export TF_VAR_no_proxy="localhost,127.0.0.1,192.168.0.1/24,.corp.com"
 # Management isolation (docs/deployments.md): the Proxmox firewall on every guest's management NIC.
-# off (default), audit or enforce; needs the datacenter firewall on. A Proxmox connection in Admin >
-# Platform sets these for its deployments.
-# export TF_VAR_mgmt_firewall="off"
+# enforce (task env's default), audit or off; needs the datacenter firewall on. Unset, it is off. A
+# Proxmox connection in Admin > Platform sets these for its deployments, and the site connection
+# imported from this file on the server's first start takes them from here.
+# export TF_VAR_mgmt_firewall="enforce"
 # The addresses GraySpace reaches the guests from, as they see it (a NAT's when there is one)
 # export TF_VAR_mgmt_sources='["10.0.0.2"]'
 # What guests may reach on management: the proxy by address, the management resolver

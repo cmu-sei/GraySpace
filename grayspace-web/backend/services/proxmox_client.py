@@ -260,6 +260,92 @@ class ProxmoxClient:
             self._connected = False
             return False
 
+    # Management isolation's IP sets (services/mgmt_firewall.refresh_ipfilters): a guest's own sets
+    # (ipfilter-net<N>) and the deployment's cluster sets. Each returns None (or False) on failure.
+
+    def _firewall_api(self, node: Optional[str] = None, vmid: Optional[int] = None, resource_type: str = "lxc"):
+        """The cluster's firewall, or a guest's."""
+        return self.proxmox.cluster.firewall if node is None else self._resource_api(node, vmid, resource_type).firewall
+
+    def get_ipsets(self, node: Optional[str] = None, vmid: Optional[int] = None, resource_type: str = "lxc") -> Optional[List[str]]:
+        """The names of a guest's IP sets, or (without node) of the cluster's."""
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            return [i["name"] for i in self._firewall_api(node, vmid, resource_type).ipset.get()]
+        except Exception as e:
+            logger.error(f"Error listing the IP sets of {vmid or 'the cluster'}: {e}")
+            self._connected = False
+            return None
+
+    def get_ipset_entries(self, name: str, node: Optional[str] = None, vmid: Optional[int] = None,
+                          resource_type: str = "lxc") -> Optional[List[str]]:
+        """An IP set's addresses and CIDRs, as Proxmox stores them."""
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            return [e["cidr"] for e in self._firewall_api(node, vmid, resource_type).ipset(name).get()]
+        except Exception as e:
+            logger.error(f"Error reading IP set {name} of {vmid or 'the cluster'}: {e}")
+            self._connected = False
+            return None
+
+    def replace_ipset_entry(self, name: str, old: Optional[str], new: str, comment: Optional[str], node: Optional[str] = None,
+                            vmid: Optional[int] = None, resource_type: str = "lxc") -> bool:
+        """Add new to an IP set, then remove old (when given): never a moment without either."""
+        if dev_simulation.enabled():
+            return True
+        try:
+            self._connect()
+            ipset = self._firewall_api(node, vmid, resource_type).ipset(name)
+            ipset.post(cidr=new, **({"comment": comment} if comment else {}))
+            if old is not None and old != new:
+                ipset(old).delete()
+            return True
+        except Exception as e:
+            logger.error(f"Error replacing {old} with {new} in IP set {name} of {vmid or 'the cluster'}: {e}")
+            self._connected = False
+            return False
+
+    def get_guest_config(self, node: str, vmid: int, resource_type: str = "lxc") -> Optional[Dict[str, Any]]:
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            return self._resource_api(node, vmid, resource_type).config.get()
+        except Exception as e:
+            logger.error(f"Error reading the configuration of {vmid}: {e}")
+            self._connected = False
+            return None
+
+    def get_guest_addresses(self, node: str, vmid: int, resource_type: str = "lxc") -> Optional[Dict[str, List[str]]]:
+        """A guest's IPv4 addresses by MAC (lowercase), as the guest reports them: from the container
+        (lxc), or from the guest agent (qemu). None when they can't be read."""
+        if dev_simulation.enabled():
+            return None
+        try:
+            self._connect()
+            api = self._resource_api(node, vmid, resource_type)
+            out: Dict[str, List[str]] = {}
+            if resource_type == "qemu":
+                for iface in api.agent("network-get-interfaces").get().get("result", []):
+                    mac = (iface.get("hardware-address") or "").lower()
+                    out.setdefault(mac, []).extend(a["ip-address"] for a in iface.get("ip-addresses", [])
+                                                   if a.get("ip-address-type") == "ipv4")
+            else:
+                for iface in api.interfaces.get():
+                    mac = (iface.get("hwaddr") or "").lower()
+                    found = [a["ip-address"] for a in iface.get("ip-addresses", []) if a.get("ip-address-type") == "inet"]
+                    if not found and iface.get("inet"):
+                        found = [iface["inet"].split("/")[0]]
+                    out.setdefault(mac, []).extend(found)
+            return out
+        except Exception as e:
+            logger.warning(f"Error reading the addresses of {vmid}: {e}")
+            return None
+
     def get_sdn_zones(self) -> Optional[List[Dict[str, Any]]]:
         """The cluster's SDN zones, or None when SDN can't be read."""
         if dev_simulation.enabled():
