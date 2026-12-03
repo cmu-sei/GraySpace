@@ -8,7 +8,8 @@
 #   docker compose -f container/compose.demo.yaml up -d --build     # built from this checkout
 #
 # Then open http://localhost:8080 (GRAYSPACE_PORT changes it) and sign in as admin, builder or user,
-# password grayspace-dev. GRAYSPACE_IMAGE picks the image, default cmusei/grayspace:main.
+# password grayspace-dev; it listens on this machine only. GRAYSPACE_IMAGE picks the image, default
+# cmusei/grayspace:main.
 # docker compose -f container/compose.demo.yaml down -v starts the next demo from scratch.
 name: grayspace-demo
 services:
@@ -19,7 +20,9 @@ services:
       dockerfile: container/Dockerfile
     restart: unless-stopped
     ports:
-      - "${GRAYSPACE_PORT:-8080}:80"
+      # This machine only, since the demo's passwords and token are public. GRAYSPACE_BIND=0.0.0.0
+      # opens it to the network.
+      - "${GRAYSPACE_BIND:-127.0.0.1}:${GRAYSPACE_PORT:-8080}:80"
     volumes:
       - grayspace-demo-data:/data
       - simulation:/simulation
