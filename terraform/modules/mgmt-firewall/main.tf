@@ -62,11 +62,12 @@ resource "proxmox_virtual_environment_firewall_ipset" "ipfilter" {
   name         = "ipfilter-${each.value.iface}"
   comment      = "GraySpace: the management address, the only source the IP filter allows"
 
-  dynamic "cidr" {
-    for_each = each.value.mgmt_ip == null ? [] : [each.value.mgmt_ip]
-    content {
-      name = cidr.value
-    }
+  # Always one entry: a block count that depends on an address unknown at plan time is one the
+  # provider can't keep (bpg 0.114: "block count changed from 0 to 1"). Without an address the IP
+  # filter is off (options below), so the placeholder filters nothing.
+  cidr {
+    name    = coalesce(each.value.mgmt_ip, "0.0.0.0/32")
+    comment = "The guest's management address"
   }
 }
 
