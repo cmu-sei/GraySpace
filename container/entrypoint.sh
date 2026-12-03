@@ -36,8 +36,11 @@ mkdir -p "$WORK" "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
 # task runs .venv/bin/python and sources .environment, both from the tree's root.
 ln -sfn /opt/venv-ops "$WORK/.venv"
 # Terraform also writes the default deployment's key to /root/.ssh; keep it on the volume with the rest.
-if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; ln -s "$DATA/root-ssh" /root/.ssh; fi
-export TF_PLUGIN_CACHE_DIR="$DATA/terraform-plugins"
+# Relinked on every start: a restarted container's link may point at an earlier start's $DATA.
+if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; fi
+ln -sfn "$DATA/root-ssh" /root/.ssh
+# For a command (below) as well as the control plane, e.g. task user:create's accounts
+export TF_PLUGIN_CACHE_DIR="$DATA/terraform-plugins" GRAYSPACE_DEPLOYMENTS_PATH="$DATA/deployments"
 
 # The environment file is shell (export X=...), as task uses it.
 set -a +u
