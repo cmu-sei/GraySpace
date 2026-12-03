@@ -2,7 +2,7 @@
 
 The project's network topology, ISP data, and geographic information are defined in CSVs. Each shipped core version is a directory under `bases/`, e.g. `bases/grayspace/2026.11`. They describe a graph of nodes and relationships, and `task parse` reads them directly (`scripts/topology.py`) to generate `terraform/terraform.tfvars.json`. No database is involved.
 
-The CSVs use the neo4j-admin header format, which declares each column's name and type: `hostname:ID(Router)` is a node ID, `:START_ID(Router)` and `:END_ID(Location)` are the two ends of a relationship, and `asn:int`, `latitude:FLOAT` and `roles:string[]` are typed properties. Array columns are split on `;`, so a value such as `"0,10"` is a single element. Empty fields mean the property is absent.
+A CSV's header declares each column's name and type: `hostname:ID(Router)` is a node ID, `:START_ID(Router)` and `:END_ID(Location)` are the two ends of a relationship, and `asn:int`, `latitude:FLOAT` and `roles:string[]` are typed properties. Array columns are split on `;`, so a value such as `"0,10"` is a single element. Empty fields mean the property is absent.
 
 The files are kept in a canonical form: UTF-8 without a byte-order mark, LF line endings, a final newline, and quotes only where a value contains a comma. Hand edits don't have to follow it, but anything written by the tooling (`topology.dump()`) does, and the tests check that the shipped files are canonical.
 
