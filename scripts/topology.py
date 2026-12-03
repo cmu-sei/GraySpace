@@ -33,8 +33,8 @@ REL_FILES = [
 # Base clients were retired (base version 2026.11): what attaches to the core is an enclave
 RETIRED_FILES = ["clients.csv", "client_of.csv"]
 
-# The array delimiter. Values such as "0,10" therefore load as ["0,10"];
-# the parser and frr.conf.j2 split them again. Kept until that quirk is cleaned up deliberately.
+# The array delimiter the shipped CSVs use, so comma-separated values such as "0,10" load as one
+# element, ["0,10"]; the parser and frr.conf.j2 split them again. Kept until that quirk is cleaned up deliberately.
 ARRAY_DELIMITER = ";"
 
 TIER1_ISPS = ["Lumen", "NTT", "Arelion"]
@@ -245,8 +245,9 @@ def dump(topo, csv_dir):
 # ---- the parser's queries, answered from the model ---------------------------------------------
 #
 # Each function returns the rows for one of the parser's queries, in the order the golden fixtures
-# pin. A node's relationships are walked newest first (reverse CSV row order), hence the
-# reversed() calls; tests/golden/README.md records the rules.
+# pin. Where a query lists a node's relationships, most walk them newest first (reverse CSV row
+# order), hence the reversed() calls; _router_locations keeps CSV order, and _isp_of and
+# _location_of take the first. tests/golden/README.md records the rules.
 
 
 def _prop(node, name):
