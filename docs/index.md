@@ -15,7 +15,7 @@ GraySpace is a multi-provider simulation of the global internet suitable for mod
 - Supports external connections to existing ranges or other infrastructure
 - Integrates with CMU/SEI's [GHOSTS NPC Orchestration Framework](https://github.com/cmu-sei/GHOSTS) to provide simulated user traffic, interactive social media endpoints, and more
 - Built on [Proxmox VE](https://www.proxmox.com/) using LXC
-- Graph database and infrastructure-as-code tools make creating, using, and modifying GraySpace straightforward
+- A topology defined in CSVs and infrastructure-as-code tools make creating, using, and modifying GraySpace straightforward
 
 ## Web application
 

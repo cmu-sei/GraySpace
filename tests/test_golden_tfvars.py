@@ -1,7 +1,7 @@
 """Golden-output test for tfvars generation.
 
-The fixtures in tests/golden/ were produced by the Neo4j-backed parser before Neo4j was removed.
-The parser must reproduce them byte for byte at both scopes, for the CSVs they were generated from.
+The parser must reproduce the fixtures in tests/golden/ byte for byte at both scopes, for the CSVs
+they were generated from.
 Run with: python -m unittest tests.test_golden_tfvars
 """
 

@@ -1,10 +1,9 @@
-"""Topology model: load a base version's CSVs directly, without Neo4j.
+"""Topology model: load a base version's CSVs.
 
-The CSVs keep the neo4j-admin header format (`name:ID(Router)`, `:START_ID(Router)`, `asn:int`,
-`roles:string[]`, ...). `load()` reads them into a Topology, validating as it goes. `dump()`
-writes a Topology back out in canonical CSV form. `query_rows()` returns the rows
-generate_tfvars.py (formerly neo4j_parser.py) used to get from Neo4j's Cypher queries, with the
-same values and in the same order, so its tfvars logic is unchanged.
+Each CSV header declares its columns' names and types (`name:ID(Router)`, `:START_ID(Router)`,
+`asn:int`, `roles:string[]`, ...). `load()` reads them into a Topology, validating as it goes.
+`dump()` writes a Topology back out in canonical CSV form. `query_rows()` returns the rows
+generate_tfvars.py builds the tfvars from, in a fixed order that the golden fixtures pin.
 
 See tests/golden/README.md.
 """
@@ -14,7 +13,7 @@ import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# The files of a base version, in neo4j-admin import order: (file, node label) for nodes and
+# The files of a base version, in load order: (file, node label) for nodes and
 # (file, relationship type) for relationships. connections.csv carries its type per row.
 NODE_FILES = [
     ("isps.csv", "ISP"),
@@ -34,7 +33,7 @@ REL_FILES = [
 # Base clients were retired (base version 2026.11): what attaches to the core is an enclave
 RETIRED_FILES = ["clients.csv", "client_of.csv"]
 
-# neo4j-admin's default array delimiter. Values such as "0,10" therefore load as ["0,10"];
+# The array delimiter. Values such as "0,10" therefore load as ["0,10"];
 # the parser and frr.conf.j2 split them again. Kept until that quirk is cleaned up deliberately.
 ARRAY_DELIMITER = ";"
 
@@ -97,7 +96,7 @@ def _convert(raw, kind):
 
 
 def _columns(header):
-    """Parse a neo4j-admin header into (name, kind, group) per column; kind may be ID/START_ID/END_ID/TYPE."""
+    """Parse a CSV header into (name, kind, group) per column; kind may be ID/START_ID/END_ID/TYPE."""
     cols = []
     for cell in header:
         name, _, kind = cell.partition(":")
@@ -245,8 +244,8 @@ def dump(topo, csv_dir):
 
 # ---- the parser's queries, answered from the model ---------------------------------------------
 #
-# Each function returns what the matching Cypher query returned before Neo4j was removed (the
-# queries are in neo4j_parser.py's git history, now generate_tfvars.py), in the order Neo4j's query plan produced it. Neo4j walks a node's relationships newest first, hence the
+# Each function returns the rows for one of the parser's queries, in the order the golden fixtures
+# pin. A node's relationships are walked newest first (reverse CSV row order), hence the
 # reversed() calls; tests/golden/README.md records the rules.
 
 
@@ -402,7 +401,7 @@ def query_rows(topo, scope):
     if scope not in ("full", "tier1"):
         raise ValueError(f"unknown scope '{scope}'")
     isp_names = None if scope == "full" else TIER1_ISPS
-    # Cypher's `role <> 'ca'` is null, so excluded, for a missing role.
+    # A core service with no role is in neither group.
     is_ca = lambda cs: _prop(cs, "role") == "ca"
     not_ca = lambda cs: _prop(cs, "role") is not None and _prop(cs, "role") != "ca"
     return {

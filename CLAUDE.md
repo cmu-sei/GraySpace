@@ -23,7 +23,7 @@ The core (the provider network GraySpace builds: ISPs, routers, links and core s
 
 - Nodes: Router, ISP, CoreService, Location, Image
 - Relationships: router-to-router links in `connections.csv`, typed per row as INTERNAL_LINK, PEERS_WITH or PROVIDES_TRANSIT_TO (with IP assignments and OSPF areas); OPERATED_BY (router-to-ISP); LOCATED_IN (router-to-location); HOSTED_BY (core service-to-router)
-- The CSVs keep the neo4j-admin header format (`hostname:ID(Router)`, `asn:int`, `roles:string[]`); loading validates references, IDs and types
+- Each CSV header declares its columns' names and types (`hostname:ID(Router)`, `asn:int`, `roles:string[]`); loading validates references, IDs and types
 - See `docs/graph_model.md` for detailed schema
 
 **Terraform** (`terraform/`):
