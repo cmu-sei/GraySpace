@@ -113,6 +113,9 @@ async def startup_event():
             await asyncio.wait_for(mgmt_firewall.close_egress_on_start(), 20)
         except asyncio.TimeoutError:
             logger.warning("Timed out checking the management firewall's egress rule")
+        if settings.mgmt_ipfilter_refresh_seconds > 0:
+            # Under enforce, the IP filter follows the guests' DHCP leases
+            asyncio.create_task(mgmt_firewall.ipfilter_loop(settings.mgmt_ipfilter_refresh_seconds))
     await runner.start()
 
     # Start state monitoring background task

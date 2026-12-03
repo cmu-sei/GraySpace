@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-key-change-in-production"
     console_session_timeout: int = 1800  # 30 minutes
     state_poll_interval: int = 15  # seconds
+    # Under the management firewall's enforce: how often the IP filter is checked against the
+    # guests' DHCP leases (services/mgmt_firewall.refresh_ipfilters); 0 turns the check off
+    mgmt_ipfilter_refresh_seconds: int = 60
 
     class Config:
         env_file = ".env"

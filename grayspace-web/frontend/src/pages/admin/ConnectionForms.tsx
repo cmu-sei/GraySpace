@@ -29,10 +29,12 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
     username: existing.username ?? '', ssh_username: existing.ssh_username ?? '', default_node: existing.default_node,
     proxy_mode: existing.proxy_mode ?? 'site', proxy: existing.proxy ?? '', no_proxy: existing.no_proxy ?? '',
     management_firewall: existing.management_firewall ?? 'off',
-  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'off' });
+    // A new cluster isolates management unless the admin says otherwise (contract 1.29)
+  } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'enforce' });
   // Comma- or space-separated in the form, lists in the API
   const [mgmtSources, setMgmtSources] = useState((existing?.management_sources ?? []).join(', '));
   const [mgmtAllow, setMgmtAllow] = useState((existing?.management_allow ?? []).join(', '));
+  const [ghostsApi, setGhostsApi] = useState((existing?.ghosts_api ?? []).join(', '));
   const [nodes, setNodes] = useState<ProxmoxNode[]>(existing?.nodes ?? [{ name: '' }]);
   // Empty: the server's default
   const [applyParallelism, setApplyParallelism] = useState(existing?.apply_parallelism ? String(existing.apply_parallelism) : '');
@@ -75,7 +77,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
       ...form, nodes: nodes.map((n) => ({ ...n })),
       apply_parallelism: parallelism(applyParallelism, existing?.apply_parallelism),
       plan_parallelism: parallelism(planParallelism, existing?.plan_parallelism),
-      management_sources: list(mgmtSources), management_allow: list(mgmtAllow),
+      management_sources: list(mgmtSources), management_allow: list(mgmtAllow), ghosts_api: list(ghostsApi),
     };
     try {
       if (existing) {
@@ -154,7 +156,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
           </div>
         </div>
         <div className="gs-hint" style={{ marginBottom: 8 }}>
-          {form.management_firewall === 'off' ? 'Users of the simulation can reach the management network from any guest'
+          {form.management_firewall === 'off' ? 'Users of the simulation can reach the management network from any guest: only for a cluster where the datacenter firewall can\'t be on'
             : form.management_firewall === 'audit' ? 'Rules on every guest\'s management NIC; what enforce would drop is logged, not dropped'
               : 'Guests reach nothing on management but what GraySpace needs. Applied at the next core deploy; the datacenter firewall must be on'}
         </div>
@@ -168,6 +170,11 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
             <label htmlFor="px-mgmt-allow">Guests may reach</label>
             <input id="px-mgmt-allow" className="gs-mono" value={mgmtAllow} onChange={(e) => setMgmtAllow(e.target.value)} placeholder="192.0.2.10:3128, 10.0.0.1:53/udp" />
             <div className="gs-hint">The proxy and the management resolver, reachable only while GraySpace configures guests: address[/prefix][:port][/udp]</div>
+          </div>
+          <div className="gs-field">
+            <label htmlFor="px-ghosts-api">GHOSTS API</label>
+            <input id="px-ghosts-api" className="gs-mono" value={ghostsApi} onChange={(e) => setGhostsApi(e.target.value)} placeholder="192.0.2.20:5000" />
+            <div className="gs-hint">Where enclaves' GHOSTS clients may report, always: address[/prefix][:port]. An enclave naming another GHOSTS API gets no rule to it</div>
           </div>
         </div>}
         <div className="gs-grid2">

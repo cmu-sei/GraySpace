@@ -179,16 +179,18 @@ def refuse_legacy(body) -> None:
                                  "give placement {connection, node} instead")
 
 
-def _placement(placement: Optional[Dict], options: Dict) -> Optional[Dict]:
+def _placement(placement: Optional[Dict], options: Dict, restricted: bool = False) -> Optional[Dict]:
     try:
-        return platform.resolve_placement(placement, bool(options.get("player")), options.get("player_connection"))
+        return platform.resolve_placement(placement, bool(options.get("player")), options.get("player_connection"), restricted)
     except platform.PlatformError as e:
         raise RegistryError(e.status, e.detail) from None
 
 
-def create(body, kind: str = "managed", external_dir: Optional[Path] = None, owner: Optional[str] = None) -> Dict:
+def create(body, kind: str = "managed", external_dir: Optional[Path] = None, owner: Optional[str] = None,
+           restricted: bool = False) -> Dict:
     """Write a new deployment's directory, record and environment file. The work tree and the
-    worker are the supervisor's. owner: the user creating it (none for the service token)."""
+    worker are the supervisor's. owner: the user creating it (none for the service token).
+    restricted (a non-admin): only on a connection that isolates management (platform.isolated)."""
     with locked():
         if get(body.id) is not None:
             raise RegistryError(409, f"A deployment '{body.id}' already exists")
@@ -198,7 +200,7 @@ def create(body, kind: str = "managed", external_dir: Optional[Path] = None, own
         options = body.options.model_dump(exclude_none=True)
         if kind == "managed":
             refuse_legacy(body)
-            placement = _placement(body.placement.model_dump(exclude_none=True) if body.placement else None, options)
+            placement = _placement(body.placement.model_dump(exclude_none=True) if body.placement else None, options, restricted)
         else:
             placement = None
         path.mkdir(parents=True)
@@ -222,7 +224,7 @@ def create(body, kind: str = "managed", external_dir: Optional[Path] = None, own
         return record
 
 
-def update(deployment_id: str, body, settings_change: bool) -> Dict:
+def update(deployment_id: str, body, settings_change: bool, restricted: bool = False) -> Dict:
     with locked():
         record = get(deployment_id)
         if record is None:
@@ -239,7 +241,7 @@ def update(deployment_id: str, body, settings_change: bool) -> Dict:
                 record["options"] = {**record.get("options", {}), **body.options.model_dump(exclude_none=True)}
             if body.placement is not None or body.options is not None:
                 wanted = body.placement.model_dump(exclude_none=True) if body.placement is not None else record.get("placement")
-                record["placement"] = _placement(wanted, record["options"])
+                record["placement"] = _placement(wanted, record["options"], restricted)
             secret = secrets(deployment_id)
             if body.router_password is not None:
                 secret["router_password"] = body.router_password

@@ -196,7 +196,8 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
 
 Every guest, core and enclave, has a NIC on the shared management network, and without more a user
 with a console on any guest reaches all of it: the other guests and deployments, Prometheus, the
-controller, the Proxmox hosts. With a Proxmox connection's `management_firewall` on, the Proxmox
+controller, the Proxmox hosts. Management isolation is GraySpace's default security model: with a
+Proxmox connection's `management_firewall` at `enforce`, the default for a new connection, the Proxmox
 firewall on each guest's management NIC (enforced on the host, so root in the guest can't change
 it) lets through only what GraySpace needs:
 
@@ -207,7 +208,7 @@ it) lets through only what GraySpace needs:
 | Prometheus (9090) | in, from `management_sources`; out to the core routers' exporters |
 | An enclave desktop's websockify (6080) | in, from `management_sources` |
 | The proxy, the management resolver, anything else listed | out, to `management_allow`, only while a GraySpace job runs Ansible |
-| A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port |
+| A `ghosts-client` host's GHOSTS API | out, to `api_host` (or `api_url`'s host) and `api_url`'s port, when the connection's `ghosts_api` lists it |
 | DHCP on management | both ways |
 | Package installs without a proxy (80, 443) | out, to anywhere, only while a GraySpace job runs Ansible |
 
@@ -217,10 +218,14 @@ the trainees' own firewalls are untouched. Consoles (noVNC, xterm.js), `pct exec
 and Crucible go through the Proxmox API, not the guest's network, and keep working. OCI hosts have
 no management NIC.
 
-- **Settings** (Admin > Platform, a Proxmox connection; contract 1.28). `management_firewall`:
-  `off` (the default), `audit` (the rules are in place, and a final logged ACCEPT shows in each
-  guest's firewall log what enforce would drop) or `enforce`. `management_sources`, required unless
-  off: the addresses GraySpace reaches the guests from, as they see it; a NAT's address when there
+- **Settings** (Admin > Platform, a Proxmox connection; contract 1.28, enforce by default since
+  1.29). `management_firewall`: `enforce`, the default for a new connection; `audit` (the rules are
+  in place, and a final logged ACCEPT shows in each guest's firewall log what enforce would drop);
+  or `off`, for a cluster where the datacenter firewall can't be on, where users of the simulation
+  reach management from any guest (Admin > Platform marks it "management open"). A connection made
+  before 1.29 without the setting is off, and so is the imported `site` connection unless the site
+  file sets `TF_VAR_mgmt_firewall` (with `TF_VAR_mgmt_sources`, which it imports too).
+  `management_sources`, required unless off, so for a new connection: the addresses GraySpace reaches the guests from, as they see it; a NAT's address when there
   is one (a guest's `$SSH_CONNECTION` shows it). `management_allow`: what guests may reach there, as
   `address[/prefix][:port][/udp]`, at least the proxy by address and the management resolver
   over UDP and TCP (`<resolver>:53/udp`, `<resolver>:53`); the proxy's hostname must resolve
@@ -228,7 +233,18 @@ no management NIC.
   gateway: read it on a guest (`DNS=` in `/run/systemd/netif/leases/*`, or `/etc/resolv.conf`).
   Audit first: every guest's firewall log then lists what enforce would drop. The
   deployment's environment file exports them as `TF_VAR_mgmt_firewall`, `TF_VAR_mgmt_sources` and
-  `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself.
+  `TF_VAR_mgmt_allow` (JSON); a site without connections sets those itself. `ghosts_api`: where
+  enclaves' `ghosts-client` hosts may report, as `address[/prefix][:port]` (the GHOSTS API, e.g.
+  `192.0.2.20:5000`; `GRAYSPACE_GHOSTS_API` in the environment file). A spec is a builder's, so its
+  `api_url` or `api_host` gets a rule only when it is one of these; otherwise the hosts get none,
+  and validation warns (`GHOSTS_API_NOT_ALLOWED`).
+- **Only isolated connections for non-admins** (contract 1.29). Builders and users see only the
+  Proxmox connections at `enforce` (`GET /api/v1/platform` leaves the others out), and can't put a
+  deployment on another: a placement naming one is refused as unknown, and without a placement a new
+  deployment goes to the default connection if it enforces, else the first that does, else it is
+  refused. Admins (and the service token) see and use every connection. Simulated deployments have
+  no management network, so there the rule doesn't apply. A deployment already on such a connection
+  keeps running; only an admin can change its placement or options.
 - **Applied by the core deploy.** The core's Terraform (`terraform/mgmt_firewall.tf`) makes the
   deployment's cluster IP sets and security groups (`<environment_id>-mgmt`, `-exp`, `-prom`,
   `-dsk`, `-egress`) and the core guests' rules. Enclave instances render the mode and groups from
@@ -239,7 +255,13 @@ no management NIC.
   the enclaves along. Turning it on changes running guests live, without a restart.
 - **The IP filter** (enforce): each guest may send only from its management address, which the
   module writes into the guest's `ipfilter-net<N>` from the address the guest reports (the one the
-  jobs' `mgmt_ips` use). A lease that changes is picked up by the next apply.
+  jobs' `mgmt_ips` use). It follows the DHCP leases: every minute
+  (`MGMT_IPFILTER_REFRESH_SECONDS`, 0 to turn it off), and before every Ansible run, the worker
+  reads each running guest's management address from Proxmox (the container's, or the guest
+  agent's, by the management NIC's MAC) and, when it has changed, replaces the old one in the
+  guest's set and in the core's cluster sets (`-rtr`, `-prom`). That is what the next plan reads, so
+  Terraform sees no change. A guest whose set holds no address yet has its IP filter off until the
+  next apply.
 - **The egress window.** Guests need the proxy and the resolver only while Ansible installs
   packages, and a trainee with root who could reach the proxy would reach the real internet
   through it. So `management_allow` and direct 80/443 (for installs without a proxy) are in the
@@ -248,11 +270,13 @@ no management NIC.
   ansible-playbook main.yml`; `scripts/mgmt_egress.py close` after a crash). A worker closes a
   window a crashed job left open when it starts. Outside a job a guest reaches nothing on
   management; a `ghosts-client` host keeps its GHOSTS API.
-- **Checks.** Preflight errors without `management_sources` and warns while the datacenter firewall
-  is off (the rules exist and nothing enforces them). Under enforce, an enclave's check stage
+- **Checks.** Preflight errors without `management_sources`, and while the datacenter firewall is
+  off it errors under enforce (nothing would apply the rules) and warns under audit. A
+  connection's Test (Admin > Platform) checks the datacenter firewall and that the credentials have
+  `Sys.Modify` on `/` and `VM.Config.Network` on `/vms`. Under enforce, an enclave's check stage
   verifies from one host per site that Prometheus and the edge's SSH don't answer over management.
-- **The datacenter firewall** must be on, and turning it on is an admin's step, never GraySpace's
-  (docs/install.md, Prepare Proxmox).
+- **The datacenter firewall** must be on, and turning it on is an admin's step when preparing the
+  cluster, never GraySpace's (docs/install.md, Prepare Proxmox).
 
 ## Building a deployment: the draft and the rollout
 

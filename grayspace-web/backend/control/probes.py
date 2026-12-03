@@ -61,9 +61,49 @@ async def _ssh_answers(host: str, port: int = 22) -> bool:
     return True
 
 
+# What the management firewall's Terraform needs (docs/deployments.md, Management isolation): the
+# cluster's IP sets and security groups, and each guest's firewall options, rules and IP sets
+MGMT_PRIVILEGES = (("/", "Sys.Modify"), ("/vms", "VM.Config.Network"))
+
+
+async def _management_checks(api: "ProxmoxAPI", mode: str) -> List[Check]:
+    """With the management firewall on: the datacenter firewall is on (without it no guest rule
+    applies; GraySpace never turns it on), and the credentials may make the rules."""
+    checks: List[Check] = []
+    try:
+        options = await api.get("/cluster/firewall/options") or {}
+    except (httpx.HTTPError, ProbeError) as e:
+        checks.append(("datacenter firewall", "warning", f"The datacenter firewall's options can't be read: {e}"))
+    else:
+        if str(options.get("enable", 0)) == "1":
+            checks.append(("datacenter firewall", "ok", f"The datacenter firewall is on, so the management firewall ({mode}) applies"))
+        else:
+            checks.append(("datacenter firewall", "error" if mode == "enforce" else "warning",
+                           f"The datacenter firewall is off: the management firewall ({mode}) would apply nothing. An admin turns it on "
+                           "(Datacenter > Firewall > Options; docs/install.md), or sets this connection's management firewall off"))
+    missing = []
+    for path, privilege in MGMT_PRIVILEGES:
+        try:
+            granted = await api.get(f"/access/permissions?path={path}") or {}
+        except (httpx.HTTPError, ProbeError):
+            missing = None
+            break
+        # The privileges on the path itself, whether granted there or inherited
+        if not (granted.get(path) or {}).get(privilege):
+            missing.append(f"{privilege} on {path}")
+    if missing is None:
+        checks.append(("firewall permissions", "warning", "The credentials' permissions can't be read"))
+    elif missing:
+        checks.append(("firewall permissions", "error", f"The credentials lack {', '.join(missing)}, which the management firewall needs"))
+    else:
+        checks.append(("firewall permissions", "ok", "The credentials may make the management firewall's rules"))
+    return checks
+
+
 async def check_proxmox(conn: Dict) -> List[Check]:
     """The API answers and accepts the credentials, each node exists and has its storage and
-    bridges, and SSH answers (Terraform uploads snippets over it)."""
+    bridges, the management firewall can apply (when it is on), and SSH answers (Terraform uploads
+    snippets over it)."""
     checks: List[Check] = []
     try:
         async with ProxmoxAPI(conn) as api:
@@ -100,6 +140,8 @@ async def check_proxmox(conn: Dict) -> List[Check]:
                     checks.append((f"node {name}", "error", f"{name} ({status}) has no " + ", ".join(missing)))
                 else:
                     checks.append((f"node {name}", "ok" if status == "online" else "warning", f"{name} is {status}; its storage and bridges are there"))
+            if conn.get("management_firewall") in ("audit", "enforce"):
+                checks.extend(await _management_checks(api, conn["management_firewall"]))
     except ProbeError as e:
         checks.append(("api", "error", str(e)))
     except (httpx.HTTPError, ValueError, KeyError) as e:

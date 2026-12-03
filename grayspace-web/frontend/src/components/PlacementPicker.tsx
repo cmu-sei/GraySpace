@@ -23,10 +23,16 @@ export const defaultPlacement = (platform: Platform | null): Placement | null =>
 
 export const PlacementPicker: React.FC<Props> = ({ platform, placement, options, onChange, disabled, idPrefix = 'pl' }) => {
   if (!platform) return <div className="gs-muted">Loading the platform…</div>;
+  // Non-admins see only the connections that isolate the management network (contract 1.29)
   if (!platform.proxmox.length) {
-    return <div className="gs-banner warn">There are no Proxmox connections yet: ask an admin to add one (Admin &gt; Platform).</div>;
+    return <div className="gs-banner warn">There is no Proxmox connection you can deploy on yet: deployments need one that keeps
+      users of the simulation off the management network. Ask an admin to add or enforce one (Admin &gt; Platform).</div>;
   }
   const conn = platform.proxmox.find((c) => c.id === placement?.connection);
+  if (placement?.connection && !conn) {
+    return <div className="gs-banner warn">This deployment runs on a connection only admins can use, since it doesn't keep users of
+      the simulation off the management network: an admin changes where it runs.</div>;
+  }
   const node = conn?.nodes.find((n) => n.name === (placement?.node || conn.default_node));
   const crucible = platform.crucible;
   // With one connection and one node there is nothing to choose

@@ -123,12 +123,14 @@ export interface ProxmoxConnection {
   proxy_mode?: 'site' | 'none' | 'custom';
   proxy?: string | null;
   no_proxy?: string | null;
-  /** The Proxmox firewall on every guest's management NIC (contract 1.28): off, audit (logs what enforce would drop) or enforce */
+  /** The Proxmox firewall on every guest's management NIC (contract 1.28): off, audit (logs what enforce would drop) or enforce, the default for a new connection (1.29) */
   management_firewall?: 'off' | 'audit' | 'enforce';
   /** Where GraySpace reaches the guests from, as they see it (a NAT's address when there is one); required unless off */
   management_sources?: string[];
   /** What guests may reach on management while GraySpace configures them: address[/prefix][:port][/udp], e.g. the proxy and the management resolver */
   management_allow?: string[];
+  /** Where ghosts-client hosts may report (the GHOSTS API), as address[/prefix][:port]: an enclave's GHOSTS API gets a rule only when it is one of these (1.29) */
+  ghosts_api?: string[];
   secrets: string[];
   deployments: string[];
 }

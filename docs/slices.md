@@ -168,6 +168,7 @@ warning doesn't.
 | `UNREACHABLE_RECORD` | A record points at a host with only a private address, or a certificate name has no record (warning) |
 | `LINK_OWNED` | The link has conditions from another instance or the overlay |
 | `CAPACITY` | The node lacks the memory or storage (errors), or CPUs are oversubscribed or Proxmox is unreachable (warnings) |
+| `GHOSTS_API_NOT_ALLOWED` | With the management firewall on, the `ghosts-client` hosts' GHOSTS API isn't one the Proxmox connection lists in `ghosts_api` (warning): they get no rule to it |
 
 ## Images and roles
 
@@ -212,7 +213,7 @@ the image types they run on when not every type (`image_types`: `ad-dc` needs a 
 | Role | OS families | Does |
 |---|---|---|
 | `web` | ubuntu, debian | nginx with a placeholder page; HTTPS when the host has a certificate |
-| `ghosts-client` | ubuntu, debian, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management |
+| `ghosts-client` | ubuntu, debian, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
 | `mail` | ubuntu, debian | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
 | `dns` | ubuntu, debian | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
 | `file` | ubuntu, debian | A Samba share |

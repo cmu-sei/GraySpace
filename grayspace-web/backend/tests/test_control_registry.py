@@ -67,7 +67,7 @@ class Create(unittest.TestCase):
 
     def test_another_cluster_gets_its_endpoint_lock_and_credentials_only(self):
         platform.put_proxmox("far", {"host": "pve-b.example", "auth": "password", "username": "gs@pve", "password": ROUTER_PASSWORD,
-                                     "nodes": [{"name": "b1"}]}, True)
+                                     "nodes": [{"name": "b1"}], "management_firewall": "off"}, True)
         record = registry.create(CreateDeployment(id="far", placement=Placement(connection="far")))
         env = registry.effective_env(record)
         self.assertEqual(record["placement"], {"connection": "far", "node": "b1"})
