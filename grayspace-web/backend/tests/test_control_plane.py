@@ -67,6 +67,12 @@ class TwoDeployments(unittest.TestCase):
         self.assertEqual(by_id["a"]["worker"]["state"], "running")
         self.assertEqual(by_id["a"]["base"]["version"]["name"], "grayspace/2026.11")
 
+    def test_the_public_health_names_no_deployment(self):
+        r = self.client.get("/health/live")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"status": "healthy"})
+        self.assertEqual(set(self.client.get("/health").json()["deployments"]), {"a", "b"})
+
     def test_the_registry_needs_the_token(self):
         self.assertEqual(self.client.get("/api/v1/deployments").status_code, 401)
 
