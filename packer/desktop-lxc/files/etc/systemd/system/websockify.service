@@ -2,10 +2,15 @@
 Description=WebSocket bridge to the desktop's VNC (:6080, for the web UI's desktop proxy)
 After=x11vnc.service
 Requires=x11vnc.service
+# GraySpace's configure writes the credential the web UI's desktop proxy sends
+# (ansible/roles/grayspace-host/tasks/desktop.yml): until then, nothing listens on :6080
+ConditionPathExists=/etc/grayspace/websockify.env
 
 [Service]
 User=user
-ExecStart=/usr/bin/websockify 0.0.0.0:6080 localhost:5900
+# Read by systemd as root, before websockify drops to the desktop's user
+EnvironmentFile=/etc/grayspace/websockify.env
+ExecStart=/usr/bin/websockify --auth-plugin BasicHTTPAuth --auth-source ${GS_WEBSOCKIFY_AUTH} 0.0.0.0:6080 localhost:5900
 Restart=always
 RestartSec=3
 

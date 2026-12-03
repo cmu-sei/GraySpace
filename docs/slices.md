@@ -183,8 +183,13 @@ release like any other image.
 `grayspace-desktop` (`packer/desktop-lxc/`) is a desktop in the browser: Fluxbox with desktop icons
 and a panel for Firefox, a terminal, a text editor and a file manager, plus the usual admin and
 network tools, for the user `user` (passwordless sudo). The web UI's desktop proxy reaches it over
-management (noVNC on 6080, no password): hosts made from an image with the `desktop` feature have
-a **Desktop** button in the Enclaves page, for anyone with operate access.
+management (websockify on 6080): hosts made from an image with the `desktop` feature have a
+**Desktop** button in the Enclaves page, for anyone with operate access. Configure locks each
+desktop to its own credential, which only the proxy sends: an HMAC of the instance and hostname
+under the deployment's key (`desktop.key` in its data directory, made on first use; replacing it
+changes every password at the next configure). The browser never sees it, and the check stage
+fails if a desktop answers without it. Desktops made before this keep answering anyone until
+their instance is created again.
 
 `grayspace-ubuntu-lxc` (`packer/ubuntu-lxc/`) is the container for Ubuntu hosts: Proxmox's Ubuntu
 24.04 template with the packages of the roles that run in a container (`dns`, `file`, `mail`, `web`,
@@ -239,7 +244,7 @@ so jobs run one at a time across the cluster ([Deployments](deployments.md)).
 | configure | Routed sites: BGP neighbors on their core routers (`slice-attach.yml`). Then `ansible-playbook -i inventory/proxy.ini -i slice-inventory/<id>.ini slice.yml`: packages come over management, through the guests' proxy when there is one (`TF_VAR_proxy`, or the Proxmox connection's; the GHOSTS API stays direct), and are skipped when the image has them |
 | dns | Domains (delegated from the core's TLD) and records on the core's hosting servers |
 | conditions | The spec's link conditions |
-| check | Each edge reaches its core router; one host per site resolves a name in the core, reaches an internet host and fetches each certificate's name over HTTPS; each public address answers from its core router |
+| check | Each edge reaches its core router; one host per site resolves a name in the core, reaches an internet host and fetches each certificate's name over HTTPS; each public address answers from its core router; each desktop refuses a client without its credential and accepts the proxy's |
 | ready | The manifest |
 
 **Destroy** works from any state: revoke certificates, delete records and domains, release link

@@ -5,6 +5,8 @@
 # Ubuntu package is a snap, which doesn't run in a container), a terminal, a text editor, a file
 # manager and the usual admin tools. x11vnc serves the display on localhost:5900 without a password
 # and websockify bridges it to :6080, where the web UI's desktop proxy connects over management.
+# websockify starts only once GraySpace's configure has written the credential the proxy sends
+# (/etc/grayspace/websockify.env).
 #
 # Built with Docker, not on a Proxmox node: the template is only a root filesystem tarball.
 #

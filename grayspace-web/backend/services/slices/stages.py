@@ -27,7 +27,7 @@ from models.instances import (
 from models.slices import SliceSpec
 from services import events
 from services.base_service import version_ref
-from services.slices import catalog, environment, manifest, plan, render, service, store
+from services.slices import catalog, desktop, environment, manifest, plan, render, service, store
 from services.slices.runner import FAILURE_HOOKS, KINDS, JobContext, StageError
 
 CREATE_STAGES = ["validate", "allocate", "render", "apply", "wait", "configure", "dns", "conditions", "check", "ready"]
@@ -533,7 +533,8 @@ async def stage_configure(ctx: JobContext, record: InstanceRecord):
     spec = spec_of(record)
     bundle = await write_ca_bundle(ctx, record)
     certs = {c.host: {"cert": c.cert_file, "key": c.key_file} for c in record.certificates}
-    variables = render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains], bundle, certs, neighbors_of(record))
+    variables = render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains], bundle, certs, neighbors_of(record),
+                                    desktop.passwords(record.id, alloc, catalog.images()))
     variables["slice_mgmt_gateway"] = settings.slice_mgmt_gateway or ""
     variables["slice_mgmt_resolver"] = settings.slice_mgmt_resolver or ""
     key = str(environment.codebase() / ".ssh" / "terraform_key")
@@ -611,6 +612,10 @@ async def stage_conditions(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{canonical}: {cond.model_dump(exclude_none=True)}")
 
 
+async def desktop_probe(ip: str, header: Optional[str]) -> Optional[int]:
+    return await desktop.probe(ip, header)
+
+
 async def _retrying(check, attempts: int = 3, delay: int = 10):
     """Run a check a few times: BGP sessions and DNS caches may need a moment."""
     for i in range(attempts):
@@ -622,8 +627,9 @@ async def _retrying(check, attempts: int = 3, delay: int = 10):
 
 async def stage_check(ctx: JobContext, record: InstanceRecord):
     """Each edge reaches its base router; one host per site resolves a base name and reaches an
-    internet host; each published and internet address answers from its base router; and each
-    certificate is served over TLS to a site host by name."""
+    internet host; each published and internet address answers from its base router; each
+    certificate is served over TLS to a site host by name; and each desktop refuses a client
+    without its credential and accepts the desktop proxy's."""
     alloc = record.allocation
     ips = record.mgmt_ips
     base = service.context()
@@ -694,6 +700,19 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{router} -> {h.hostname} {h.public_ip}: {'ok' if ok else 'FAILED'}")
         if not ok:
             problems.append(f"{h.hostname} ({h.public_ip}) doesn't answer from {router}")
+
+    for hostname in desktop.desktop_hosts(alloc, catalog.images()):
+        if hostname not in ips:
+            problems.append(f"No management address for desktop {hostname}")
+            continue
+        async def locked(ip=ips[hostname], hostname=hostname):
+            without = await desktop_probe(ip, None)
+            with_it = await desktop_probe(ip, desktop.authorization(record.id, hostname))
+            return without in (401, 403) and with_it == 101, f"HTTP {without} without the credential, {with_it} with it"
+        ok, detail = await _retrying(locked)
+        ctx.log(f"{hostname} desktop: {'ok' if ok else 'FAILED'} ({detail})")
+        if not ok:
+            problems.append(f"{hostname}'s desktop isn't locked to its credential ({detail})")
 
     if problems:
         raise StageError("Checks failed: " + "; ".join(problems))

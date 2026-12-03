@@ -1,0 +1,54 @@
+---
+# Desktop hosts (catalog images with the desktop feature): websockify on :6080 answers only clients
+# that send this host's HTTP Basic credential, which the web UI's desktop proxy does
+# (grayspace-web/backend/services/slices/desktop.py). x11vnc stays on localhost with no password.
+# The drop-in covers desktop images built before their unit read the credential itself.
+- name: Create the GraySpace configuration directory
+  ansible.builtin.file:
+    path: /etc/grayspace
+    state: directory
+    mode: "0755"
+
+- name: Write the desktop credential
+  ansible.builtin.copy:
+    dest: /etc/grayspace/websockify.env
+    content: "GS_WEBSOCKIFY_AUTH=grayspace:{{ gs.desktop_password }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  register: gs_desktop_env
+
+- name: Create websockify's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/websockify.service.d
+    state: directory
+    mode: "0755"
+
+- name: Require the credential in websockify
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/websockify.service.d/50-grayspace.conf
+    content: |
+      # Written by GraySpace: only the web UI's desktop proxy, which sends this credential.
+      # systemd reads the file as root, before websockify drops to the desktop's user.
+      [Service]
+      EnvironmentFile=/etc/grayspace/websockify.env
+      ExecStart=
+      ExecStart=/usr/bin/websockify --auth-plugin BasicHTTPAuth --auth-source ${GS_WEBSOCKIFY_AUTH} 0.0.0.0:6080 localhost:5900
+    mode: "0644"
+  register: gs_desktop_unit
+
+- name: Restart websockify with the credential
+  ansible.builtin.systemd:
+    name: websockify
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  when: gs_desktop_env is changed or gs_desktop_unit is changed
+
+- name: Start websockify
+  ansible.builtin.systemd:
+    name: websockify
+    state: started
+    enabled: true
+  when: not (gs_desktop_env is changed or gs_desktop_unit is changed)

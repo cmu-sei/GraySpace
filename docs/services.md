@@ -125,7 +125,8 @@ household with one, behind a home router on Comcast.
 - Firefox (Mozilla's package), set to use the simulated DNS and to trust the GraySpace CAs
 - A terminal (LXTerminal), a text editor (Mousepad) and a file manager (PCManFM)
 - Admin and network tools: ping, traceroute, mtr, dig, curl, nc, tcpdump, nmap, ssh, vim, tmux and more
-- x11vnc and websockify for the browser's VNC session (no password)
+- x11vnc (on localhost, no password) and websockify for the browser's VNC session. Configure sets
+  websockify to require the host's credential, which only GraySpace's desktop proxy sends
 
 The desktop runs as the user `user`, who has passwordless sudo.
 
