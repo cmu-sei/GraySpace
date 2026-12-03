@@ -1,0 +1,55 @@
+# GraySpace in simulated mode, for demos and screen recordings: no Proxmox, no site environment file.
+# Every router of a sample topology (tests/golden/tfvars-full.json) reports as running, and a router
+# metrics simulator feeds Prometheus, so the map's links, BGP sessions and failures behave as on a
+# deployed core. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
+# See docs/install.md ("Run a demo").
+#
+#   docker compose -f container/compose.demo.yaml up -d             # the published image
+#   docker compose -f container/compose.demo.yaml up -d --build     # built from this checkout
+#
+# Then open http://localhost:8080 (GRAYSPACE_PORT changes it) and sign in as admin, builder or user,
+# password grayspace-dev. GRAYSPACE_IMAGE picks the image, default cmusei/grayspace:main.
+# docker compose -f container/compose.demo.yaml down -v starts the next demo from scratch.
+name: grayspace-demo
+services:
+  grayspace:
+    image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
+    build:
+      context: ..
+      dockerfile: container/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${GRAYSPACE_PORT:-8080}:80"
+    volumes:
+      - grayspace-demo-data:/data
+      - simulation:/simulation
+      - ./demo.environment:/config/environment:ro
+    depends_on:
+      - prometheus
+
+  # The routers' frr_exporter and node_exporter, simulated (aspire/simulator/router_metrics.py). It
+  # reads the routers the web UI stops from the shared state file.
+  router-metrics:
+    image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
+    restart: unless-stopped
+    entrypoint: ["python3", "/opt/grayspace/aspire/simulator/router_metrics.py"]
+    environment:
+      TFVARS: /opt/grayspace/tests/golden/tfvars-full.json
+      STATE_FILE: /simulation/stopped.json
+      PORT: "9342"
+      SIM_QUIET: "1"
+    volumes:
+      - simulation:/simulation
+
+  prometheus:
+    # The version the Aspire AppHost runs (aspire/GraySpace.AppHost/AppHost.cs)
+    image: prom/prometheus:v3.6.0
+    restart: unless-stopped
+    volumes:
+      - ./demo-prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - router-metrics
+
+volumes:
+  grayspace-demo-data:
+  simulation:

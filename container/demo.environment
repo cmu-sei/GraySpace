@@ -1,0 +1,17 @@
+# The site environment file for container/compose.demo.yaml: GraySpace in simulated mode, as the
+# Aspire AppHost runs it (aspire/GraySpace.AppHost/AppHost.cs). For demos only: the token and the
+# passwords below are public.
+
+# Two simulated deployments of the sample topology, the first the default
+export GRAYSPACE_SIMULATE=true
+export GRAYSPACE_SIMULATE_TFVARS=/opt/grayspace/tests/golden/tfvars-full.json
+export GRAYSPACE_BOOTSTRAP_DEPLOYMENTS=dev,dev2
+# Routers stopped in the web UI; the router-metrics service reads it to take them down
+export GRAYSPACE_SIMULATE_STATE_FILE=/simulation/stopped.json
+export PROMETHEUS_URL=http://prometheus:9090
+export STATE_POLL_INTERVAL=5
+
+# Sign-in: admin, builder and user, each with the password grayspace-dev
+export GRAYSPACE_SEED_USERS=admin:admin,builder:builder,user:user
+export GRAYSPACE_SEED_PASSWORD=grayspace-dev
+export GRAYSPACE_API_TOKEN=grayspace-demo-token

@@ -232,6 +232,19 @@ docker compose -f container/compose.yaml exec grayspace task slice:up SLICE=exam
 docker compose -f container/compose.yaml exec -w /data/deployments/abd/work grayspace task plan
 ```
 
+### Run a demo
+
+`container/compose.demo.yaml` runs GraySpace in simulated mode, for demos and screen recordings, on any Docker host: no Proxmox and no environment file of your own. Every router of a sample topology reports as running, and a router-metrics simulator feeds Prometheus, so the map's links, BGP sessions and the core's health behave as on a deployed core. Stopping a router in the web UI takes its links down, and starting it brings them back. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.
+
+```bash
+docker compose -f container/compose.demo.yaml up -d            # the published image (cmusei/grayspace:main)
+docker compose -f container/compose.demo.yaml up -d --build    # or built from this checkout
+```
+
+Open `http://localhost:8080` (`GRAYSPACE_PORT` changes it) and sign in as `admin`, `builder` or `user`, password `grayspace-dev`. There are two deployments, `dev` (the default) and `dev2`. `GRAYSPACE_IMAGE` picks another image, such as a release (`cmusei/grayspace:1.2.3`). The demo keeps its state across restarts; `docker compose -f container/compose.demo.yaml down -v` resets it for the next one.
+
+Its settings are in `container/demo.environment`, mounted as the site environment file. The token and passwords there are public, so don't expose a demo beyond the machine you record on.
+
 ### Test the image in the devcontainer
 
 The devcontainer has Docker-in-Docker. Nested containers there can't reach a DNS server on their own network, so add the test-only override, which builds and runs on the devcontainer's network (the UI is then on port 80 of the devcontainer):
