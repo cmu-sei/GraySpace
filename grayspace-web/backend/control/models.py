@@ -355,6 +355,14 @@ class LoginResponse(BaseModel):
     must_change_password: bool = Field(..., description="Only /me, /auth/password and /auth/logout work until it is changed")
 
 
+class OidcSessionRequest(BaseModel):
+    code: str = Field(..., description="The one-time code /api/v1/auth/oidc/callback put in the sign-in page's URL fragment")
+
+
+class OidcLogoutResponse(BaseModel):
+    end_session_url: Optional[str] = Field(None, description="Send the browser here to sign out of Keycloak too; null when there's none")
+
+
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str

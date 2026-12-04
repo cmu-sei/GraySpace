@@ -82,10 +82,10 @@ const UserMenu: React.FC = () => {
           <div className="gs-menu-head">
             <b>{name}</b>
             {me.user?.email && <div className="gs-muted">{me.user.email}</div>}
-            <div style={{ marginTop: 4 }}><span className="gs-pill info">{me.role}</span> <span className="gs-muted" style={{ fontSize: 11 }}>{me.kind === 'service' ? 'service token' : 'local account'}</span></div>
+            <div style={{ marginTop: 4 }}><span className="gs-pill info">{me.role}</span> <span className="gs-muted" style={{ fontSize: 11 }}>{me.kind === 'service' ? 'service token' : me.user?.source === 'oidc' ? 'Keycloak account' : 'local account'}</span></div>
           </div>
           <div className="gs-menu-sep" />
-          {me.kind === 'user' && <Link to="/account" onClick={() => setOpen(false)}>Password &amp; sessions</Link>}
+          {me.kind === 'user' && <Link to="/account" onClick={() => setOpen(false)}>{me.user?.source === 'oidc' ? 'Sessions' : <>Password &amp; sessions</>}</Link>}
           {ADMIN_TABS.some((t) => me.permissions.includes(t.permission)) && (
             <>
               <div className="gs-menu-sep" />

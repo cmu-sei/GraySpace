@@ -10,3 +10,5 @@ pydantic==2.9.0
 pydantic-settings==2.5.0
 python-multipart==0.0.22
 PyYAML==6.0.2
+# Keycloak sign-in (control/oidc.py); [crypto] is cryptography, which paramiko already needs
+PyJWT[crypto]==2.15.1

@@ -1,4 +1,8 @@
-/** Local accounts (GET/POST/PATCH/DELETE /api/v1/users): roles, disabling, password resets, and which deployments each is in. */
+/**
+ * Accounts (GET/POST/PATCH/DELETE /api/v1/users): roles, disabling, password resets, and which deployments each is in.
+ * A Keycloak (oidc) user's role and password are Keycloak's: their role follows their Keycloak roles at every sign-in.
+ * With local accounts off (GET /api/v1/me's providers), nobody new is made here: people sign in at Keycloak.
+ */
 import React, { useCallback, useEffect, useState } from 'react';
 import { control } from '../../api/control';
 import { useAuth } from '../../auth/AuthProvider';
@@ -91,22 +95,27 @@ export const UsersPage: React.FC = () => {
     <div className="gs-box">
       <h3>Users <span className="gs-spacer" />
         <input className="gs-input" style={{ width: 220 }} placeholder="Search name, username, email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <button className="gs-btn sm" onClick={() => setCreating(true)}>＋ Local user</button></h3>
+        {me?.providers.includes('local') && <button className="gs-btn sm" onClick={() => setCreating(true)}>＋ Local user</button>}</h3>
       {error && <div className="gs-banner bad">{error}</div>}
       <table className="gs-table">
         <thead><tr><th>Username</th><th>Name</th><th>Role <Tip text="Admin: everything. Builder: creates and builds deployments. User: uses the deployments they're a member of." /></th><th>Source</th><th>Deployments</th><th>Last seen</th><th /></tr></thead>
         <tbody>
           {listed.map((u) => {
             const self = u.username === me?.user?.username;
+            const keycloak = u.source === 'oidc';
             return (
               <tr key={u.username} style={u.disabled ? { opacity: 0.55 } : undefined}>
                 <td className="gs-mono">{u.username}</td>
                 <td>{u.name}{u.email && <div className="gs-muted" style={{ fontSize: 11 }}>{u.email}</div>}</td>
                 <td>
-                  <select className="gs-input" style={{ width: 100 }} aria-label={`${u.username} role`} value={u.role} disabled={self || u.disabled}
-                    onChange={(e) => act(() => control.updateUser(u.username, { role: e.target.value as Role }))}>
-                    {ROLES.map((r) => <option key={r}>{r}</option>)}
-                  </select>
+                  {keycloak ? (
+                    <span title="From their Keycloak roles, at every sign-in">{u.role} <span className="gs-muted" style={{ fontSize: 11 }}>from Keycloak</span></span>
+                  ) : (
+                    <select className="gs-input" style={{ width: 100 }} aria-label={`${u.username} role`} value={u.role} disabled={self || u.disabled}
+                      onChange={(e) => act(() => control.updateUser(u.username, { role: e.target.value as Role }))}>
+                      {ROLES.map((r) => <option key={r}>{r}</option>)}
+                    </select>
+                  )}
                 </td>
                 <td>
                   <span className="gs-pill">{u.source}</span>
@@ -118,9 +127,9 @@ export const UsersPage: React.FC = () => {
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   {self ? <span className="gs-muted">you</span> : (
                     <>
-                      <button className="gs-btn ghost sm" title="Gives a one-time password and signs them out" onClick={() => act(async () => setShown({ result: await control.resetPassword(u.username), title: 'Password reset' }))}>Reset password</button>{' '}
+                      {!keycloak && <><button className="gs-btn ghost sm" title="Gives a one-time password and signs them out" onClick={() => act(async () => setShown({ result: await control.resetPassword(u.username), title: 'Password reset' }))}>Reset password</button>{' '}</>}
                       <button className="gs-btn ghost sm" onClick={() => act(() => control.updateUser(u.username, { disabled: !u.disabled }))}>{u.disabled ? 'Enable' : 'Disable'}</button>{' '}
-                      <button className="gs-btn ghost sm" onClick={() => window.confirm(`Delete ${u.username}? They leave every deployment.`) && act(async () => { await control.deleteUser(u.username); await refresh(); })}>Delete</button>
+                      <button className="gs-btn ghost sm" onClick={() => window.confirm(`Delete ${u.username}? They leave every deployment.${keycloak ? ' They come back, with no deployments, at their next Keycloak sign-in: disable them to keep them out.' : ''}`) && act(async () => { await control.deleteUser(u.username); await refresh(); })}>Delete</button>
                     </>
                   )}
                 </td>

@@ -31,12 +31,16 @@ prefixed URLs.
 ## Sign-in
 
 Every request through the server needs a bearer token (`Authorization: Bearer <token>`, or
-`?token=` on a websocket): unauthenticated requests get 401, whatever the route. There are two
+`?token=` on a websocket): unauthenticated requests get 401, whatever the route. There are three
 kinds:
 
 - **A session**, for a person. `POST /api/v1/auth/login` with `{"username", "password"}` of a local
-  account returns a token. It lasts `GRAYSPACE_SESSION_TTL` seconds unused (12 hours by default)
-  and ends with `POST /api/v1/auth/logout`. The web UI signs in this way.
+  account returns a token, and so does signing in at Keycloak (see [Keycloak](#keycloak-oidc)). It
+  lasts `GRAYSPACE_SESSION_TTL` seconds unused (12 hours by default) and ends with
+  `POST /api/v1/auth/logout`. The web UI signs in this way.
+- **A Keycloak access token**, where the server trusts a realm (`GRAYSPACE_OIDC_AUTHORITY`): an app,
+  a script or Swagger UI calling as a Keycloak user. It must be the realm's, unexpired, and for the
+  `grayspace` audience (`GRAYSPACE_OIDC_AUDIENCE`).
 - **The service token**, `GRAYSPACE_API_TOKEN`: scripts, `task`, GHOSTS and Scenario Builder. It
   may do everything, as an admin. The server also uses it to call each deployment's worker.
 
@@ -47,8 +51,11 @@ caller's name in `X-Grayspace-User`.
 
 | Route | |
 |---|---|
-| `GET /api/v1/auth/providers` | Sign-in sources (`local`; `oidc` later). No token needed |
+| `GET /api/v1/auth/providers` | Sign-in sources: `local`, `oidc` (Keycloak). No token needed |
 | `POST /api/v1/auth/login` | A session for a local account. Five failures in a row, per account or per address, start a wait that doubles each time (429 with `Retry-After`) |
+| `GET /api/v1/auth/oidc/login?return_to=` | Sign in at Keycloak: the browser opens it, and Keycloak returns it to `/api/v1/auth/oidc/callback`, then the UI's `/signin/sso`. No token needed |
+| `POST /api/v1/auth/oidc/session` | The session a Keycloak sign-in made, for the code in `/signin/sso`'s URL fragment, from the browser that signed in. Each code works once, for a minute. No token needed |
+| `POST /api/v1/auth/oidc/logout` | End this session; answers Keycloak's sign-out address (`end_session_url`) for the browser |
 | `POST /api/v1/auth/logout` | End this session |
 | `POST /api/v1/auth/password` | Change your password (12 characters or more); your other sessions end |
 | `GET /api/v1/auth/sessions`, `DELETE .../{id}` | Your sessions; end one |
@@ -66,7 +73,63 @@ caller's name in `X-Grayspace-User`.
   accounts: Admin > Users in the UI, or `task user:create NAME=<name> ROLE=admin|builder|user`
   (`task user:reset-password NAME=<name>` too; in the container, `docker compose exec grayspace task ...`).
 - **Disabling** an account, changing its role or resetting its password ends its sessions.
-- **OIDC** (Keycloak, Crucible's identity server) comes later and ends in the same kind of session.
+
+### Keycloak (OIDC)
+
+Crucible's identity server can sign people in. With `GRAYSPACE_OIDC_AUTHORITY` set to the realm
+(its issuer, e.g. `https://keycloak.example/realms/crucible`), the server accepts the realm's
+access tokens for its audience; with `oidc` in `GRAYSPACE_AUTH_PROVIDERS` too, the sign-in page
+offers "Sign in with SSO" (that needs `GRAYSPACE_PUBLIC_URL` too). With only `oidc` there, local
+accounts can't sign in and none can be made (the bootstrap admin and seed users aren't either). A
+source the settings can't support is left out with a warning in the log, and the server won't start
+with none left.
+
+- **Signing in** is the authorization code flow with PKCE, run by the server as a public client
+  (`GRAYSPACE_OIDC_CLIENT_ID`, `grayspace.ui`; `GRAYSPACE_OIDC_CLIENT_SECRET` for a confidential one).
+  Keycloak returns the browser to `<GRAYSPACE_PUBLIC_URL>/api/v1/auth/oidc/callback`, which checks the
+  ID and access tokens and makes an ordinary session, so websockets, the proxy and the workers work
+  as for a local account. The token reaches the page by a one-time code in the URL fragment, never in
+  a URL a server logs. `GRAYSPACE_PUBLIC_URL` is the address people open GraySpace at (scheme, host and
+  port, e.g. `https://grayspace.example`); it is never taken from request headers, which a caller
+  could choose. The API must be on the UI's origin, as it is behind nginx, since the flow keeps its
+  state in the API's cookies.
+- **The account** is made at first sign-in, with `source` `oidc` and no password: its name is the
+  token's `preferred_username` (`GRAYSPACE_OIDC_USERNAME_CLAIM`), lowercased, and must be a valid
+  username. If a local account has the name, sign-in is refused, unless `GRAYSPACE_OIDC_ADOPT_LOCAL`
+  is true: then the local account becomes the Keycloak user's, keeping its deployments and losing its
+  password. (A development server's seed users, `GRAYSPACE_SEED_USERS`, become local again at the
+  next start with local accounts on, so it can switch between the two.) A Keycloak user is bound to their `sub`: another user with the same name is refused until
+  an admin deletes the account.
+- **The role is Keycloak's**, every time: at each sign-in, and for an access token at least once a
+  minute. `GRAYSPACE_OIDC_ROLE_MAP` maps Keycloak roles (`GRAYSPACE_OIDC_ROLES_CLAIM`, by default the
+  realm roles `realm_access.roles`) to GraySpace's, in any case; the highest wins, and with none,
+  `GRAYSPACE_OIDC_DEFAULT_ROLE` (`user`). By default `Administrator` is admin and `Content Developer`
+  builder. A change ends the user's sessions. In Admin > Users their role and password can't be
+  changed. Disabling stays GraySpace's: a disabled Keycloak user is refused. Deleting one only
+  removes them until their next sign-in, without their deployments.
+- **Signing out** of a Keycloak sign-in signs out of Keycloak too, so the next sign-in asks for the
+  password again.
+- **Swagger UI** (`/control/docs`; nginx serves it, `/control/openapi.json` and the OAuth redirect
+  without a token: they describe the control plane's routes, which still need one) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
+  (`grayspace.api`, a public client with PKCE whose redirect URIs cover the API's own address) and
+  sends the access token.
+- **Reaching Keycloak.** The server fetches the realm's discovery document and signing keys at
+  startup and keeps them. Checking a bearer token never waits for Keycloak: an unknown or old key
+  starts a fetch in the background (at most every 30 seconds), and the token is refused until it's
+  done, so a rotated key works within moments. It trusts the system's certificate store;
+  `GRAYSPACE_OIDC_CA_BUNDLE`, a CA file or a directory of them (`.pem`, `.crt`), adds to it for a
+  Keycloak with a private CA. `GRAYSPACE_OIDC_AUTHORIZATION_URL`, `_TOKEN_URL` and
+  `_END_SESSION_URL` override discovery's when the browser and the server reach Keycloak at
+  different addresses.
+
+The realm needs, for GraySpace at `https://grayspace.example`:
+
+| Keycloak | |
+|---|---|
+| Client `grayspace.ui` | OpenID Connect, public, standard flow, PKCE `S256`; redirect URI and post-logout redirect URI `https://grayspace.example/*`; web origin `https://grayspace.example` |
+| Client `grayspace.api` | The same for Swagger UI: redirect URI `https://grayspace.example/control/docs/*` (or the API's own address) |
+| Client scope `grayspace` | An audience mapper adding `grayspace` to access tokens; a default scope of both clients, and of any other client that calls GraySpace with a user's token |
+| Realm roles | `Administrator` and `Content Developer`, or the roles in `GRAYSPACE_OIDC_ROLE_MAP` |
 
 ## Access
 
