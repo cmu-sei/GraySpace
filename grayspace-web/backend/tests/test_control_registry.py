@@ -32,7 +32,7 @@ def control_isolate(test, site: str = SITE, cleanup=None) -> Path:
     cleanup(shutil.rmtree, tmp, True)
     (tmp / "site.env").write_text(site)
     for key, value in {"deployments_path": str(tmp / "deployments"), "site_environment": str(tmp / "site.env"),
-                       "simulate": False, "adopt_path": None}.items():
+                       "simulate": False, "adopt_path": None, "platform_seed": None, "platform_seed_secrets": None}.items():
         p = patch.object(settings, key, value)
         p.start()
         cleanup(p.stop)
@@ -58,6 +58,9 @@ class Create(unittest.TestCase):
         self.assertNotIn("TF_VAR_deploy_ghosts", env)  # deprecated (1.25): accepted, exports nothing
         self.assertEqual(env["TF_VAR_write_home_ssh_key"], "false")
         self.assertEqual(env["GRAYSPACE_LOCK_FILE"], str(self.tmp / "deployments" / "locks" / "pve-n1.example.lock"))
+        # The endpoint has the port; the site file's PROXMOX_PORT doesn't reach the deployment
+        self.assertEqual(env["PROXMOX_VE_ENDPOINT"], "https://pve-n1.example:8443/")
+        self.assertNotIn("PROXMOX_PORT", env)
         self.assertEqual(os.stat(registry.environment_file(record)).st_mode & 0o777, 0o600)
 
     def test_secrets_stay_out_of_the_record(self):
@@ -201,3 +204,22 @@ class EnvFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Token(unittest.TestCase):
+    """The template's placeholder isn't a token (control/main.check_token): a file copied by hand would make it everyone's."""
+
+    def test_the_placeholder_doesnt_start(self):
+        from control import main
+
+        for value in ("generate", " Generate "):
+            with self.subTest(value=value), patch.object(settings, "api_token", value):
+                with self.assertRaisesRegex(RuntimeError, "placeholder"):
+                    main.check_token()
+
+    def test_a_token_or_none_starts(self):
+        from control import main
+
+        for value in (uuid.uuid4().hex, None, ""):
+            with self.subTest(value=value), patch.object(settings, "api_token", value):
+                main.check_token()

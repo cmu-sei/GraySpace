@@ -148,7 +148,7 @@ Generate `terraform.tfvars.json`:
 
 ### Define environment variables
 
-Make a copy of the environment template
+Make a copy of the environment template, for running `task` from this checkout (the container has its own, `container/environment.template`: see [Run GraySpace in a container](#run-grayspace-in-a-container))
 
 `cp scripts/environment.template .environment`
 
@@ -208,30 +208,31 @@ Choosing the Docker host is up to you, and it has to be able to reach:
 
 ### Start it
 
-From a checkout of this repository on the Docker host, with your environment file (see [Define environment variables](#define-environment-variables)) at `.environment` in the checkout or named by `GRAYSPACE_ENV_FILE`:
+From a checkout of this repository on the Docker host, copy `container/environment.template` to `.environment` in the checkout (or anywhere, named by `GRAYSPACE_ENV_FILE`) and fill it in. It holds the server's settings: at least `GRAYSPACE_API_TOKEN`, a random token of your own (`openssl rand -hex 32`). The checkout's `scripts/environment.template` is for running `task` from a checkout instead; an older container's file made from it still works.
 
 ```bash
 docker compose -f container/compose.yaml up -d --build
 ```
 
-The UI is on port 8080 (`GRAYSPACE_PORT` changes it), with the API under `/api/v1`. The container runs several deployments ([Deployments](deployments.md)): the one the environment file describes is the default, at `/data/work`, and each deployment's API is under `/deployments/<id>/api/v1`. Set `TF_VAR_grayspace_url` to the container's address. The environment file also sets `GRAYSPACE_API_TOKEN`, without which the API refuses protected routes, and, if the GHOSTS frontend calls the API from a browser, `GRAYSPACE_CORS_ORIGINS`. On first start its Proxmox settings (and Crucible settings, with `TF_VAR_configure_crucible=true`) become the web app's first connections, named `site`; from then on admins manage connections in Admin > Platform, and new deployments choose one ([Platform connections](deployments.md#platform-connections)).
+The UI is on port 8080 (`GRAYSPACE_PORT` changes it), with the API under `/api/v1`. Sign in as `GRAYSPACE_BOOTSTRAP_ADMIN`, with the one-time password in the log (`docker compose -f container/compose.yaml logs grayspace`). A new installation has no deployments: admins define the Proxmox clusters and Crucible instances in Admin > Platform ([Platform connections](deployments.md#platform-connections)), and builders make deployments on them, each with its API under `/deployments/<id>/api/v1`; the first is the default, which un-prefixed `/api/v1` reaches. To skip making the connections by hand, mount a seed of them and name it in the environment file ([Seeding connections](deployments.md#seeding-connections)), with the lines `container/compose.yaml` has for it. If the GHOSTS frontend calls the API from a browser, set `GRAYSPACE_CORS_ORIGINS`.
 
 Prebuilt images are on Docker Hub as `cmusei/grayspace` (amd64 and arm64), built by `.github/workflows/main.yml`: `main` follows the main branch, and each release tagged with a semantic version (`v1.2.3`) publishes `1.2.3`, `1.2` and `1` (a tag that isn't `v<major>.<minor>.<patch>`, such as `v2026.12`, publishes nothing). There is no `latest` tag. They run the same way, with the environment file mounted at `/config/environment` and a volume at `/data`, port 80 inside the container. Without that file the container stops with an error; `GRAYSPACE_ALLOW_UNCONFIGURED=1` starts it with no site settings and its state in a throwaway directory instead of `/data`; that is only for the image's startup test (`docker exec` into such a container still sees `/data`).
 
-Everything that has to survive an upgrade lives on the `grayspace-data` volume, mounted at `/data`: Terraform state, the SSH keys Terraform generates, the generated tfvars and inventory, the core presets (`/data/deployments/presets`), the platform's connections (`/data/deployments/platform.json`), the slice and image Terraform state and inputs (`terraform/slice/`, `terraform/images/`, `ansible/slice-inventory/`), and the API's slices, instances and jobs (`terraform/grayspace-data/`). Deployments made through the API have the same in `/data/deployments/<id>/work`. On every start the container copies the image's code over `/data/work` and leaves those alone, so upgrading is `git pull` and the same `up -d --build`. Terraform state includes the router password and the SSH keys, so back the volume up and restrict who can read it.
+Everything that has to survive an upgrade lives on the `grayspace-data` volume, mounted at `/data`: the accounts and audit log, the core presets (`/data/deployments/presets`), the platform's connections (`/data/deployments/platform.json`), and each deployment's tree in `/data/deployments/<id>/work`, with its Terraform state, the SSH keys Terraform generates, the generated tfvars and inventory, the slice and image Terraform state and inputs (`terraform/slice/`, `terraform/images/`, `ansible/slice-inventory/`), and the API's slices, instances and jobs (`terraform/grayspace-data/`). The image's code is copied over each deployment's tree when its backend starts, leaving those alone, so upgrading is `git pull` and the same `up -d --build`. Terraform state includes the router password and the SSH keys, so back the volume up and restrict who can read it.
 
 ### Operate it
 
-Everything can go through the API, documented at `/api/docs` on the container's port (Swagger; Authorize with `GRAYSPACE_API_TOKEN`) and in [Terrain API](api.md), from nothing deployed to a core and slices: `GET /api/v1/core/preflight` says whether the site is ready, `POST /api/v1/core/deploy {"version": "grayspace/2026.11", "scope": "tier1"}` deploys it as a job, and `DELETE /api/v1/core` tears it down. Or run the usual tasks inside the container:
+Everything can go through the API, documented at `/api/docs` on the container's port (Swagger; Authorize with `GRAYSPACE_API_TOKEN`) and in [Terrain API](api.md), from nothing deployed to a core and slices: `GET /api/v1/core/preflight` says whether the site is ready, `POST /api/v1/core/deploy {"version": "grayspace/2026.11", "scope": "tier1"}` deploys it as a job, and `DELETE /api/v1/core` tears it down. Or run the usual tasks inside the container, in a deployment's tree (here `abd`), and the server's own from the image's:
 
 ```bash
-docker compose -f container/compose.yaml exec grayspace task parse
-docker compose -f container/compose.yaml exec grayspace task apply
-docker compose -f container/compose.yaml exec grayspace task configure
-docker compose -f container/compose.yaml exec grayspace task slice:up SLICE=examples/slices/information-environment.yaml
-# Another deployment's tree
-docker compose -f container/compose.yaml exec -w /data/deployments/abd/work grayspace task plan
+c="docker compose -f container/compose.yaml"
+$c exec -w /data/deployments/abd/work grayspace task plan
+$c exec -w /data/deployments/abd/work grayspace task configure
+$c exec -w /data/deployments/abd/work grayspace task slice:up SLICE=examples/slices/information-environment.yaml
+$c exec -w /opt/grayspace grayspace task user:create NAME=alice ROLE=builder
 ```
+
+An earlier installation whose container adopted `/data/work` keeps that deployment there, and its tasks run in `/data/work` as before.
 
 ### Run a demo
 
@@ -258,28 +259,38 @@ COMPOSE_BAKE=false docker compose -f container/compose.yaml -f container/compose
 
 ### Move an existing deployment into the container
 
-If the deployment was created from a devcontainer, copy its state into the container once, so the container manages that deployment instead of creating a new one. From the old checkout's root, with the container running:
+If the deployment was created from a checkout, copy its state into the container once, so the container manages that deployment instead of creating a new one. First make a deployment in the container with the checkout's `TF_VAR_environment_id` as its ID and its router password, on the connection of its cluster (Admin > Platform, or the seed), for example through the API:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/deployments -H "Authorization: Bearer $GRAYSPACE_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"id": "abc", "placement": {"connection": "lab", "node": "pve1"}, "router_password": "<TF_VAR_router_password>"}'
+```
+
+Then, from the old checkout's root, copy its state into that deployment's tree and restart the container, so its backend reads the state:
 
 ```bash
 c="docker compose -f container/compose.yaml"
-$c exec grayspace mkdir -p /data/work/.ssh /data/work/terraform/scenarios
-$c cp terraform/terraform.tfstate grayspace:/data/work/terraform/
-$c cp terraform/terraform.tfvars.json grayspace:/data/work/terraform/
-$c cp .ssh/terraform_key grayspace:/data/work/.ssh/
-$c cp .ssh/terraform_key.pub grayspace:/data/work/.ssh/
-for f in ansible/inventory/*_inventory.ini; do $c cp "$f" grayspace:/data/work/ansible/inventory/; done
+w=/data/deployments/abc/work
+$c exec grayspace mkdir -p $w/.ssh $w/terraform/scenarios $w/ansible/inventory
+$c cp terraform/terraform.tfstate grayspace:$w/terraform/
+$c cp terraform/terraform.tfvars.json grayspace:$w/terraform/
+$c cp .ssh/terraform_key grayspace:$w/.ssh/
+$c cp .ssh/terraform_key.pub grayspace:$w/.ssh/
+for f in ansible/inventory/*_inventory.ini; do $c cp "$f" grayspace:$w/ansible/inventory/; done
 # Runtime changes tracked before presets; the backend moves them into terraform/grayspace-data/
-[ -d terraform/scenarios ] && $c cp terraform/scenarios/. grayspace:/data/work/terraform/scenarios/
+[ -d terraform/scenarios ] && $c cp terraform/scenarios/. grayspace:$w/terraform/scenarios/
 # Slice instances, if any: their state, inputs and records
 for d in terraform/grayspace-data terraform/slice/terraform.tfstate.d terraform/slice/instances ansible/slice-inventory; do
-  [ -d "$d" ] && $c exec grayspace mkdir -p "/data/work/$d" && $c cp "$d/." "grayspace:/data/work/$d/"
+  [ -d "$d" ] && $c exec grayspace mkdir -p "$w/$d" && $c cp "$d/." "grayspace:$w/$d/"
 done
-[ -f terraform/images/terraform.tfstate ] && $c cp terraform/images/terraform.tfstate grayspace:/data/work/terraform/images/
-$c exec grayspace task init
-$c exec grayspace task plan
+[ -f terraform/images/terraform.tfstate ] && $c cp terraform/images/terraform.tfstate grayspace:$w/terraform/images/
+$c restart grayspace
+$c exec -w $w grayspace task init
+$c exec -w $w grayspace task plan
 ```
 
-The plan should show no changes to routers, links or services; a deployment from before still has the `grayspace-web` LXC, which it removes, and nothing else. After the move, run Terraform only from the container: two copies of the state applied from two places will diverge.
+The plan should show no changes to routers, links or services. It removes the key's copies in `~/.ssh` (`local_file.private_key_app` and `public_key_app`), which deployments in the container don't write, and a deployment from before still has the `grayspace-web` LXC, which it removes too; nothing else. After the move, run Terraform only from the container: two copies of the state applied from two places will diverge.
 
 ## Accessing the model
 

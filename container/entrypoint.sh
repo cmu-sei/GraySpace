@@ -1,13 +1,12 @@
 #!/bin/bash
-# Start GraySpace in its container: refresh the default deployment's working tree on /data from the
-# image's code, then run nginx and the control plane, which runs one backend per deployment
-# (docs/deployments.md).
-#
-# /data/work is the GraySpace tree that task, Terraform and Ansible run in for the deployment the
-# site's environment file describes; the control plane adopts it as the default deployment. Other
-# deployments, made through the API, live in /data/deployments/<id>/, each with its own work tree.
-# The image's code is copied over every work tree on start, while everything the copy excludes
+# Start GraySpace in its container: nginx and the control plane, which runs one backend per deployment
+# (docs/deployments.md). Deployments are made through the API, each in /data/deployments/<id>/ with its
+# own work tree, which the control plane refreshes from the image's code; everything the copy excludes
 # (state, keys, generated files, the backend's own files) stays on the volume.
+#
+# /data/work is only for an earlier installation whose control plane adopted it as its default
+# deployment: while a deployment's record still points at it, it is refreshed here as before. A new
+# installation starts with no deployment at all.
 set -euo pipefail
 
 SRC=/opt/grayspace
@@ -30,12 +29,31 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 
 WORK="$DATA/work"
-mkdir -p "$WORK" "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
-"$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
+mkdir -p "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
 
-# task runs .venv/bin/python and sources .environment, both from the tree's root.
-ln -sfn /opt/venv-ops "$WORK/.venv"
-# Terraform also writes the default deployment's key to /root/.ssh; keep it on the volume with the rest.
+# Whether a deployment's record (control/registry.py) is the adopted /data/work
+adopted_work() {
+    /opt/venv-web/bin/python - "$DATA/deployments" "$WORK" <<'PY'
+import json, sys
+from pathlib import Path
+root, work = Path(sys.argv[1]), sys.argv[2]
+for record in root.glob("*/deployment.json"):
+    try:
+        if json.loads(record.read_text()).get("work_dir") == work:
+            sys.exit(0)
+    except (OSError, ValueError):
+        pass
+sys.exit(1)
+PY
+}
+LEGACY_WORK=
+if adopted_work; then
+    LEGACY_WORK=1
+    "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
+    # task runs .venv/bin/python and sources .environment, both from the tree's root.
+    ln -sfn /opt/venv-ops "$WORK/.venv"
+fi
+# Terraform wrote the adopted deployment's key to /root/.ssh too; keep it on the volume with the rest.
 # Relinked on every start: a restarted container's link may point at an earlier start's $DATA.
 if [ ! -L /root/.ssh ]; then rm -rf /root/.ssh; fi
 ln -sfn "$DATA/root-ssh" /root/.ssh
@@ -51,19 +69,23 @@ set +a -u
 if [ -n "${TF_VAR_proxy:-}" ]; then
     export http_proxy="$TF_VAR_proxy" https_proxy="$TF_VAR_proxy" no_proxy="${TF_VAR_no_proxy:-}"
 fi
-# The tree's environment file is the site's, plus the Proxmox cluster's lock, which every
-# deployment's jobs on the cluster take (control/registry.lock_file), task in this tree included.
-host="${TF_VAR_proxmox_host_addr:-proxmox}"
 mkdir -p "$DATA/deployments/locks"
-lock="${GRAYSPACE_LOCK_FILE:-$DATA/deployments/locks/${host//[^A-Za-z0-9._-]/_}.lock}"
-rm -f "$WORK/.environment"
-(umask 077 && printf '# Written by the container entrypoint on every start (docs/deployments.md)\nsource %q\nexport GRAYSPACE_LOCK_FILE=%q\n' \
-    "$ENV_FILE" "$lock" > "$WORK/.environment")
-export GRAYSPACE_LOCK_FILE="$lock"
+if [ -n "$LEGACY_WORK" ]; then
+    # The adopted tree's environment file is the site's, plus the Proxmox cluster's lock, which every
+    # deployment's jobs on the cluster take (control/registry.lock_file), task in this tree included.
+    host="${TF_VAR_proxmox_host_addr:-proxmox}"
+    lock="${GRAYSPACE_LOCK_FILE:-$DATA/deployments/locks/${host//[^A-Za-z0-9._-]/_}.lock}"
+    rm -f "$WORK/.environment"
+    (umask 077 && printf '# Written by the container entrypoint on every start (docs/deployments.md)\nsource %q\nexport GRAYSPACE_LOCK_FILE=%q\n' \
+        "$ENV_FILE" "$lock" > "$WORK/.environment")
+    export GRAYSPACE_LOCK_FILE="$lock"
+fi
 
-# A command (e.g. "task parse") runs in the prepared tree instead of the services.
+# A command runs instead of the services: in the adopted tree if there is one, else in /data. A
+# deployment's task runs in its tree: docker compose exec -w /data/deployments/<id>/work grayspace task plan
 if [ "$#" -gt 0 ]; then
-    cd "$WORK" && exec "$@"
+    if [ -n "$LEGACY_WORK" ]; then cd "$WORK"; else cd "$DATA"; fi
+    exec "$@"
 fi
 
 # The token and allowed browser origins come from the environment file too (GRAYSPACE_API_TOKEN,
@@ -74,10 +96,11 @@ fi
 # The control plane derives each deployment's backend settings from its environment file
 # (control/worker_env.py); the site's file is the one every deployment's sources.
 export GRAYSPACE_SOURCE_PATH="$SRC" GRAYSPACE_DEPLOYMENTS_PATH="$DATA/deployments" GRAYSPACE_SITE_ENVIRONMENT="$ENV_FILE" \
-    GRAYSPACE_ADOPT_PATH="$WORK" GRAYSPACE_OPS_VENV=/opt/venv-ops
+    GRAYSPACE_OPS_VENV=/opt/venv-ops
 
 nginx -g 'daemon off;' &
-cd "$WORK/grayspace-web/backend"
+# The image's code; each deployment's worker gets its work tree's paths (control/worker_env.py)
+cd "$SRC/grayspace-web/backend"
 /opt/venv-web/bin/python -m uvicorn control.main:app --host 127.0.0.1 --port 8000 &
 # Whichever stops first stops the container, so the restart policy brings both back.
 wait -n

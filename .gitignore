@@ -3,6 +3,8 @@
 *.log
 *.tfstate*
 environment
+# The container's connection seed and its secrets, next to .environment (container/compose.yaml)
+/platform-seed*.yaml
 packer/http/auto-install.conf
 hosts.yml
 ansible/inventory/*.ini

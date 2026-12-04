@@ -33,10 +33,12 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 
 def prepare():
-    """First start: the site file's connections, then adopt the existing single-deployment tree;
-    deployments from before connections get a placement; then the bootstrap deployments."""
+    """First start: the site file's connections (deprecated), then the seed's new ones, then adopt the
+    existing single-deployment tree (GRAYSPACE_ADOPT_PATH, a checkout's); deployments from before
+    connections get a placement; then the bootstrap deployments."""
     settings.root.mkdir(parents=True, exist_ok=True)
     platform.import_site(logger.info)
+    platform.seed_connections(logger.info)
     platform.seed_simulated()
     if not registry.all_records() and settings.adopt_path:
         record = registry.adopt(Path(settings.adopt_path))
@@ -79,8 +81,20 @@ def check_sign_in():
                     "on" if "oidc" in settings.provider_list else "off")
 
 
+# scripts/environment.template's value, which task env replaces with a random token. A file copied by
+# hand (a container's, a Helm values file) would otherwise make it everyone's token
+TOKEN_PLACEHOLDER = "generate"
+
+
+def check_token():
+    if (settings.api_token or "").strip().lower() == TOKEN_PLACEHOLDER:
+        raise RuntimeError(f"GRAYSPACE_API_TOKEN is '{TOKEN_PLACEHOLDER}', the template's placeholder that task env replaces with a "
+                           "random token: set a token of your own (e.g. openssl rand -hex 32)")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_token()
     check_sign_in()
     if settings.oidc_enabled:
         asyncio.get_running_loop().run_in_executor(None, oidc.warm)

@@ -6,6 +6,7 @@ import json
 import os
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from control import envfile, platform, registry
@@ -92,6 +93,161 @@ export GRAYSPACE_GHOSTS_API='[{"dest": "192.0.2.20", "dport": "5000"}]'
         control_isolate(self, site=CRUCIBLE_SITE.replace("TF_VAR_configure_crucible=true", "TF_VAR_configure_crucible=false"))
         platform.import_site(lambda *_: None)
         self.assertEqual(platform.view()["crucible"], [])
+
+
+SEED = """
+default_proxmox: lab
+proxmox:
+  - id: lab
+    name: Lab cluster
+    host: pve-lab.example
+    port: 8443
+    ssh_username: root
+    nodes:
+      - {name: pve1, blockstore: local-lvm, mgmt_bridge: vmbr0}
+      - {name: pve2}
+    default_node: pve2
+    management_sources: [10.0.0.2]
+    management_allow: ["192.0.2.10:3128"]
+    ghosts_api: ["192.0.2.20:5000"]
+  - id: spare
+    host: pve-spare.example
+    management_firewall: "off"
+    nodes: [{name: pve}]
+crucible:
+  - id: crucible
+    token_url: https://c.test/keycloak/token
+    player_api_url: https://c.test/player/api
+    client_id: tf
+    client_scopes: [vm-api, player-api]
+    username: svc
+"""
+
+SEED_SECRETS = """
+proxmox:
+  lab: {api_token: "lab@pve!t=1", ssh_password: "{ssh}"}
+crucible:
+  crucible: {password: "{crucible}"}
+""".replace("{ssh}", SSH_PASSWORD).replace("{crucible}", CRUCIBLE_PASSWORD)
+
+
+class Seed(unittest.TestCase):
+    """GRAYSPACE_PLATFORM_SEED (platform.seed_connections): connections made on start, once each."""
+
+    def setUp(self):
+        self.tmp = control_isolate(self, site="")
+        self.seed(SEED, SEED_SECRETS)
+
+    def seed(self, text, secrets=None):
+        (self.tmp / "seed.yaml").write_text(text)
+        patches = {"platform_seed": str(self.tmp / "seed.yaml"), "platform_seed_secrets": None}
+        if secrets is not None:
+            (self.tmp / "seed-secrets.yaml").write_text(secrets)
+            patches["platform_seed_secrets"] = str(self.tmp / "seed-secrets.yaml")
+        for key, value in patches.items():
+            p = patch.object(settings, key, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_seed_makes_its_connections_with_their_secrets(self):
+        logged = []
+        platform.seed_connections(logged.append)
+        view = platform.view()
+        lab, spare = view["proxmox"]
+        self.assertEqual((lab["id"], lab["name"], lab["host"], lab["port"], lab["default_node"], view["default_proxmox"]),
+                         ("lab", "Lab cluster", "pve-lab.example", 8443, "pve2", "lab"))
+        self.assertEqual(lab["nodes"], [{"name": "pve1", "blockstore": "local-lvm", "mgmt_bridge": "vmbr0"}, {"name": "pve2"}])
+        self.assertEqual(lab["secrets"], ["api_token", "ssh_password"])
+        # A new connection's default, as the API's: management isolated, GHOSTS' API allowed
+        self.assertEqual((lab["management_firewall"], lab["management_sources"], lab["ghosts_api"]),
+                         ("enforce", ["10.0.0.2"], ["192.0.2.20:5000"]))
+        self.assertEqual((spare["id"], spare.get("management_firewall", "off"), spare["secrets"]), ("spare", "off", []))
+        crucible = view["crucible"][0]
+        self.assertEqual((crucible["id"], crucible["client_scopes"], crucible["secrets"]), ("crucible", ["vm-api", "player-api"], ["password"]))
+        self.assertEqual(platform.crucible("crucible")["password"], CRUCIBLE_PASSWORD)
+        # Secrets stay in the secrets file
+        self.assertNotIn(SSH_PASSWORD, (self.tmp / "deployments" / "platform.json").read_text())
+        self.assertNotIn(CRUCIBLE_PASSWORD, json.dumps(view))
+        self.assertEqual(len([m for m in logged if m.startswith("Made")]), 3)
+
+    def test_secrets_may_be_in_the_seed_and_the_secrets_file_wins(self):
+        self.seed(SEED.replace("    ssh_username: root\n", "    ssh_username: root\n    api_token: inline@pve!t=1\n    password: inline\n"),
+                  SEED_SECRETS)
+        platform.seed_connections(lambda *_: None)
+        lab = platform.proxmox("lab")
+        self.assertEqual((lab["api_token"], lab["password"]), ("lab@pve!t=1", "inline"))
+
+    def test_each_connection_is_made_once_and_then_is_the_admins(self):
+        platform.seed_connections(lambda *_: None)
+        platform.put_proxmox("lab", {"name": "Renamed"}, False)
+        platform.delete_proxmox("spare")
+        platform.set_default(None)
+        platform.seed_connections(lambda *_: None)
+        view = platform.view()
+        self.assertEqual([(c["id"], c["name"]) for c in view["proxmox"]], [("lab", "Renamed")])
+        self.assertEqual(platform.data()["default_proxmox"], None)
+        self.assertEqual(sorted(platform.data()["seeded"]), ["crucible/crucible", "proxmox/lab", "proxmox/spare"])
+
+    def test_a_connection_added_to_the_seed_later_is_made(self):
+        platform.seed_connections(lambda *_: None)
+        self.seed(SEED + "  - id: later\n    token_url: https://d.test/token\n    player_api_url: https://d.test/player/api\n", SEED_SECRETS)
+        platform.seed_connections(lambda *_: None)
+        self.assertEqual([c["id"] for c in platform.view()["crucible"]], ["crucible", "later"])
+
+    def test_a_connection_that_already_exists_is_left_as_it_is(self):
+        platform.put_crucible("crucible", {"token_url": "https://admin.test/token", "player_api_url": "https://admin.test/player/api"}, True)
+        logged = []
+        platform.seed_connections(logged.append)
+        self.assertEqual(platform.crucible("crucible")["token_url"], "https://admin.test/token")
+        self.assertTrue(any("left as it is" in m for m in logged), logged)
+
+    def test_a_seed_that_cant_be_used_stops_the_start(self):
+        """The file and its keys are checked as a whole first; the API's own checks (management_sources)
+        refuse the connection they're about, after those before it were made (once each, so a corrected
+        seed carries on from there)."""
+        for text, secrets, says in [
+            (SEED.replace("    management_sources: [10.0.0.2]\n", ""), SEED_SECRETS, "needs management_sources"),
+            (SEED.replace("ssh_username", "ssh_user"), SEED_SECRETS, "ssh_user"),
+            (SEED.replace("blockstore", "block_store"), SEED_SECRETS, "block_store"),
+            (SEED.replace("id: spare", "id: crucible"), SEED_SECRETS, "more than once"),
+            (SEED.replace("default_proxmox: lab", "default_proxmox: nope"), SEED_SECRETS, "isn't one of its Proxmox"),
+            (SEED, SEED_SECRETS.replace("  lab:", "  lob:"), "doesn't list"),
+            (SEED, "proxmox:\n  lab: {token: x}\n", "token"),
+            ("- a list", None, "isn't a mapping"),
+            ("proxmox: [", None, "isn't YAML"),
+        ]:
+            with self.subTest(says=says):
+                (self.tmp / "deployments" / "platform.json").unlink(missing_ok=True)
+                self.seed(text, secrets)
+                with self.assertRaises(RuntimeError) as raised:
+                    platform.seed_connections(lambda *_: None)
+                self.assertIn(says, str(raised.exception))
+                self.assertEqual(platform.data()["proxmox"], {})
+
+    def test_a_missing_file_stops_the_start(self):
+        with patch.object(settings, "platform_seed", str(self.tmp / "nope.yaml")):
+            with self.assertRaisesRegex(RuntimeError, "isn't a file"):
+                platform.seed_connections(lambda *_: None)
+
+    def test_json_is_a_seed_too(self):
+        self.seed(json.dumps({"crucible": [{"id": "c", "token_url": "https://c.test/t", "player_api_url": "https://c.test/p"}]}))
+        platform.seed_connections(lambda *_: None)
+        self.assertEqual([c["id"] for c in platform.view()["crucible"]], ["c"])
+
+    def test_the_example_seed_is_one(self):
+        examples = Path(__file__).resolve().parents[3] / "examples"
+        with patch.object(settings, "platform_seed", str(examples / "platform-seed.yaml")), \
+                patch.object(settings, "platform_seed_secrets", str(examples / "platform-seed-secrets.yaml")):
+            platform.seed_connections(lambda *_: None)
+        view = platform.view()
+        self.assertEqual(([c["id"] for c in view["proxmox"]], [c["id"] for c in view["crucible"]], view["default_proxmox"]),
+                         (["lab"], ["crucible"], "lab"))
+        self.assertEqual((view["proxmox"][0]["management_firewall"], view["proxmox"][0]["secrets"]), ("enforce", ["api_token"]))
+
+    def test_not_in_simulation(self):
+        with patch.object(settings, "simulate", True):
+            platform.seed_connections(lambda *_: None)
+        self.assertEqual(platform.data()["proxmox"], {})
 
 
 class Migrate(unittest.TestCase):

@@ -71,7 +71,8 @@ caller's name in `X-Grayspace-User`.
   account on first start. Its one-time password is in the server's log; it must be changed at
   first sign-in, and until it is, only `/me`, `/auth/password` and `/auth/logout` work. More
   accounts: Admin > Users in the UI, or `task user:create NAME=<name> ROLE=admin|builder|user`
-  (`task user:reset-password NAME=<name>` too; in the container, `docker compose exec grayspace task ...`).
+  (`task user:reset-password NAME=<name>` too; in the container, from the image's tree:
+  `docker compose exec -w /opt/grayspace grayspace task ...`).
 - **Disabling** an account, changing its role or resetting its password ends its sessions.
 
 ### Keycloak (OIDC)
@@ -218,13 +219,16 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
 | `POST /api/v1/platform/crucible/{id}/test` | A token from Keycloak for the account, and the Player API accepting it |
 
 - **Kept in** `<deployments root>/platform.json`, and the secrets in `platform-secrets.json` (0600).
-- **On first start** the site file's Proxmox settings become the connection `site` (and its
-  Crucible settings the Crucible connection `site`, when `TF_VAR_configure_crucible` is true).
-  Deployments from before get a placement: one on the site's host keeps `site`, with its node added;
-  one with other storage on the same node, or another cluster, gets a connection of its own. One on
+- **Seeded** from a file on start, optionally: see [Seeding connections](#seeding-connections).
+- **From an older site file.** On the very first start (no `platform.json` yet), a site file with
+  Proxmox settings (`TF_VAR_proxmox_host_addr`, `PROXMOX_VE_*`, `TF_VAR_proxmox_*`, `TF_VAR_mgmt_*`)
+  still makes the connection `site` from them, and its Crucible settings the Crucible connection
+  `site` when `TF_VAR_configure_crucible` is true. This is deprecated: use the seed. Deployments from
+  before connections get a placement: one on the site's host keeps `site`, with its node added; one
+  with other storage on the same node, or another cluster, gets a connection of its own. One on
   another cluster without its own credentials (it used the site's) gets none, and a warning: give
-  the connection credentials. The site file's Proxmox and Crucible lines are then ignored for
-  managed deployments; adopted trees keep their own environment file.
+  the connection credentials. The site file's Proxmox and Crucible lines are ignored for managed
+  deployments; adopted trees keep their own environment file.
 - **Changes.** A connection deployments use can't be deleted, nor a node one uses removed. The host
   and port, and a used node's storage and bridges, change only while those deployments have nothing
   deployed. New credentials reach them at once: their environment files are written again and their
@@ -254,6 +258,45 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
   connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player step then defines the view
   ([The Player view](#the-player-view)). Turning it on is allowed any time; turning it off only once
   the view is gone (409 otherwise: deploy the draft without a Player view first).
+
+### Seeding connections
+
+Admins needn't make every connection by hand. `GRAYSPACE_PLATFORM_SEED` in the server's environment
+names a YAML or JSON file of Proxmox and Crucible connections, the bodies of the two `POST`s above as
+lists, made on start (a fuller one is `examples/platform-seed.yaml`):
+
+```yaml
+default_proxmox: lab            # the connection new deployments get, when the seed makes it
+proxmox:
+  - id: lab
+    host: pve-n1.example.com
+    ssh_username: root
+    nodes: [{name: pve1, blockstore: local-lvm, filestore: local, mgmt_bridge: vmbr0, vm_bridge: vmbr1}]
+    management_sources: [10.0.0.2]
+    ghosts_api: ["192.0.2.20:5000"]
+crucible:
+  - id: crucible
+    token_url: https://crucible.example/keycloak/realms/crucible/protocol/openid-connect/token
+    player_api_url: https://crucible.example/player/api
+    client_id: grayspace-terraform
+    username: grayspace-service
+```
+
+`GRAYSPACE_PLATFORM_SEED_SECRETS`, optionally, names a second file with their passwords and tokens
+by ID (`proxmox: {lab: {api_token, password, ssh_password}}`, `crucible: {crucible: {password}}`), so
+that they can come from a secret store such as a Kubernetes Secret. They may be in the seed too; the
+secrets file wins.
+
+- **Once each.** A connection is made the first time the server starts with it in the seed, and is
+  the admins' from then on: changing it in the seed changes nothing, and one an admin deletes isn't
+  made again (`platform.json` lists the IDs the seed made, as `seeded`). One that already exists,
+  made in the UI, is left as it is. Adding a connection to the seed makes it at the next start.
+- **Checked as the API checks.** A new Proxmox connection's management firewall is `enforce` unless
+  the seed says otherwise, so it needs `management_sources`, as when an admin makes one. Unknown keys
+  are refused, so that a misspelled one isn't dropped. A seed that can't be read or used stops the
+  server with the reason in its log; connections made before the one refused stay made.
+- **GHOSTS** is the Proxmox connections' `ghosts_api`: where `ghosts-client` hosts may report.
+- **Not in simulation**, whose connections are made for it.
 
 ## Management isolation
 
@@ -505,12 +548,19 @@ cd deployments/abd/work && task plan
 docker compose -f container/compose.yaml exec -w /data/deployments/abd/work grayspace task plan   # in the container
 ```
 
-### The existing deployment
+### An existing deployment
 
-On first start the control plane **adopts** the existing single-deployment tree as the default
-deployment, under its own `TF_VAR_environment_id`. That tree is the devcontainer checkout, or the
-container's `/data/work`. An adopted tree keeps its own environment file, state and data where
-they were. The control plane never refreshes or deletes it; `DELETE` only forgets it.
+With `GRAYSPACE_ADOPT_PATH` set, the control plane **adopts** that single-deployment tree as the
+default deployment on its first start (no deployments yet), under the tree's own
+`TF_VAR_environment_id`. The Aspire AppHost's deployment mode adopts the checkout this way. An
+adopted tree keeps its own environment file, state and data where they were. The control plane
+never refreshes or deletes it; `DELETE` only forgets it.
+
+The container adopts nothing: a new installation starts with no deployments, and the first one made
+becomes the default. An earlier container's adopted `/data/work` stays its deployment, and the
+entrypoint still refreshes that tree's code while a record points at it. To bring a checkout's
+deployment into the container, see [Move an existing deployment into the
+container](install.md#move-an-existing-deployment-into-the-container).
 
 ### One job at a time per cluster
 
@@ -520,10 +570,10 @@ instances. A long core deploy in one deployment holds up the other deployments' 
 cluster until it finishes. Deployments on different clusters run their jobs in parallel.
 
 Generated environment files set `GRAYSPACE_LOCK_FILE` to the cluster's lock, so `task apply` in a
-work tree waits too. In the container, so does the entrypoint's `/data/work/.environment`, which
-sources the site's file. An adopted checkout's own `.environment` doesn't set it. Until you add it
-there (see `scripts/environment.template`), `task apply` in that checkout doesn't wait for the API's
-jobs, and `GET /api/v1/deployments` warns about it.
+work tree waits too, as does an earlier container's adopted `/data/work` (its `.environment` is the
+entrypoint's). An adopted checkout's own `.environment` doesn't set it. Until you add
+`export GRAYSPACE_LOCK_FILE=<deployments root>/locks/<proxmox host>.lock` there, `task apply` in that
+checkout doesn't wait for the API's jobs, and `GET /api/v1/deployments` warns about it.
 
 Deployments the control plane runs also set `TF_VAR_write_home_ssh_key=false`, because they share
 a user and would overwrite each other's `~/.ssh/terraform_key`. Each one's key is in its work
