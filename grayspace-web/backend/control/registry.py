@@ -311,7 +311,7 @@ FORGOTTEN = "forgotten-trees.json"
 
 def forgotten() -> List[str]:
     """The adopted trees removed (forgotten) since, which aren't adopted again until their Terraform
-    state has resources again (container/entrypoint.sh reads it too)."""
+    state has resources again."""
     found = _read(root() / FORGOTTEN)
     return found if isinstance(found, list) else []
 
