@@ -18,7 +18,6 @@ remembered until it expires (at most a minute, so a disabled account is refused 
 import base64
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
@@ -331,34 +330,18 @@ def _key() -> bytes:
     return hmac.new((settings.api_token or "").encode(), b"grayspace-oidc", hashlib.sha256).digest()
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _unb64(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 def sign(payload: Dict[str, Any], ttl: int) -> str:
-    body = _b64(json.dumps({**payload, "exp": time.time() + ttl}, separators=(",", ":")).encode())
-    return f"{body}.{_b64(hmac.new(_key(), body.encode(), hashlib.sha256).digest())}"
+    return jwt.encode({**payload, "exp": int(time.time()) + ttl}, _key(), algorithm="HS256")
 
 
 def unsign(value: Optional[str]) -> Optional[Dict[str, Any]]:
     """The payload when the signature is ours and it hasn't expired; None otherwise."""
-    body, _, signature = (value or "").partition(".")
-    if not body or not signature:
-        return None
-    expected = _b64(hmac.new(_key(), body.encode(), hashlib.sha256).digest())
-    if not hmac.compare_digest(signature, expected):
+    if not value:
         return None
     try:
-        payload = json.loads(_unb64(body))
-    except ValueError:
+        return jwt.decode(value, _key(), algorithms=["HS256"], options={"require": ["exp"]})
+    except jwt.InvalidTokenError:
         return None
-    if not isinstance(payload, dict) or payload.get("exp", 0) <= time.time():
-        return None
-    return payload
 
 
 def code_hash(code: str) -> str:
