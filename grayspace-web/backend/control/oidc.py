@@ -15,6 +15,7 @@ The realm's discovery document and signing keys are fetched once and kept: resol
 every request, so after the first it costs a signature check, and an access token already checked is
 remembered until it expires (at most a minute, so a disabled account is refused soon after).
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -91,8 +92,11 @@ def _verify() -> ssl.SSLContext:
                 files = [bundle]
             else:
                 raise OidcError("unavailable", f"GRAYSPACE_OIDC_CA_BUNDLE is {bundle}, which doesn't exist")
-            for path in files:
-                context.load_verify_locations(cafile=path)
+            try:
+                for path in files:
+                    context.load_verify_locations(cafile=path)
+            except (ssl.SSLError, OSError) as e:
+                raise OidcError("unavailable", f"GRAYSPACE_OIDC_CA_BUNDLE {bundle}: {e}") from None
         _ssl = (bundle, context)
     return _ssl[1]
 
@@ -105,69 +109,105 @@ def _get(url: str) -> Dict[str, Any]:
 
 
 def config() -> Dict[str, Any]:
-    """The realm's discovery document. OidcError (unavailable) when Keycloak can't be reached."""
+    """The realm's discovery document; fetches it when it's missing or old, so only off the event loop
+    (warm, refresh, the sign-in routes' threads). OidcError (unavailable) when Keycloak can't be reached."""
     global _config
     with _lock:
         if _config and time.monotonic() - _config[0] < CONFIG_TTL:
             return _config[1]
-        try:
-            doc = _get(f"{settings.oidc_issuer}/.well-known/openid-configuration")
-        except (httpx.HTTPError, ValueError) as e:
+    try:
+        doc = _get(f"{settings.oidc_issuer}/.well-known/openid-configuration")
+    except (httpx.HTTPError, ValueError) as e:
+        with _lock:
             if _config:  # keep the last one rather than refuse everyone
                 logger.warning("Keycloak's discovery document: %s; keeping the one from before", e)
                 return _config[1]
-            raise OidcError("unavailable", f"Can't reach Keycloak at {settings.oidc_issuer}: {e}") from None
+        raise OidcError("unavailable", f"Can't reach Keycloak at {settings.oidc_issuer}: {e}") from None
+    with _lock:
         _config = (time.monotonic(), doc)
-        return doc
+    return doc
 
 
-def _key_set(force: bool = False) -> jwt.PyJWKSet:
+def refresh() -> jwt.PyJWKSet:
+    """Fetch the realm's signing keys now (blocking). Failures count as attempts too, so a Keycloak that's
+    down is asked at most every REFETCH_EVERY seconds. OidcError when there are none to use."""
     global _keys, _last_refetch
     with _lock:
-        fresh = _keys and time.monotonic() - _keys[0] < KEYS_TTL
-        if fresh and not force:
-            return _keys[1]
-        if force and _keys and time.monotonic() - _last_refetch < REFETCH_EVERY:
-            return _keys[1]
-    uri = config().get("jwks_uri") or f"{settings.oidc_issuer}/protocol/openid-connect/certs"
+        _last_refetch = time.monotonic()
     try:
+        uri = config().get("jwks_uri") or f"{settings.oidc_issuer}/protocol/openid-connect/certs"
         data = _get(uri)
         # Keycloak lists its encryption keys too; only signing keys sign tokens
         data = {**data, "keys": [k for k in data.get("keys", []) if k.get("use", "sig") == "sig"]}
         keys = jwt.PyJWKSet.from_dict(data)
-    except (httpx.HTTPError, ValueError, jwt.PyJWKSetError) as e:
+    except (httpx.HTTPError, ValueError, jwt.PyJWKSetError, OidcError) as e:
+        detail = e.detail if isinstance(e, OidcError) else str(e)
         with _lock:
             if _keys:
-                logger.warning("Keycloak's signing keys: %s; keeping the ones from before", e)
+                logger.warning("Keycloak's signing keys: %s; keeping the ones from before", detail)
                 return _keys[1]
-        raise OidcError("unavailable", f"Can't get Keycloak's signing keys: {e}") from None
+        raise OidcError("unavailable", f"Can't get Keycloak's signing keys: {detail}") from None
     with _lock:
         _keys = (time.monotonic(), keys)
-        _last_refetch = time.monotonic()
     return keys
 
 
-def _signing_key(kid: Optional[str]) -> jwt.PyJWK:
-    for force in (False, True):
-        for key in _key_set(force).keys:
+_refreshing = threading.Event()
+
+
+def refresh_soon() -> None:
+    """Fetch the keys in the background, unless that's under way or was tried in the last REFETCH_EVERY seconds."""
+    with _lock:
+        if _refreshing.is_set() or time.monotonic() - _last_refetch < REFETCH_EVERY:
+            return
+        _refreshing.set()
+
+    def run():
+        try:
+            refresh()
+        except OidcError as e:
+            logger.warning("%s", e.detail)
+        finally:
+            _refreshing.clear()
+
+    threading.Thread(target=run, name="oidc-keys", daemon=True).start()
+
+
+def _signing_key(kid: Optional[str], fetch: bool) -> jwt.PyJWK:
+    """The realm's key for kid. Without fetch (a bearer token, on the event loop) only the keys already
+    fetched are used: a missing, unknown or old one starts a refresh in the background instead."""
+    with _lock:
+        cached = _keys
+    if cached is None or time.monotonic() - cached[0] >= KEYS_TTL:
+        if fetch:
+            cached = (time.monotonic(), refresh())
+        else:
+            refresh_soon()
+    for key in cached[1].keys if cached else []:
+        if kid is None or key.key_id == kid:
+            return key
+    if fetch and time.monotonic() - _last_refetch >= REFETCH_EVERY:
+        for key in refresh().keys:
             if kid is None or key.key_id == kid:
                 return key
-    raise jwt.InvalidTokenError(f"No signing key '{kid}'")
+    elif not fetch:
+        refresh_soon()
+    raise jwt.InvalidTokenError(f"No signing key '{kid}'" if cached else "Keycloak's signing keys aren't fetched yet")
 
 
 def warm() -> None:
     """At startup, so the first request doesn't wait for Keycloak. Not fatal: it may not be up yet."""
     try:
-        _key_set()
+        refresh()
     except OidcError as e:
         logger.warning("%s; trying again at the first sign-in", e.detail)
 
 
 def reset() -> None:
     """Forget the realm's configuration, keys and checked tokens (tests, and a changed authority)."""
-    global _config, _keys, _last_refetch
+    global _config, _keys, _last_refetch, _ssl
     with _lock:
-        _config = _keys = None
+        _config = _keys = _ssl = None
         _last_refetch = 0.0
     principals.clear()
 
@@ -186,16 +226,26 @@ def endpoint(name: str) -> str:
 
 # ----- Checking tokens -----
 
-def verify(token: str, *, audience: Optional[str] = None, nonce: Optional[str] = None, id_token: bool = False) -> Dict[str, Any]:
+def verify(token: str, *, audience: Optional[str] = None, nonce: Optional[str] = None, id_token: bool = False,
+           fetch: bool = False) -> Dict[str, Any]:
     """The token's claims, once its signature, issuer, expiry and (when given) audience and nonce check out.
-    jwt.InvalidTokenError otherwise; OidcError when Keycloak can't be reached for its keys."""
-    header = jwt.get_unverified_header(token)
-    algorithm = header.get("alg")
-    if algorithm not in ALGORITHMS:
-        raise jwt.InvalidAlgorithmError(f"Tokens signed with {algorithm} aren't accepted")
-    key = _signing_key(header.get("kid"))
-    claims = jwt.decode(token, key.key, algorithms=[algorithm], issuer=settings.oidc_issuer, audience=audience, leeway=LEEWAY,
-                        options={"require": ["exp", "iat", "iss"], "verify_aud": audience is not None})
+    jwt.InvalidTokenError otherwise, whatever is wrong with it; OidcError when fetch and Keycloak can't be
+    reached for its keys. fetch: may wait for Keycloak (only off the event loop)."""
+    try:
+        header = jwt.get_unverified_header(token)
+        algorithm = header.get("alg")
+        if algorithm not in ALGORITHMS:
+            raise jwt.InvalidAlgorithmError(f"Tokens signed with {algorithm} aren't accepted")
+        key = _signing_key(header.get("kid"), fetch)
+        # The key's own algorithm, never another the header names: ES256 against an RSA key isn't a 500
+        if key.algorithm_name != algorithm:
+            raise jwt.InvalidAlgorithmError(f"The key '{key.key_id}' doesn't sign with {algorithm}")
+        claims = jwt.decode(token, key.key, algorithms=[algorithm], issuer=settings.oidc_issuer, audience=audience, leeway=LEEWAY,
+                            options={"require": ["exp", "iat", "iss"], "verify_aud": audience is not None})
+    except jwt.InvalidTokenError:
+        raise
+    except (jwt.PyJWTError, TypeError, ValueError) as e:
+        raise jwt.InvalidTokenError(f"Unusable token: {e}") from None
     kind = str(claims.get("typ", "")).lower()
     if id_token:
         if kind and kind != "id":
@@ -246,28 +296,30 @@ def profile_of(claims: Dict[str, Any]) -> Tuple[str, str]:
 # ----- Access tokens already checked -----
 
 class _Principals:
+    """Access tokens already checked: (username, subject) by the token's hash, until it expires or a minute passes."""
+
     def __init__(self):
         self._lock = threading.Lock()
-        self._entries: Dict[str, Tuple[str, float]] = {}
+        self._entries: Dict[str, Tuple[str, str, float]] = {}
 
-    def get(self, token: str) -> Optional[str]:
+    def get(self, token: str) -> Optional[Tuple[str, str]]:
         key = hashlib.sha256(token.encode()).hexdigest()
         with self._lock:
             entry = self._entries.get(key)
-            if entry and entry[1] > time.time():
-                return entry[0]
+            if entry and entry[2] > time.time():
+                return entry[0], entry[1]
             self._entries.pop(key, None)
         return None
 
-    def put(self, token: str, username: str, expires: float) -> None:
+    def put(self, token: str, username: str, subject: str, expires: float) -> None:
         key = hashlib.sha256(token.encode()).hexdigest()
         with self._lock:
             if len(self._entries) >= PRINCIPAL_CACHE_MAX:
                 t = time.time()
-                self._entries = {k: v for k, v in self._entries.items() if v[1] > t}
+                self._entries = {k: v for k, v in self._entries.items() if v[2] > t}
                 if len(self._entries) >= PRINCIPAL_CACHE_MAX:
                     self._entries.clear()
-            self._entries[key] = (username, min(expires, time.time() + PRINCIPAL_TTL))
+            self._entries[key] = (username, subject, min(expires, time.time() + PRINCIPAL_TTL))
 
     def clear(self) -> None:
         with self._lock:
@@ -298,14 +350,20 @@ async def exchange(code: str, verifier: str, redirect_uri: str) -> Dict[str, Any
             "client_id": settings.oidc_client_id}
     if settings.oidc_client_secret:
         form["client_secret"] = settings.oidc_client_secret
+    url = await asyncio.to_thread(endpoint, "token")
     try:
         async with httpx.AsyncClient(verify=_verify(), timeout=10, transport=async_transport) as client:
-            r = await client.post(endpoint("token"), data=form)
+            r = await client.post(url, data=form)
     except httpx.HTTPError as e:
         raise OidcError("unavailable", f"Can't reach Keycloak's token endpoint: {e}") from None
     if r.status_code != 200:
         raise OidcError("exchange", f"Keycloak refused the code: {r.status_code} {r.text[:200]}")
-    body = r.json()
+    try:
+        body = r.json()
+    except ValueError:
+        raise OidcError("exchange", f"Keycloak's token response isn't JSON: {r.text[:200]}") from None
+    if not isinstance(body, dict):
+        raise OidcError("exchange", "Keycloak's token response isn't an object")
     if not body.get("access_token") or not body.get("id_token"):
         raise OidcError("exchange", "Keycloak's token response has no access_token or id_token")
     return body
@@ -315,7 +373,8 @@ def end_session_url(id_token: Optional[str], post_logout_redirect: str) -> Optio
     """Where to send the browser so Keycloak signs them out too; None when Keycloak has no such endpoint."""
     try:
         url = endpoint("end_session")
-    except OidcError:
+    except OidcError as e:
+        logger.warning("Signing out of GraySpace only, not Keycloak: %s", e.detail)
         return None
     query = {"client_id": settings.oidc_client_id, "post_logout_redirect_uri": post_logout_redirect}
     if id_token:

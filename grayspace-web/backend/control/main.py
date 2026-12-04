@@ -53,12 +53,22 @@ def prepare():
 
 
 def check_sign_in():
-    """Keycloak sign-in needs the realm; Swagger UI signs in there too when it's set."""
-    if "oidc" in settings.provider_list and not settings.oidc_enabled:
-        raise RuntimeError("GRAYSPACE_AUTH_PROVIDERS has oidc but GRAYSPACE_OIDC_AUTHORITY isn't set: set it to the Keycloak realm")
-    unknown = set(settings.provider_list) - {"local", "oidc"}
-    if unknown:
-        raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS has {', '.join(sorted(unknown))}: the providers are local and oidc")
+    """The sign-in sources the settings make possible. One that can't work is left out with a warning (an
+    older environment file may list oidc from before it was supported); none at all stops the server, as
+    does a role map naming a role GraySpace doesn't have. Swagger UI signs in at Keycloak when the realm is set."""
+    for name in settings.configured_providers:
+        if name not in settings.provider_list:
+            reason = ("needs GRAYSPACE_OIDC_AUTHORITY (the Keycloak realm) and GRAYSPACE_PUBLIC_URL" if name == "oidc"
+                      else "isn't a sign-in source (local, oidc)")
+            logger.warning("GRAYSPACE_AUTH_PROVIDERS lists %s, which %s; left out", name, reason)
+    if not settings.provider_list:
+        raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS is '{settings.auth_providers}', which leaves nobody a way to sign in: "
+                           "local, or oidc with GRAYSPACE_OIDC_AUTHORITY and GRAYSPACE_PUBLIC_URL")
+    roles = [*settings.oidc_role_mapping.values(), settings.oidc_default_role]
+    bad = sorted({r for r in roles if r not in users.ROLES})
+    if settings.oidc_enabled and bad:
+        raise RuntimeError(f"GRAYSPACE_OIDC_ROLE_MAP or GRAYSPACE_OIDC_DEFAULT_ROLE names {', '.join(bad)}: "
+                           f"the roles are {', '.join(users.ROLES)}")
     oidc.reset()
     app.swagger_ui_init_oauth = ({"clientId": settings.oidc_swagger_client_id, "usePkceWithAuthorizationCodeGrant": True,
                                   "scopes": "openid profile"} if settings.oidc_enabled else None)

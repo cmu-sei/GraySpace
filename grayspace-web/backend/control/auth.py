@@ -50,14 +50,15 @@ def resolve(token: Optional[str]) -> Optional[Principal]:
 def oidc_principal(token: str) -> Optional[Principal]:
     """The Keycloak user an access token is for: checked once, then remembered until it expires (at most a
     minute). Their account is made or brought up to date (their role is Keycloak's); None when the token
-    doesn't check out, or the account is disabled or can't be theirs."""
-    username = oidc.principals.get(token)
-    if username is None:
+    doesn't check out, or the account is disabled or is no longer this Keycloak user's. Never waits for
+    Keycloak: it runs on the event loop, with the keys fetched already (control/oidc.py)."""
+    cached = oidc.principals.get(token)
+    if cached is None:
         try:
             claims = oidc.verify(token, audience=settings.oidc_audience)
-            username = oidc.username_of(claims)
+            username, subject = oidc.username_of(claims), str(claims.get("sub") or "")
             name, email = oidc.profile_of(claims)
-            users.upsert_oidc(username, str(claims.get("sub") or ""), settings.oidc_issuer, name, email, oidc.role_of(claims),
+            users.upsert_oidc(username, subject, settings.oidc_issuer, name, email, oidc.role_of(claims),
                               adopt_local=settings.oidc_adopt_local)
         except jwt.InvalidTokenError as e:
             logger.info("Refused a Keycloak token: %s", e)
@@ -65,9 +66,13 @@ def oidc_principal(token: str) -> Optional[Principal]:
         except (oidc.OidcError, users.UserError) as e:
             logger.warning("Refused a Keycloak token: %s", e.detail)
             return None
-        oidc.principals.put(token, username, float(claims["exp"]))
+        oidc.principals.put(token, username, subject, float(claims["exp"]))
+    else:
+        username, subject = cached
     record = users.get(username)
-    if record is None or record.get("disabled") or record.get("source") != "oidc":
+    # The same Keycloak user's account still: deleted and remade for someone else, it isn't theirs
+    if (record is None or record.get("disabled") or record.get("source") != "oidc" or record.get("oidc_sub") != subject
+            or record.get("oidc_iss") != settings.oidc_issuer):
         return None
     return Principal(username=username, role=record["role"])
 

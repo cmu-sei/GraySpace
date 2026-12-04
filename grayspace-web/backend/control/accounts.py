@@ -115,8 +115,11 @@ HANDOFF_COOKIE = "grayspace_oidc_handoff"
 COOKIE_PATH = "/api/v1/auth/oidc"
 FLOW_TTL = 600
 HANDOFF_TTL = 60
-# Handoff codes already used, until they'd have expired anyway
-_used_handoffs: Dict[str, float] = {}
+# Sessions waiting for their sign-in page: (token, expires) by the hash of the one-time code. The cookie
+# holds only that hash, so neither the cookie nor the URL carries the session token
+_handoffs: Dict[str, tuple] = {}
+# Failed code trades, apart from local sign-in's throttle so they can't lock a network out of it
+oidc_throttle = auth.Throttle()
 
 
 def _oidc_on() -> None:
@@ -125,16 +128,9 @@ def _oidc_on() -> None:
 
 
 def public_url(request: Request) -> str:
-    """The address the browser opened GraySpace at: GRAYSPACE_PUBLIC_URL, else the request's own (what the
-    server's nginx says it was, X-Forwarded-Host and -Proto, when it is the peer)."""
-    if settings.public_url:
-        return settings.public_url.rstrip("/")
-    scheme, host = request.url.scheme, request.headers.get("host") or request.url.netloc
-    client = request.scope.get("client")
-    if (client[0] if client else None) in auth.LOCAL_PEERS:
-        scheme = request.headers.get("x-forwarded-proto", scheme).split(",")[0].strip() or scheme
-        host = request.headers.get("x-forwarded-host", host).split(",")[0].strip() or host
-    return f"{scheme}://{host}"
+    """The address people open GraySpace at, GRAYSPACE_PUBLIC_URL, which Keycloak sign-in needs (the
+    server's checks drop oidc without it). Never from the request's headers, which a caller chooses."""
+    return (settings.public_url or str(request.base_url)).rstrip("/")
 
 
 def local_path(value: Optional[str]) -> str:
@@ -191,8 +187,8 @@ async def oidc_callback(request: Request, code: Optional[str] = None, state: Opt
     try:
         tokens = await oidc.exchange(code, flow["verifier"], flow["redirect_uri"])
         id_claims = await asyncio.to_thread(oidc.verify, tokens["id_token"], audience=settings.oidc_client_id, nonce=flow["nonce"],
-                                            id_token=True)
-        access_claims = await asyncio.to_thread(oidc.verify, tokens["access_token"])
+                                            id_token=True, fetch=True)
+        access_claims = await asyncio.to_thread(oidc.verify, tokens["access_token"], fetch=True)
     except oidc.OidcError as e:
         return fail(e.reason, e.detail)
     except jwt.InvalidTokenError as e:
@@ -212,9 +208,13 @@ async def oidc_callback(request: Request, code: Optional[str] = None, state: Opt
     token, session = await asyncio.to_thread(users.create_session, username, ip, request.headers.get("user-agent", ""), tokens["id_token"])
     audit.record(username, "GET", path, 200, detail=f"signed in (keycloak, {record['role']})", ip=ip)
     handoff = secrets.token_urlsafe(24)
+    t = time.time()
+    for k in [k for k, (_, until) in _handoffs.items() if until <= t]:
+        del _handoffs[k]
+    _handoffs[oidc.code_hash(handoff)] = (token, t + HANDOFF_TTL)
     response = RedirectResponse(f"{base}/signin/sso#{urlencode({'code': handoff, 'return_to': flow['return_to']})}", status_code=302)
     response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
-    _cookie(response, HANDOFF_COOKIE, oidc.sign({"code": oidc.code_hash(handoff), "token": token}, HANDOFF_TTL), HANDOFF_TTL, request)
+    _cookie(response, HANDOFF_COOKIE, oidc.sign({"code": oidc.code_hash(handoff)}, HANDOFF_TTL), HANDOFF_TTL, request)
     return response
 
 
@@ -224,25 +224,24 @@ async def oidc_callback(request: Request, code: Optional[str] = None, state: Opt
 async def oidc_session(body: OidcSessionRequest, request: Request, response: Response):
     """The session a Keycloak sign-in made, for the sign-in page: the code from its URL fragment, sent by the
     browser that signed in (it carries the callback's cookie). Each code works once, for a minute."""
-    ip = auth.client_ip(request)
-    keys = [f"ip:{ip}"]
-    wait = auth.throttle.wait(keys)
+    keys = [f"ip:{auth.client_ip(request)}"]
+    wait = oidc_throttle.wait(keys)
     if wait:
         raise HTTPException(429, f"Too many failures; try again in {wait} s", headers={"Retry-After": str(wait)})
-    t = time.time()
-    for k in [k for k, until in _used_handoffs.items() if until <= t]:
-        del _used_handoffs[k]
     handoff = oidc.unsign(request.cookies.get(HANDOFF_COOKIE))
     digest = oidc.code_hash(body.code)
-    if not handoff or not hmac.compare_digest(str(handoff.get("code", "")), digest) or digest in _used_handoffs:
-        auth.throttle.failed(keys)
+    waiting = _handoffs.get(digest)
+    if not handoff or not hmac.compare_digest(str(handoff.get("code", "")), digest) or waiting is None or waiting[1] <= time.time():
+        oidc_throttle.failed(keys)
         raise HTTPException(400, "That sign-in code is unknown, used or expired; sign in again")
-    _used_handoffs[digest] = handoff["exp"]
+    del _handoffs[digest]
+    oidc_throttle.succeeded(keys)
     response.delete_cookie(HANDOFF_COOKIE, path=COOKIE_PATH)
-    session = users.resolve_session(handoff["token"])
+    token = waiting[0]
+    session = users.resolve_session(token)
     if session is None:
         raise HTTPException(400, "That session has ended; sign in again")
-    return LoginResponse(token=handoff["token"], session=_session(session, session["id"]), must_change_password=False)
+    return LoginResponse(token=token, session=_session(session, session["id"]), must_change_password=False)
 
 
 @auth_router.post("/oidc/logout", response_model=OidcLogoutResponse)

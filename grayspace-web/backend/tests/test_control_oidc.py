@@ -16,7 +16,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.websockets import WebSocketDisconnect
 
-from control import main, oidc, registry, users
+from control import accounts, main, oidc, registry, users
 from control.models import CreateDeployment
 from control.settings import settings
 from tests import AUTH
@@ -42,8 +42,12 @@ class FakeKeycloak:
         self.tokens = None
         self.token_requests = []
         self.down = False
+        self.delay = 0.0
+        self.key_fetches = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if self.delay:
+            time.sleep(self.delay)
         if self.down:
             raise httpx.ConnectError("down", request=request)
         path = request.url.path
@@ -52,6 +56,7 @@ class FakeKeycloak:
             return httpx.Response(200, json={"issuer": REALM, "authorization_endpoint": f"{base}/auth", "token_endpoint": f"{base}/token",
                                              "end_session_endpoint": f"{base}/logout", "jwks_uri": f"{base}/certs"})
         if path == "/realms/crucible/protocol/openid-connect/certs":
+            self.key_fetches += 1
             return httpx.Response(200, json={"keys": self.keys})
         if path == "/realms/crucible/protocol/openid-connect/token":
             self.token_requests.append(parse_qs(request.content.decode()))
@@ -87,7 +92,14 @@ class Keycloak(Base):
             self.addCleanup(p.stop)
         oidc.reset()
         self.addCleanup(oidc.reset)
+        accounts.oidc_throttle.clear()
         super().setUp()
+        oidc.refresh()  # what startup's warm() does in the background
+
+    def wait_for_keys(self):
+        deadline = time.monotonic() + 5
+        while oidc._refreshing.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     def me(self, headers):
         r = self.client.get("/api/v1/me", headers=headers)
@@ -130,21 +142,77 @@ class BearerTokens(Keycloak):
                 self.assertEqual(self.me(bearer(t))[0], 401)
         self.assertEqual([u["username"] for u in users.all_users()], ["alice", "bob", "carol", "uma"])
 
-    def test_rotated_keys_are_fetched_again(self):
+    def test_rotated_keys_are_fetched_again_in_the_background(self):
         self.assertEqual(self.me(bearer(token("kate")))[0], 200)
         self.keycloak.keys = [OTHER_JWK]
+        rotated = token("kate", key=OTHER_KEY, kid="k2")
         with patch.object(oidc, "_last_refetch", 0.0):
-            self.assertEqual(self.me(bearer(token("kate", key=OTHER_KEY, kid="k2")))[0], 200)
+            self.assertEqual(self.me(bearer(rotated))[0], 401)
+            self.wait_for_keys()
+        self.assertEqual(self.me(bearer(rotated))[0], 200)
+
+    def test_checking_a_token_never_waits_for_keycloak(self):
+        """An unknown key, with Keycloak slow: refused at once, one fetch in the background, and no more
+        fetches for each further unknown key while Keycloak is being asked or was just asked."""
+        self.keycloak.delay = 1.0
+        before = self.keycloak.key_fetches
+        with patch.object(oidc, "_last_refetch", 0.0):
+            started = time.monotonic()
+            for kid in ("x1", "x2", "x3"):
+                self.assertEqual(self.me(bearer(token("kate", key=OTHER_KEY, kid=kid)))[0], 401)
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.wait_for_keys()
+        self.assertEqual(self.keycloak.key_fetches - before, 1)
+
+    def test_a_failed_fetch_still_waits_before_the_next(self):
+        self.keycloak.down = True
+        with patch.object(oidc, "_last_refetch", 0.0):
+            oidc.refresh_soon()
+            self.wait_for_keys()
+        for kid in ("y1", "y2"):
+            self.assertEqual(self.me(bearer(token("kate", key=OTHER_KEY, kid=kid)))[0], 401)
+        self.assertFalse(oidc._refreshing.is_set())
 
     def test_keycloak_being_down_refuses_rather_than_fails(self):
         self.keycloak.down = True
         oidc.reset()
         self.assertEqual(self.me(bearer(token("kate")))[0], 401)
+        self.wait_for_keys()
+        self.keycloak.down = False
+        with patch.object(oidc, "_last_refetch", 0.0):
+            self.me(bearer(token("kate")))
+            self.wait_for_keys()
+        self.assertEqual(self.me(bearer(token("kate")))[0], 200)
 
-    def test_a_missing_ca_bundle_refuses_rather_than_fails(self):
-        with patch.object(settings, "oidc_ca_bundle", "/nonexistent/ca"):
-            oidc.reset()
-            self.assertEqual(self.me(bearer(token("kate")))[0], 401)
+    def test_a_missing_or_bad_ca_bundle_refuses_rather_than_fails(self):
+        import tempfile
+
+        bad = tempfile.NamedTemporaryFile(suffix=".crt")
+        bad.write(b"not a certificate")
+        bad.flush()
+        self.addCleanup(bad.close)
+        for bundle in ("/nonexistent/ca", bad.name):
+            with self.subTest(bundle), patch.object(settings, "oidc_ca_bundle", bundle):
+                oidc.reset()
+                with self.assertRaises(oidc.OidcError):
+                    oidc.refresh()
+                self.assertEqual(self.me(bearer(token("kate")))[0], 401)
+
+    def test_an_algorithm_the_key_doesnt_use_is_a_401_not_a_500(self):
+        header = base64.urlsafe_b64encode(json.dumps({"alg": "ES256", "kid": "k1"}).encode()).rstrip(b"=").decode()
+        body = base64.urlsafe_b64encode(json.dumps({"iss": REALM, "sub": "x", "aud": "grayspace"}).encode()).rstrip(b"=").decode()
+        forged = f"{header}.{body}.c2ln"
+        self.assertEqual(self.me(bearer(forged))[0], 401)
+        self.assertEqual(self.client.post("/api/v1/auth/logout", headers=bearer(forged)).status_code, 401)
+        header = base64.urlsafe_b64encode(json.dumps({"alg": "ES256"}).encode()).rstrip(b"=").decode()
+        self.assertEqual(self.me(bearer(f"{header}.{body}.c2ln"))[0], 401)
+
+    def test_a_remembered_token_isnt_another_users_after_the_name_is_reused(self):
+        old = token("kate", ["Content Developer"])
+        self.assertEqual(self.me(bearer(old))[0], 200)
+        users.delete("kate")
+        self.assertEqual(self.me(bearer(token("kate", ["Administrator"], sub="someone-else")))[1]["role"], "admin")
+        self.assertEqual(self.me(bearer(old))[0], 401)
 
     def test_a_disabled_account_is_refused_even_with_a_checked_token(self):
         t = token("kate")
@@ -281,6 +349,28 @@ class SignInFlow(Keycloak):
         entries = [e for e in self.client.get("/api/v1/audit", headers=AUTH).json() if e["path"] == "/api/v1/auth/oidc/callback"]
         self.assertEqual((entries[0]["user"], entries[0]["status"]), ("kate", 200))
 
+    def test_neither_the_cookie_nor_the_url_carries_the_session(self):
+        fragment = self.sign_in()
+        cookie = self.client.cookies.get(accounts.HANDOFF_COOKIE)
+        session = self.client.post("/api/v1/auth/oidc/session", json={"code": fragment["code"]}).json()["token"]
+        self.assertNotIn(session, json.dumps(jwt.decode(cookie, options={"verify_signature": False})))
+        self.assertNotIn(session, json.dumps(fragment))
+
+    def test_failed_codes_dont_throttle_local_sign_in(self):
+        self.sign_in()
+        for _ in range(8):
+            self.client.post("/api/v1/auth/oidc/session", json={"code": "guess"})
+        self.assertEqual(self.client.post("/api/v1/auth/oidc/session", json={"code": "guess"}).status_code, 429)
+        with patch.object(settings, "auth_providers", "local,oidc"):
+            self.login("alice")
+
+    def test_keycloak_answering_nonsense_is_a_sign_in_error(self):
+        query = self.start()
+        mock = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>a proxy page</html>")
+                                   if r.url.path.endswith("/token") else self.keycloak.handle(r))
+        with patch.object(oidc, "async_transport", mock):
+            self.assertEqual(self.errors(self.callback(code="c", state=query["state"])), "exchange")
+
     def test_the_code_needs_the_browser_that_signed_in(self):
         fragment = self.sign_in()
         self.client.cookies.clear()
@@ -370,9 +460,23 @@ class KeycloakOff(Base):
         self.assertEqual(self.client.get("/api/v1/auth/oidc/login", follow_redirects=False).status_code, 404)
         self.assertNotIn("Keycloak", self.client.get("/control/openapi.json").json()["components"]["securitySchemes"])
 
-    def test_oidc_without_a_realm_doesnt_start(self):
-        with patch.object(settings, "auth_providers", "oidc"), patch.object(settings, "oidc_authority", None):
-            with self.assertRaisesRegex(RuntimeError, "GRAYSPACE_OIDC_AUTHORITY"):
+    def test_oidc_alone_without_a_realm_or_address_doesnt_start(self):
+        for authority, public in ((None, UI), (REALM, None)):
+            with self.subTest(authority=authority, public=public), patch.object(settings, "auth_providers", "oidc"), \
+                    patch.object(settings, "oidc_authority", authority), patch.object(settings, "public_url", public):
+                with self.assertRaisesRegex(RuntimeError, "GRAYSPACE_OIDC_AUTHORITY"):
+                    main.check_sign_in()
+
+    def test_an_older_environment_listing_oidc_still_starts_with_local(self):
+        with patch.object(settings, "auth_providers", "local,oidc"), patch.object(settings, "oidc_authority", None), \
+                self.assertLogs("control", "WARNING") as logged:
+            main.check_sign_in()
+            self.assertEqual(self.client.get("/api/v1/auth/providers").json(), {"providers": ["local"]})
+        self.assertIn("left out", logged.output[0])
+
+    def test_a_role_map_naming_an_unknown_role_doesnt_start(self):
+        with patch.object(settings, "oidc_authority", REALM), patch.object(settings, "oidc_default_role", "viewer"):
+            with self.assertRaisesRegex(RuntimeError, "viewer"):
                 main.check_sign_in()
 
     def test_the_bootstrap_admin_and_seed_users_need_local_accounts(self):

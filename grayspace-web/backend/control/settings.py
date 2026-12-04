@@ -126,8 +126,15 @@ class ControlSettings(BaseSettings):
         return [i.strip() for i in self.bootstrap.split(",") if i.strip()]
 
     @property
-    def provider_list(self) -> List[str]:
+    def configured_providers(self) -> List[str]:
         return [p.strip() for p in self.auth_providers.split(",") if p.strip()]
+
+    @property
+    def provider_list(self) -> List[str]:
+        """The sign-in sources in force: local, and oidc only with the realm and GRAYSPACE_PUBLIC_URL to return to
+        (control/main.py, check_sign_in, says why one is left out)."""
+        keep = {"local"} | ({"oidc"} if self.oidc_authority and self.public_url else set())
+        return [p for p in self.configured_providers if p in keep]
 
     @property
     def oidc_enabled(self) -> bool:

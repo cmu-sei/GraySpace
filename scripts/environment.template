@@ -62,7 +62,8 @@ export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
 # Sign-in sources (local, oidc: Keycloak) and how long a session lasts unused, in seconds
 #export GRAYSPACE_AUTH_PROVIDERS="local"
 #export GRAYSPACE_SESSION_TTL=43200
-# Keycloak (docs/deployments.md, Keycloak): the realm, and the address people open GraySpace at.
+# Keycloak (docs/deployments.md, Keycloak): the realm, and the address people open GraySpace at
+# (scheme, host and port; Keycloak sign-in needs it).
 # With the realm set, its access tokens for the audience are accepted; with oidc above, people sign in there
 #export GRAYSPACE_OIDC_AUTHORITY="https://keycloak.example/realms/crucible"
 #export GRAYSPACE_PUBLIC_URL="https://grayspace.example"

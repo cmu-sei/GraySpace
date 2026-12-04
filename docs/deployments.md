@@ -79,17 +79,20 @@ caller's name in `X-Grayspace-User`.
 Crucible's identity server can sign people in. With `GRAYSPACE_OIDC_AUTHORITY` set to the realm
 (its issuer, e.g. `https://keycloak.example/realms/crucible`), the server accepts the realm's
 access tokens for its audience; with `oidc` in `GRAYSPACE_AUTH_PROVIDERS` too, the sign-in page
-offers "Sign in with SSO". With only `oidc` there, local accounts can't sign in and none can be made
-(the bootstrap admin and seed users aren't either).
+offers "Sign in with SSO" (that needs `GRAYSPACE_PUBLIC_URL` too). With only `oidc` there, local
+accounts can't sign in and none can be made (the bootstrap admin and seed users aren't either). A
+source the settings can't support is left out with a warning in the log, and the server won't start
+with none left.
 
 - **Signing in** is the authorization code flow with PKCE, run by the server as a public client
   (`GRAYSPACE_OIDC_CLIENT_ID`, `grayspace.ui`; `GRAYSPACE_OIDC_CLIENT_SECRET` for a confidential one).
   Keycloak returns the browser to `<GRAYSPACE_PUBLIC_URL>/api/v1/auth/oidc/callback`, which checks the
   ID and access tokens and makes an ordinary session, so websockets, the proxy and the workers work
   as for a local account. The token reaches the page by a one-time code in the URL fragment, never in
-  a URL a server logs. Set `GRAYSPACE_PUBLIC_URL` to the address people open GraySpace at; unset, it is
-  the request's own (`X-Forwarded-Host` and `-Proto` from the server's nginx). The API must be on
-  the UI's origin, as it is behind nginx, since the flow keeps its state in the API's cookies.
+  a URL a server logs. `GRAYSPACE_PUBLIC_URL` is the address people open GraySpace at (scheme, host and
+  port, e.g. `https://grayspace.example`); it is never taken from request headers, which a caller
+  could choose. The API must be on the UI's origin, as it is behind nginx, since the flow keeps its
+  state in the API's cookies.
 - **The account** is made at first sign-in, with `source` `oidc` and no password: its name is the
   token's `preferred_username` (`GRAYSPACE_OIDC_USERNAME_CLAIM`), lowercased, and must be a valid
   username. If a local account has the name, sign-in is refused, unless `GRAYSPACE_OIDC_ADOPT_LOCAL`
@@ -106,11 +109,13 @@ offers "Sign in with SSO". With only `oidc` there, local accounts can't sign in 
   removes them until their next sign-in, without their deployments.
 - **Signing out** of a Keycloak sign-in signs out of Keycloak too, so the next sign-in asks for the
   password again.
-- **Swagger UI** (`/control/docs`) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
+- **Swagger UI** (`/control/docs`, through nginx too) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
   (`grayspace.api`, a public client with PKCE whose redirect URIs cover the API's own address) and
   sends the access token.
-- **Reaching Keycloak.** The server fetches the realm's discovery document and signing keys, and
-  keeps them (keys rotated in Keycloak are fetched again). It trusts the system's certificate store;
+- **Reaching Keycloak.** The server fetches the realm's discovery document and signing keys at
+  startup and keeps them. Checking a bearer token never waits for Keycloak: an unknown or old key
+  starts a fetch in the background (at most every 30 seconds), and the token is refused until it's
+  done, so a rotated key works within moments. It trusts the system's certificate store;
   `GRAYSPACE_OIDC_CA_BUNDLE`, a CA file or a directory of them (`.pem`, `.crt`), adds to it for a
   Keycloak with a private CA. `GRAYSPACE_OIDC_AUTHORIZATION_URL`, `_TOKEN_URL` and
   `_END_SESSION_URL` override discovery's when the browser and the server reach Keycloak at
