@@ -526,7 +526,8 @@ def import_site(log=logger.info) -> None:
 
 def _read_seed_file(variable: str, path: str) -> Dict:
     """A seed file as a mapping. Errors say where, never what: the file may hold secrets, and the
-    message goes to the log (a YAML error's own text quotes the line)."""
+    message goes to the log. PyYAML's own text quotes the line, and its problem can quote a value
+    (an unquoted *secret is an undefined alias), so only the position is given."""
     p = Path(path)
     if not p.is_file():
         raise RuntimeError(f"{variable} is {path}, which isn't a file")
@@ -535,7 +536,8 @@ def _read_seed_file(variable: str, path: str) -> Dict:
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-        raise RuntimeError(f"{variable} ({path}) isn't YAML or JSON{where}: {getattr(e, 'problem', None) or 'unreadable'}") from None
+        raise RuntimeError(f"{variable} ({path}) isn't YAML or JSON{where}: quote values that start with * & ! @ ` or "
+                           "contain ': '") from None
     if found is None:
         return {}
     if not isinstance(found, dict):
@@ -557,16 +559,21 @@ def _coerce_yaml_booleans(raw: Dict) -> None:
             conn["management_firewall"] = "off"
 
 
-def _pending(raw: Dict) -> bool:
-    """Whether the seed lists a connection it hasn't made yet (or isn't the shape that can tell)."""
-    seeded = set(data()["seeded"])
+def _used_up(raw: Dict) -> bool:
+    """Whether the seed is plainly one whose connections were all made: it lists at least one, every
+    one is in platform.json's seeded, and nothing else in it would fail the check. Anything less
+    plain (no connections, an unknown key, another shape) is checked as a whole."""
+    if set(raw) - {"proxmox", "crucible", "default_proxmox"}:
+        return False
+    seeded, listed = set(data()["seeded"]), {}
     for kind in ("proxmox", "crucible"):
-        entries = raw.get(kind) or []
-        if not isinstance(entries, list):
-            return True
-        if any(not isinstance(e, dict) or f"{kind}/{e.get('id')}" not in seeded for e in entries):
-            return True
-    return False
+        entries = raw.get(kind, [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in entries):
+            return False
+        listed[kind] = {e["id"] for e in entries}
+    if not any(listed.values()) or raw.get("default_proxmox") not in (None, *listed["proxmox"]):
+        return False
+    return all(f"{kind}/{i}" in seeded for kind, ids in listed.items() for i in ids)
 
 
 def _load_seed(raw: Dict):
@@ -617,8 +624,15 @@ def seed_connections(log=logger.info) -> None:
     file needed. Not in simulation, whose connections are seed_simulated's."""
     if not settings.platform_seed or settings.simulate:
         return
-    raw = _read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed)
-    if not _pending(raw):
+    try:
+        raw = _read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed)
+    except RuntimeError as e:
+        if not data()["seeded"]:
+            raise
+        # A seed that made its connections before, since removed or broken: nothing to do, say so
+        logger.warning("%s; the seed made connections before, so the server starts without it", e)
+        return
+    if _used_up(raw):
         return
     seed, secret = _load_seed(raw)
     for kind, connections, put in (("proxmox", seed.proxmox, put_proxmox), ("crucible", seed.crucible, put_crucible)):
@@ -628,12 +642,12 @@ def seed_connections(log=logger.info) -> None:
             d = data()
             if key in d["seeded"]:
                 continue
-            if conn.id in d[other]:
-                raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': a {other} connection has that ID")
             if conn.id in d[kind]:
                 log(f"The seed's {kind} connection '{conn.id}' already exists; left as it is")
                 _mark_seeded(key)
                 continue
+            if conn.id in d[other]:
+                raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': only a {other} connection has that ID")
             fields = conn.model_dump(exclude={"id"})
             kept_apart = getattr(secret, kind).get(conn.id)
             if kept_apart is not None:

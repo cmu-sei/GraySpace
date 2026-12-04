@@ -250,9 +250,11 @@ class Seed(unittest.TestCase):
         for text, secrets in [
             (SEED, SEED_SECRETS.replace("ssh_password:", "ssh_pasword:").replace(SSH_PASSWORD, sentinel)),
             (SEED.replace("    ssh_username: root\n", f"    ssh_username: root\n    api_tokn: {sentinel}\n"), SEED_SECRETS),
-            # PyYAML's own message quotes the line it stops at
+            # PyYAML's own message quotes the line it stops at, and its problem an alias's or a tag's name
             (SEED, f"proxmox:\n  lab:\n    api_token: {sentinel}: x\n"),
             (f"proxmox:\n  - id: lab\n    password: {sentinel}: x\n", None),
+            (SEED, f"proxmox:\n  lab:\n    api_token: *{sentinel}\n"),
+            (SEED, f"proxmox:\n  lab:\n    api_token: !{sentinel} x\n"),
         ]:
             with self.subTest(text=text[:20], secrets=(secrets or "")[:20]):
                 (self.tmp / "deployments" / "platform.json").unlink(missing_ok=True)
@@ -298,6 +300,47 @@ proxmox:
         self.seed(SEED.replace("ssh_username", "ssh_user") + "  - id: later\n    token_url: https://d.test/t\n    player_api_url: https://d.test/p\n")
         with self.assertRaisesRegex(RuntimeError, "ssh_user"):
             platform.seed_connections(lambda *_: None)
+
+    def test_a_fresh_seed_that_says_nothing_usable_is_still_checked(self):
+        """The shortcut for a used-up seed isn't one for a misspelled or misshapen one."""
+        for text, says in [("proxomx:\n  - {id: lab}\n", "proxomx"), ("proxmox: false\n", "proxmox"),
+                           ("default_proxmox: missing\n", "missing")]:
+            with self.subTest(text=text):
+                self.seed(text)
+                with self.assertRaisesRegex(RuntimeError, says):
+                    platform.seed_connections(lambda *_: None)
+
+    def test_a_used_up_seed_naming_a_default_it_doesnt_list_is_checked(self):
+        platform.seed_connections(lambda *_: None)
+        self.seed(SEED.replace("default_proxmox: lab", "default_proxmox: nope"), SEED_SECRETS)
+        with self.assertRaisesRegex(RuntimeError, "isn't one of its Proxmox"):
+            platform.seed_connections(lambda *_: None)
+
+    def test_a_used_up_seed_may_be_gone(self):
+        platform.seed_connections(lambda *_: None)
+        for broken in ("gone", "proxmox: ["):
+            with self.subTest(broken=broken):
+                if broken == "gone":
+                    (self.tmp / "seed.yaml").unlink()
+                else:
+                    (self.tmp / "seed.yaml").write_text(broken)
+                with self.assertLogs("control", "WARNING") as logged:
+                    platform.seed_connections(lambda *_: None)
+                self.assertIn("starts without it", logged.output[0])
+
+    def test_a_site_connection_from_the_old_import_is_left_as_it_is(self):
+        """The site import makes a Proxmox and a Crucible connection both named site: a seed describing
+        either is about the one of its kind."""
+        for text in ("proxmox:\n  - {id: site, host: h, management_firewall: \"off\", nodes: [{name: pve}]}\n",
+                     "crucible:\n  - {id: site, token_url: https://t, player_api_url: https://p}\n"):
+            with self.subTest(text=text[:10]):
+                self.tmp = control_isolate(self, site=CRUCIBLE_SITE)
+                platform.import_site(lambda *_: None)
+                self.seed(text)
+                logged = []
+                platform.seed_connections(logged.append)
+                self.assertTrue(any("left as it is" in m for m in logged), logged)
+                self.assertEqual(platform.proxmox("site")["host"], "pve-n1.example")
 
     def test_an_id_taken_by_the_other_kind_is_refused(self):
         platform.put_proxmox("crucible", {"host": "h", "nodes": [{"name": "pve"}], "management_firewall": "off"}, True)

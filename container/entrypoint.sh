@@ -6,7 +6,7 @@
 #
 # /data/work is only for an earlier installation whose control plane adopted it as its default
 # deployment: while a deployment's record still points at it, it is refreshed here as before, and one
-# with Terraform state but no deployments at all is still adopted, as the earlier image would have. A
+# with live Terraform state but no deployments at all is still adopted, as the earlier image would have. A
 # new installation starts with no deployment at all.
 set -euo pipefail
 
@@ -33,7 +33,8 @@ WORK="$DATA/work"
 mkdir -p "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
 
 # Whether /data/work is an earlier installation's deployment: 0 when a record (control/registry.py)
-# points at it, 2 when there are no records at all but it has Terraform state (to adopt), else 1
+# points at it, 2 when there are no records at all but its Terraform state has resources (to adopt;
+# not a destroyed one an admin removed), else 1
 legacy_work() {
     /opt/venv-web/bin/python - "$DATA/deployments" "$WORK" <<'PY'
 import json, sys
@@ -46,7 +47,12 @@ for record in records:
             sys.exit(0)
     except (OSError, ValueError):
         pass
-sys.exit(2 if not records and Path(work, "terraform", "terraform.tfstate").is_file() else 1)
+state = Path(work, "terraform", "terraform.tfstate")
+try:
+    live = bool(json.loads(state.read_text()).get("resources")) if state.is_file() else False
+except (OSError, ValueError):
+    live = True  # unreadable: keep it rather than lose it
+sys.exit(2 if not records and live else 1)
 PY
 }
 LEGACY_WORK=
