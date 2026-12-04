@@ -295,8 +295,9 @@ secrets file wins, and an empty value there leaves the secret unset. Quote `"off
   connection to the seed makes it at the next start. `default_proxmox` is set when the seed makes
   that connection, so an admin's later choice stays.
 - **Checked while there is something to make.** Once every connection the seed lists is made, the
-  seed isn't checked again and its secrets file isn't needed; if it is gone or broken, the server
-  logs a warning and starts. A seed that lists no connection, has an unknown key or names a default
+  seed isn't checked again and its secrets file isn't needed. If the seed file itself is gone, the
+  server logs a warning and starts; a file that is there but can't be read still stops it, since it
+  may list connections to make. A seed that lists no connection, has an unknown key or names a default
   it doesn't list is always checked, so a misspelled `proxmox:` isn't taken for a used-up seed.
 - **Checked as the API checks.** A new Proxmox connection's management firewall is `enforce` unless
   the seed says otherwise, so it needs `management_sources`, as when an admin makes one. Unknown keys
@@ -563,7 +564,9 @@ With `GRAYSPACE_ADOPT_PATH` set, the control plane **adopts** that single-deploy
 default deployment on its first start (no deployments yet), under the tree's own
 `TF_VAR_environment_id`. The Aspire AppHost's deployment mode adopts the checkout this way. An
 adopted tree keeps its own environment file, state and data where they were. The control plane
-never refreshes or deletes it; `DELETE` only forgets it.
+never refreshes or deletes it; `DELETE` only forgets it, for good: the tree is listed in
+`forgotten-trees.json` in the deployments root, and neither the control plane nor the container adopts
+it again.
 
 The container adopts nothing: a new installation starts with no deployments, and the first one made
 becomes the default. An earlier container's adopted `/data/work` stays its deployment, and the

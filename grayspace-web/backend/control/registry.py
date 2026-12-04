@@ -306,8 +306,18 @@ def adopt_owners(owner: str) -> List[str]:
     return changed
 
 
+FORGOTTEN = "forgotten-trees.json"
+
+
+def forgotten() -> List[str]:
+    """The adopted trees removed (forgotten) since: never adopted again (container/entrypoint.sh reads it too)."""
+    found = _read(root() / FORGOTTEN)
+    return found if isinstance(found, list) else []
+
+
 def remove(deployment_id: str):
-    """Forget the deployment; a managed one's directory (state, keys, work tree) goes too."""
+    """Forget the deployment; a managed one's directory (state, keys, work tree) goes too. An adopted
+    tree stays where it is, and is listed as forgotten so that a restart doesn't adopt it again."""
     with locked():
         record = get(deployment_id)
         if record is None:
@@ -318,6 +328,9 @@ def remove(deployment_id: str):
         if record["kind"] == "managed":
             shutil.rmtree(path)
         else:
+            tree = record.get("work_dir")
+            if tree and tree not in forgotten():
+                _write(root() / FORGOTTEN, forgotten() + [tree])
             shutil.rmtree(path / "run", ignore_errors=True)
             for name in ("deployment.json", "secrets.json"):
                 (path / name).unlink(missing_ok=True)
@@ -335,7 +348,7 @@ def adopt(tree: Path) -> Optional[Dict]:
 
     record = {"kind": "external", "work_dir": str(tree)}
     path = environment_file(record)
-    if path is None:
+    if path is None or str(tree) in forgotten():
         return None
     env_id = envfile.load(path).get("TF_VAR_environment_id", "")
     if not re.match(ID_PATTERN, env_id) or get(env_id) is not None:

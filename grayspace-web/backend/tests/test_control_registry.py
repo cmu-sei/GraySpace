@@ -137,6 +137,9 @@ class Adopt(unittest.TestCase):
             registry.update("abc", UpdateDeployment(proxmox=ProxmoxSettings(node="x")), True)
         registry.remove("abc")
         self.assertTrue((self.tree / ".environment").exists())  # never deleted
+        # Forgotten for good: a restart with no deployments doesn't adopt it again
+        self.assertEqual(registry.forgotten(), [str(self.tree)])
+        self.assertIsNone(registry.adopt(self.tree))
 
     def test_a_tree_without_an_environment_file_isnt_adopted(self):
         self.assertIsNone(registry.adopt(self.tree))

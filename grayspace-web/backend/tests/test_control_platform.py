@@ -316,17 +316,22 @@ proxmox:
         with self.assertRaisesRegex(RuntimeError, "isn't one of its Proxmox"):
             platform.seed_connections(lambda *_: None)
 
-    def test_a_used_up_seed_may_be_gone(self):
+    def test_a_used_up_seed_may_be_gone_but_not_broken(self):
+        """Gone (a dropped ConfigMap): nothing to make. Broken: it may list connections to make."""
         platform.seed_connections(lambda *_: None)
-        for broken in ("gone", "proxmox: ["):
-            with self.subTest(broken=broken):
-                if broken == "gone":
-                    (self.tmp / "seed.yaml").unlink()
-                else:
-                    (self.tmp / "seed.yaml").write_text(broken)
-                with self.assertLogs("control", "WARNING") as logged:
-                    platform.seed_connections(lambda *_: None)
-                self.assertIn("starts without it", logged.output[0])
+        (self.tmp / "seed.yaml").unlink()
+        with self.assertLogs("control", "WARNING") as logged:
+            platform.seed_connections(lambda *_: None)
+        self.assertIn("starts without it", logged.output[0])
+        (self.tmp / "seed.yaml").write_text(SEED + "  - id: lab2\n    password: *oops\n")
+        with self.assertRaisesRegex(RuntimeError, "isn't YAML"):
+            platform.seed_connections(lambda *_: None)
+
+    def test_a_seed_that_cant_be_decoded_is_refused_without_its_bytes(self):
+        (self.tmp / "seed.yaml").write_bytes(b"proxmox:\n  - id: \xff\xfe\n")
+        with self.assertRaisesRegex(RuntimeError, "can't be read: UnicodeDecodeError") as raised:
+            platform.seed_connections(lambda *_: None)
+        self.assertNotIn("\\xff", str(raised.exception))
 
     def test_a_site_connection_from_the_old_import_is_left_as_it_is(self):
         """The site import makes a Proxmox and a Crucible connection both named site: a seed describing

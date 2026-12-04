@@ -40,6 +40,12 @@ legacy_work() {
 import json, sys
 from pathlib import Path
 root, work = Path(sys.argv[1]), sys.argv[2]
+try:
+    # Removed (forgotten) through the API: never adopted again (control/registry.forgotten)
+    if work in json.loads((root / "forgotten-trees.json").read_text()):
+        sys.exit(1)
+except (OSError, ValueError, TypeError):
+    pass
 records = list(root.glob("*/deployment.json"))
 for record in records:
     try:

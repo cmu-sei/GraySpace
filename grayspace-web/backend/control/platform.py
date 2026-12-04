@@ -524,15 +524,23 @@ def import_site(log=logger.info) -> None:
     _save(d, s)
 
 
+class SeedMissing(RuntimeError):
+    """The seed file isn't there (as when a dropped ConfigMap takes it)."""
+
+
 def _read_seed_file(variable: str, path: str) -> Dict:
     """A seed file as a mapping. Errors say where, never what: the file may hold secrets, and the
     message goes to the log. PyYAML's own text quotes the line, and its problem can quote a value
     (an unquoted *secret is an undefined alias), so only the position is given."""
     p = Path(path)
     if not p.is_file():
-        raise RuntimeError(f"{variable} is {path}, which isn't a file")
+        raise SeedMissing(f"{variable} is {path}, which isn't a file")
     try:
-        found = yaml.safe_load(p.read_text())
+        text = p.read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        raise RuntimeError(f"{variable} ({path}) can't be read: {type(e).__name__}") from None
+    try:
+        found = yaml.safe_load(text)
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
@@ -626,11 +634,13 @@ def seed_connections(log=logger.info) -> None:
         return
     try:
         raw = _read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed)
-    except RuntimeError as e:
+    except SeedMissing as e:
         if not data()["seeded"]:
             raise
-        # A seed that made its connections before, since removed or broken: nothing to do, say so
-        logger.warning("%s; the seed made connections before, so the server starts without it", e)
+        # A seed that made its connections before and has since gone (a broken one still stops the
+        # start: it may list connections to make, and whoever edited it is there to fix it)
+        logger.warning("%s; the seed made connections before, so the server starts without it. Any it "
+                       "would add aren't made", e)
         return
     if _used_up(raw):
         return
