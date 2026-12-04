@@ -572,10 +572,10 @@ entry adopts it at the next start.
 
 A new installation starts with no deployments, and the first one made becomes the default. The
 container adopts only an earlier installation's `/data/work`, and only when its Terraform state has
-resources and there are no deployments at all, which is when the earlier image adopted it too. An
-adopted `/data/work` stays its deployment, and the entrypoint still refreshes that tree's code while a
-record points at it. To bring a checkout's deployment into the container, see [Move an existing
-deployment into the container](install.md#move-an-existing-deployment-into-the-container).
+resources and there are no deployments at all. An adopted `/data/work` stays its deployment, and the
+entrypoint still refreshes that tree's code while a record points at it. To bring a checkout's
+deployment into the container, see [Move an existing deployment into the
+container](install.md#move-an-existing-deployment-into-the-container).
 
 ### One job at a time per cluster
 
