@@ -58,8 +58,13 @@ def oidc_principal(token: str) -> Optional[Principal]:
             claims = oidc.verify(token, audience=settings.oidc_audience)
             username, subject = oidc.username_of(claims), str(claims.get("sub") or "")
             name, email = oidc.profile_of(claims)
-            users.upsert_oidc(username, subject, settings.oidc_issuer, name, email, oidc.role_of(claims),
-                              adopt_local=settings.oidc_adopt_local)
+            role = oidc.role_of(claims)
+            # Read without the lock, as a session's check does; lock and write only for a new or changed account
+            record = users.get(username)
+            current = (record is not None and record.get("source") == "oidc" and record.get("oidc_sub") == subject
+                       and record.get("oidc_iss") == settings.oidc_issuer and not users.oidc_changes(record, name, email, role))
+            if not current:
+                users.upsert_oidc(username, subject, settings.oidc_issuer, name, email, role, adopt_local=settings.oidc_adopt_local)
         except jwt.InvalidTokenError as e:
             logger.info("Refused a Keycloak token: %s", e)
             return None

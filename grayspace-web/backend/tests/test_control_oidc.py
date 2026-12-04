@@ -228,12 +228,13 @@ class BearerTokens(Keycloak):
         self.assertEqual(self.me(bearer(token("kate", ["Content Developer"])))[1]["role"], "builder")
         self.assertEqual(self.me(bearer(session))[0], 401)
 
-    def test_an_unchanged_account_isnt_written(self):
+    def test_an_unchanged_account_isnt_written_or_locked(self):
         self.me(bearer(token("kate")))
         path = settings.root / "users.json"
         before = path.stat().st_mtime_ns
         oidc.principals.clear()
-        self.assertEqual(self.me(bearer(token("kate")))[0], 200)
+        with patch.object(users, "upsert_oidc", side_effect=AssertionError("locked the users file")):
+            self.assertEqual(self.me(bearer(token("kate")))[0], 200)
         self.assertEqual(path.stat().st_mtime_ns, before)
 
     def test_a_local_accounts_name_isnt_taken(self):

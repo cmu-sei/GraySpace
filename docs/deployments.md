@@ -109,7 +109,8 @@ with none left.
   removes them until their next sign-in, without their deployments.
 - **Signing out** of a Keycloak sign-in signs out of Keycloak too, so the next sign-in asks for the
   password again.
-- **Swagger UI** (`/control/docs`, through nginx too) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
+- **Swagger UI** (`/control/docs`; nginx serves it, `/control/openapi.json` and the OAuth redirect
+  without a token: they describe the control plane's routes, which still need one) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
   (`grayspace.api`, a public client with PKCE whose redirect URIs cover the API's own address) and
   sends the access token.
 - **Reaching Keycloak.** The server fetches the realm's discovery document and signing keys at

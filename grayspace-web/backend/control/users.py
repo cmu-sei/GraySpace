@@ -205,6 +205,16 @@ def _stale(stamp: Optional[str], seconds: int) -> bool:
         return True
 
 
+def oidc_changes(record: Dict, name: str, email: str, role: str) -> Dict:
+    """What a Keycloak user's account needs from their token: name, email and role where they differ, and
+    last_seen when it's old. Empty when the account is current, so it needn't be written (or locked)."""
+    changes = {k: v for k, v in {"name": name or record.get("name") or record["username"], "email": email or record.get("email", ""),
+                                 "role": role}.items() if record.get(k) != v}
+    if _stale(record.get("last_seen"), 5 * TOUCH_EVERY):
+        changes["last_seen"] = now()
+    return changes
+
+
 def upsert_oidc(username: str, subject: str, issuer: str, name: str = "", email: str = "", role: str = "user",
                 adopt_local: bool = False) -> Dict:
     """The account for a Keycloak user (control/oidc.py): made at first use, its name, email and role
@@ -225,10 +235,7 @@ def upsert_oidc(username: str, subject: str, issuer: str, name: str = "", email:
         elif record.get("source") == "oidc":
             if record.get("oidc_sub") != subject or record.get("oidc_iss") != issuer:
                 raise UserError(409, f"'{username}' is another Keycloak user's account; an admin can delete it to free the name", "subject")
-            changes = {k: v for k, v in {"name": name or record.get("name") or username, "email": email or record.get("email", ""),
-                                         "role": role}.items() if record.get(k) != v}
-            if _stale(record.get("last_seen"), 5 * TOUCH_EVERY):
-                changes["last_seen"] = now()
+            changes = oidc_changes(record, name, email, role)
             if not changes:
                 return record
             end = "role" in changes
