@@ -34,9 +34,9 @@ TOUCH_EVERY = 60
 
 
 class UserError(Exception):
-    def __init__(self, status: int, detail: str):
+    def __init__(self, status: int, detail: str, reason: str = ""):
         super().__init__(detail)
-        self.status, self.detail = status, detail
+        self.status, self.detail, self.reason = status, detail, reason
 
 
 def now() -> str:
@@ -198,6 +198,55 @@ def authenticate(username: str, password: str) -> Optional[Dict]:
     return record
 
 
+def _stale(stamp: Optional[str], seconds: int) -> bool:
+    try:
+        return stamp is None or (datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds() > seconds
+    except (TypeError, ValueError):
+        return True
+
+
+def upsert_oidc(username: str, subject: str, issuer: str, name: str = "", email: str = "", role: str = "user",
+                adopt_local: bool = False) -> Dict:
+    """The account for a Keycloak user (control/oidc.py): made at first use, its name, email and role
+    Keycloak's from then on. A role that changed ends the user's sessions, as an admin's change does.
+    UserError when the name is a local account's (unless adopt_local: it becomes this user's, without
+    its password) or another Keycloak user's. Disabling stays GraySpace's: a disabled account stays so."""
+    _validate(username, role)
+    if not subject:
+        raise UserError(422, "The token has no subject (sub)", "token")
+    end = False
+    with _users.locked():
+        data = dict(_users.read())
+        record = data.get(username)
+        if record is None:
+            t = now()
+            record = {"username": username, "name": name or username, "email": email, "role": role, "source": "oidc", "disabled": False,
+                      "must_change_password": False, "created": t, "last_seen": t, "password": None, "oidc_sub": subject, "oidc_iss": issuer}
+        elif record.get("source") == "oidc":
+            if record.get("oidc_sub") != subject or record.get("oidc_iss") != issuer:
+                raise UserError(409, f"'{username}' is another Keycloak user's account; an admin can delete it to free the name", "subject")
+            changes = {k: v for k, v in {"name": name or record.get("name") or username, "email": email or record.get("email", ""),
+                                         "role": role}.items() if record.get(k) != v}
+            if _stale(record.get("last_seen"), 5 * TOUCH_EVERY):
+                changes["last_seen"] = now()
+            if not changes:
+                return record
+            end = "role" in changes
+            record = {**record, **changes}
+        elif adopt_local:
+            record = {**record, "source": "oidc", "password": None, "must_change_password": False, "oidc_sub": subject, "oidc_iss": issuer,
+                      "role": role, "name": name or record.get("name") or username, "email": email or record.get("email", ""), "last_seen": now()}
+            end = True
+        else:
+            raise UserError(409, f"'{username}' is a local account; an admin can delete or rename it, or set GRAYSPACE_OIDC_ADOPT_LOCAL",
+                            "local_account")
+        data[username] = record
+        _users.write(data)
+    if end:
+        end_sessions(username)
+    return record
+
+
 def ensure(username: str, role: str, password: Optional[str]) -> Optional[str]:
     """Create the account unless it exists. The one-time password when one was made."""
     if get(username) is not None:
@@ -217,11 +266,14 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(username: str, ip: str = "", agent: str = "") -> Tuple[str, Dict]:
+def create_session(username: str, ip: str = "", agent: str = "", id_token: Optional[str] = None) -> Tuple[str, Dict]:
+    """id_token: a Keycloak sign-in's, kept for signing out of Keycloak too (POST /api/v1/auth/oidc/logout)."""
     token = "gss_" + secrets.token_urlsafe(32)
     t = time.time()
     session = {"id": secrets.token_hex(8), "user": username, "created": now(), "last_used": t, "expires": t + settings.session_ttl,
                "ip": ip or "", "agent": (agent or "")[:200]}
+    if id_token:
+        session["source"], session["id_token"] = "oidc", id_token
     with _sessions.locked():
         data = {k: v for k, v in _sessions.read().items() if v["expires"] > t}
         data[_token_hash(token)] = session
@@ -250,6 +302,10 @@ def resolve_session(token: str) -> Optional[Dict]:
                 data[key] = session = {**data[key], "last_used": t, "expires": t + settings.session_ttl}
                 _sessions.write(data)
     return session
+
+
+def get_session(session_id: str) -> Optional[Dict]:
+    return next((v for v in _sessions.read().values() if v["id"] == session_id), None)
 
 
 def end_session(session_id: str, username: Optional[str] = None) -> bool:
@@ -281,19 +337,42 @@ def user_sessions(username: str) -> List[Dict]:
 
 def prepare(log=print) -> None:
     """Create the bootstrap admin (with a one-time password, logged) and the development seed users."""
-    if settings.bootstrap_admin:
+    local = "local" in settings.provider_list
+    if settings.bootstrap_admin and not local:
+        log("GRAYSPACE_BOOTSTRAP_ADMIN is set but local accounts are off (GRAYSPACE_AUTH_PROVIDERS); not created")
+    elif settings.bootstrap_admin:
         one_time = ensure(settings.bootstrap_admin, "admin", None)
         if one_time:
             log(f"Created the bootstrap admin '{settings.bootstrap_admin}'. One-time password (change it at first sign-in): {one_time}")
-    if not any_users() and not settings.seed_user_list:
+    if not any_users() and not settings.seed_user_list and local:
         log("No accounts yet: set GRAYSPACE_BOOTSTRAP_ADMIN, or run task user:create NAME=<name> ROLE=admin. "
             "The service token (GRAYSPACE_API_TOKEN) still works")
     if settings.seed_user_list:
+        if not local:
+            log("GRAYSPACE_SEED_USERS is set but local accounts are off (GRAYSPACE_AUTH_PROVIDERS); no seed users created")
+            return
         if not settings.seed_password:
             log("GRAYSPACE_SEED_USERS is set without GRAYSPACE_SEED_PASSWORD; no seed users created")
             return
         for username, role in settings.seed_user_list:
-            ensure(username, role, settings.seed_password)
+            record = get(username)
+            if record is not None and record.get("source") == "oidc":
+                # A Keycloak run took the seed account over (GRAYSPACE_OIDC_ADOPT_LOCAL); local again,
+                # keeping its deployments, so a development server can switch between the two
+                reseed(username, role, settings.seed_password)
+                log(f"Seed user '{username}' was a Keycloak account; it is local again")
+            else:
+                ensure(username, role, settings.seed_password)
+
+
+def reseed(username: str, role: str, password: str) -> None:
+    _validate(username, role)
+    with _users.locked():
+        data = dict(_users.read())
+        record = {k: v for k, v in data[username].items() if k not in ("oidc_sub", "oidc_iss")}
+        data[username] = {**record, "source": "local", "role": role, "password": hash_password(password), "must_change_password": False}
+        _users.write(data)
+    end_sessions(username)
 
 
 def main(argv: Optional[List[str]] = None) -> int:

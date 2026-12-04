@@ -9,6 +9,8 @@
     /health                           the control plane itself, with each deployment's worker state
     /health/live                      the same without the deployments, for the container's public /health
 """
+import asyncio
+import copy
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,7 +19,7 @@ from typing import List
 from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
-from control import accounts, api, audit, auth, platform, platform_api, proxy, registry, users
+from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
 from control.settings import SwitcherApp, settings
 from control.supervisor import supervisor
@@ -50,8 +52,26 @@ def prepare():
             logger.info("Deployment '%s' had no owner; it is now %s's", deployment_id, owner)
 
 
+def check_sign_in():
+    """Keycloak sign-in needs the realm; Swagger UI signs in there too when it's set."""
+    if "oidc" in settings.provider_list and not settings.oidc_enabled:
+        raise RuntimeError("GRAYSPACE_AUTH_PROVIDERS has oidc but GRAYSPACE_OIDC_AUTHORITY isn't set: set it to the Keycloak realm")
+    unknown = set(settings.provider_list) - {"local", "oidc"}
+    if unknown:
+        raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS has {', '.join(sorted(unknown))}: the providers are local and oidc")
+    oidc.reset()
+    app.swagger_ui_init_oauth = ({"clientId": settings.oidc_swagger_client_id, "usePkceWithAuthorizationCodeGrant": True,
+                                  "scopes": "openid profile"} if settings.oidc_enabled else None)
+    if settings.oidc_enabled:
+        logger.info("Keycloak tokens accepted from %s for audience %s; sign-in there %s", settings.oidc_issuer, settings.oidc_audience,
+                    "on" if "oidc" in settings.provider_list else "off")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_sign_in()
+    if settings.oidc_enabled:
+        asyncio.get_running_loop().run_in_executor(None, oidc.warm)
     prepare()
     supervisor.listeners.append(api.worker_changed)
     supervisor.start_all()
@@ -62,7 +82,32 @@ async def lifespan(app: FastAPI):
     await proxy.close_clients()
 
 
-app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url="/control/docs", openapi_url="/control/openapi.json")
+app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url="/control/docs", openapi_url="/control/openapi.json",
+              swagger_ui_oauth2_redirect_url="/control/docs/oauth2-redirect")
+_openapi = app.openapi
+
+
+def openapi_with_keycloak():
+    """With Keycloak on, Swagger UI may sign in there too: every route taking the bearer token takes a
+    Keycloak access token. Only the live app's: the contract (contract.py) is the same everywhere."""
+    spec = _openapi()
+    if not settings.oidc_enabled:
+        return spec
+    spec = copy.deepcopy(spec)
+    realm = settings.oidc_issuer
+    flow = {"authorizationUrl": settings.oidc_authorization_url or f"{realm}/protocol/openid-connect/auth",
+            "tokenUrl": settings.oidc_token_url or f"{realm}/protocol/openid-connect/token",
+            "scopes": {"openid": "Sign in", "profile": "Your name"}}
+    spec.setdefault("components", {}).setdefault("securitySchemes", {})["Keycloak"] = {
+        "type": "oauth2", "description": f"Sign in at Keycloak ({settings.oidc_swagger_client_id})", "flows": {"authorizationCode": flow}}
+    for item in spec.get("paths", {}).values():
+        for op in item.values():
+            if isinstance(op, dict) and {"GrayspaceToken": []} in op.get("security", []):
+                op["security"] = [*op["security"], {"Keycloak": []}]
+    return spec
+
+
+app.openapi = openapi_with_keycloak
 # Audit is added first so CORS wraps it: preflights aren't writes, and 401s still carry CORS headers
 app.add_middleware(audit.AuditMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"],

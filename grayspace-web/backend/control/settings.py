@@ -1,7 +1,7 @@
 """The control plane's settings, from the environment (container/entrypoint.sh, the Aspire AppHost)."""
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,6 +52,38 @@ class ControlSettings(BaseSettings):
     # Development: <username>:<role>,... created on startup if missing, all with seed_password
     seed_users: str = Field("", validation_alias="GRAYSPACE_SEED_USERS")
     seed_password: Optional[str] = Field(None, validation_alias="GRAYSPACE_SEED_PASSWORD")
+
+    # Keycloak (OIDC, control/oidc.py). With an authority, Keycloak access tokens for the audience are
+    # accepted as bearer tokens; with oidc in GRAYSPACE_AUTH_PROVIDERS, people sign in at Keycloak too.
+    # The realm: its issuer, e.g. https://keycloak.example/realms/crucible
+    oidc_authority: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_AUTHORITY")
+    # A public client with PKCE whose redirect URIs cover public_url; sign-in goes through the UI's origin
+    oidc_client_id: str = Field("grayspace.ui", validation_alias="GRAYSPACE_OIDC_CLIENT_ID")
+    # Only for a confidential client
+    oidc_client_secret: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_CLIENT_SECRET")
+    # The audience a bearer token must carry
+    oidc_audience: str = Field("grayspace", validation_alias="GRAYSPACE_OIDC_AUDIENCE")
+    # The client Swagger UI (/control/docs) signs in as; its redirect URIs cover the API's own origin
+    oidc_swagger_client_id: str = Field("grayspace.api", validation_alias="GRAYSPACE_OIDC_SWAGGER_CLIENT_ID")
+    oidc_scopes: str = Field("openid profile email", validation_alias="GRAYSPACE_OIDC_SCOPES")
+    # The claim that names the user, and the dotted path to their roles in an access token
+    oidc_username_claim: str = Field("preferred_username", validation_alias="GRAYSPACE_OIDC_USERNAME_CLAIM")
+    oidc_roles_claim: str = Field("realm_access.roles", validation_alias="GRAYSPACE_OIDC_ROLES_CLAIM")
+    # <Keycloak role>=<admin|builder|user>,...: any case; the highest a user has wins, else the default
+    oidc_role_map: str = Field("Administrator=admin,Content Developer=builder", validation_alias="GRAYSPACE_OIDC_ROLE_MAP")
+    oidc_default_role: str = Field("user", validation_alias="GRAYSPACE_OIDC_DEFAULT_ROLE")
+    # A CA file, or a directory of them, for reaching Keycloak, on top of the system's trust store
+    oidc_ca_bundle: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_CA_BUNDLE")
+    # A first Keycloak sign-in may take over the local account of the same name (its password goes)
+    oidc_adopt_local: bool = Field(False, validation_alias="GRAYSPACE_OIDC_ADOPT_LOCAL")
+    # Keycloak's endpoints when the browser reaches them at other addresses than the server; else discovery's
+    oidc_authorization_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_AUTHORIZATION_URL")
+    oidc_token_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_TOKEN_URL")
+    oidc_end_session_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_END_SESSION_URL")
+    # The address people open GraySpace at, e.g. https://grayspace.example: Keycloak returns them there.
+    # Unset, the request's own (X-Forwarded-Host and -Proto from the server's nginx)
+    public_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_PUBLIC_URL")
+
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
     worker_python: str = Field(sys.executable, validation_alias="BACKEND_PYTHON")
     worker_start_timeout: float = Field(90.0, validation_alias="GRAYSPACE_WORKER_START_TIMEOUT")
@@ -96,6 +128,21 @@ class ControlSettings(BaseSettings):
     @property
     def provider_list(self) -> List[str]:
         return [p.strip() for p in self.auth_providers.split(",") if p.strip()]
+
+    @property
+    def oidc_enabled(self) -> bool:
+        """Whether Keycloak access tokens are accepted (and people may sign in there, with oidc a provider)."""
+        return bool(self.oidc_authority)
+
+    @property
+    def oidc_issuer(self) -> str:
+        return (self.oidc_authority or "").rstrip("/")
+
+    @property
+    def oidc_role_mapping(self) -> Dict[str, str]:
+        """Keycloak role, lowercased, to GraySpace role."""
+        pairs = [p.partition("=") for p in self.oidc_role_map.split(",") if p.strip()]
+        return {name.strip().lower(): role.strip() for name, _, role in pairs if name.strip() and role.strip()}
 
     @property
     def seed_user_list(self) -> List[Tuple[str, str]]:

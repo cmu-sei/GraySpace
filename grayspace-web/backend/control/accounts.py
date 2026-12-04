@@ -2,6 +2,7 @@
 
     /api/v1/auth/providers           which sign-in sources are on (no token needed)
     /api/v1/auth/login, logout       a session for a local account
+    /api/v1/auth/oidc/...            a session through Keycloak: login, callback, session, logout
     /api/v1/auth/password            change your own password
     /api/v1/auth/sessions[/{id}]     your sessions
     /api/v1/me                       who you are and what you may do
@@ -13,12 +14,18 @@
 import asyncio
 import contextlib
 import fcntl
+import hmac
+import secrets
+import time
 from typing import Dict, List, Optional
+from urllib.parse import urlencode
 
 import httpx
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 
-from control import api, audit, auth, registry, users
+from control import api, audit, auth, oidc, registry, users
 from control.access import Principal
 from control.models import (
     AuditEntry,
@@ -29,6 +36,8 @@ from control.models import (
     LoginResponse,
     Me,
     Node,
+    OidcLogoutResponse,
+    OidcSessionRequest,
     OneTimePassword,
     PasswordChange,
     Providers,
@@ -98,11 +107,169 @@ async def logout(principal: Principal = Depends(auth.current_pending)):
     return Response(status_code=204)
 
 
+# ----- Signing in at Keycloak (control/oidc.py) -----
+
+# The flow's state (state, nonce, PKCE verifier, where to return), then the session handed to the page
+FLOW_COOKIE = "grayspace_oidc"
+HANDOFF_COOKIE = "grayspace_oidc_handoff"
+COOKIE_PATH = "/api/v1/auth/oidc"
+FLOW_TTL = 600
+HANDOFF_TTL = 60
+# Handoff codes already used, until they'd have expired anyway
+_used_handoffs: Dict[str, float] = {}
+
+
+def _oidc_on() -> None:
+    if "oidc" not in settings.provider_list or not settings.oidc_enabled:
+        raise HTTPException(404, "Keycloak sign-in is off on this server (GRAYSPACE_AUTH_PROVIDERS, GRAYSPACE_OIDC_AUTHORITY)")
+
+
+def public_url(request: Request) -> str:
+    """The address the browser opened GraySpace at: GRAYSPACE_PUBLIC_URL, else the request's own (what the
+    server's nginx says it was, X-Forwarded-Host and -Proto, when it is the peer)."""
+    if settings.public_url:
+        return settings.public_url.rstrip("/")
+    scheme, host = request.url.scheme, request.headers.get("host") or request.url.netloc
+    client = request.scope.get("client")
+    if (client[0] if client else None) in auth.LOCAL_PEERS:
+        scheme = request.headers.get("x-forwarded-proto", scheme).split(",")[0].strip() or scheme
+        host = request.headers.get("x-forwarded-host", host).split(",")[0].strip() or host
+    return f"{scheme}://{host}"
+
+
+def local_path(value: Optional[str]) -> str:
+    """value when it's a path on this site, else /: never another site (//evil, /\\evil)."""
+    if value and value.startswith("/") and not value.startswith(("//", "/\\")) and not any(c in value for c in "\r\n\t"):
+        return value
+    return "/"
+
+
+def _cookie(response: Response, name: str, value: str, ttl: int, request: Request) -> None:
+    response.set_cookie(name, value, max_age=ttl, path=COOKIE_PATH, httponly=True, samesite="lax",
+                        secure=public_url(request).startswith("https:"))
+
+
+@auth_router.get("/oidc/login", response_class=RedirectResponse, status_code=302,
+                 responses={302: {"description": "To Keycloak's sign-in page"}, 404: {"description": "Keycloak sign-in is off"},
+                            503: {"description": "Keycloak can't be reached"}})
+async def oidc_login(request: Request, return_to: str = Query("/", description="Where to go once signed in: a path on this site")):
+    """Sign in at Keycloak: open this in the browser (no token needed). Keycloak returns to
+    /api/v1/auth/oidc/callback, which hands the page a session (POST /api/v1/auth/oidc/session)."""
+    _oidc_on()
+    state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    verifier, challenge = oidc.pkce()
+    redirect_uri = f"{public_url(request)}{COOKIE_PATH}/callback"
+    try:
+        url = await asyncio.to_thread(oidc.authorize_url, state, nonce, challenge, redirect_uri)
+    except oidc.OidcError as e:
+        raise HTTPException(503, e.detail) from None
+    response = RedirectResponse(url, status_code=302)
+    flow = {"state": state, "nonce": nonce, "verifier": verifier, "redirect_uri": redirect_uri, "return_to": local_path(return_to)}
+    _cookie(response, FLOW_COOKIE, oidc.sign(flow, FLOW_TTL), FLOW_TTL, request)
+    return response
+
+
+@auth_router.get("/oidc/callback", include_in_schema=False)
+async def oidc_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    """Where Keycloak returns the browser. On to the UI's /signin/sso with a one-time code in the fragment,
+    or to /signin?sso_error=<reason>."""
+    base, ip, path = public_url(request), auth.client_ip(request), request.url.path
+
+    def fail(reason: str, detail: str, user: Optional[str] = None) -> RedirectResponse:
+        audit.record(user, "GET", path, 401, detail=f"keycloak sign-in failed: {detail}"[:300], ip=ip)
+        response = RedirectResponse(f"{base}/signin?{urlencode({'sso_error': reason})}", status_code=302)
+        response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
+        return response
+
+    if "oidc" not in settings.provider_list or not settings.oidc_enabled:
+        return fail("unavailable", "Keycloak sign-in is off")
+    flow = oidc.unsign(request.cookies.get(FLOW_COOKIE))
+    if error:
+        return fail("denied", error)
+    if not flow or not code or not state or not hmac.compare_digest(state, str(flow.get("state", ""))):
+        return fail("state", "no sign-in in progress in this browser, or it expired")
+    try:
+        tokens = await oidc.exchange(code, flow["verifier"], flow["redirect_uri"])
+        id_claims = await asyncio.to_thread(oidc.verify, tokens["id_token"], audience=settings.oidc_client_id, nonce=flow["nonce"],
+                                            id_token=True)
+        access_claims = await asyncio.to_thread(oidc.verify, tokens["access_token"])
+    except oidc.OidcError as e:
+        return fail(e.reason, e.detail)
+    except jwt.InvalidTokenError as e:
+        return fail("token", str(e))
+    subject = str(id_claims.get("sub") or "")
+    if subject != str(access_claims.get("sub") or ""):
+        return fail("token", "the ID and access tokens are for different users")
+    username = oidc.username_of(id_claims) or oidc.username_of(access_claims)
+    name, email = oidc.profile_of(id_claims)
+    try:
+        record = await asyncio.to_thread(users.upsert_oidc, username, subject, settings.oidc_issuer, name, email, oidc.role_of(access_claims),
+                                         settings.oidc_adopt_local)
+    except users.UserError as e:
+        return fail(e.reason or "username", e.detail, username or None)
+    if record.get("disabled"):
+        return fail("disabled", "the account is disabled", username)
+    token, session = await asyncio.to_thread(users.create_session, username, ip, request.headers.get("user-agent", ""), tokens["id_token"])
+    audit.record(username, "GET", path, 200, detail=f"signed in (keycloak, {record['role']})", ip=ip)
+    handoff = secrets.token_urlsafe(24)
+    response = RedirectResponse(f"{base}/signin/sso#{urlencode({'code': handoff, 'return_to': flow['return_to']})}", status_code=302)
+    response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
+    _cookie(response, HANDOFF_COOKIE, oidc.sign({"code": oidc.code_hash(handoff), "token": token}, HANDOFF_TTL), HANDOFF_TTL, request)
+    return response
+
+
+@auth_router.post("/oidc/session", response_model=LoginResponse,
+                  responses={400: {"description": "The code is unknown, used or expired, or isn't this browser's"},
+                             429: {"description": "Too many failures; Retry-After says when to try again"}})
+async def oidc_session(body: OidcSessionRequest, request: Request, response: Response):
+    """The session a Keycloak sign-in made, for the sign-in page: the code from its URL fragment, sent by the
+    browser that signed in (it carries the callback's cookie). Each code works once, for a minute."""
+    ip = auth.client_ip(request)
+    keys = [f"ip:{ip}"]
+    wait = auth.throttle.wait(keys)
+    if wait:
+        raise HTTPException(429, f"Too many failures; try again in {wait} s", headers={"Retry-After": str(wait)})
+    t = time.time()
+    for k in [k for k, until in _used_handoffs.items() if until <= t]:
+        del _used_handoffs[k]
+    handoff = oidc.unsign(request.cookies.get(HANDOFF_COOKIE))
+    digest = oidc.code_hash(body.code)
+    if not handoff or not hmac.compare_digest(str(handoff.get("code", "")), digest) or digest in _used_handoffs:
+        auth.throttle.failed(keys)
+        raise HTTPException(400, "That sign-in code is unknown, used or expired; sign in again")
+    _used_handoffs[digest] = handoff["exp"]
+    response.delete_cookie(HANDOFF_COOKIE, path=COOKIE_PATH)
+    session = users.resolve_session(handoff["token"])
+    if session is None:
+        raise HTTPException(400, "That session has ended; sign in again")
+    return LoginResponse(token=handoff["token"], session=_session(session, session["id"]), must_change_password=False)
+
+
+@auth_router.post("/oidc/logout", response_model=OidcLogoutResponse)
+async def oidc_logout(request: Request, principal: Principal = Depends(auth.current_pending)):
+    """End this session, and say where to send the browser to sign out of Keycloak too."""
+    id_token = None
+    if principal.session_id:
+        session = users.get_session(principal.session_id)
+        id_token = session.get("id_token") if session else None
+        users.end_session(principal.session_id)
+    url = None
+    if settings.oidc_enabled:
+        url = await asyncio.to_thread(oidc.end_session_url, id_token, f"{public_url(request)}/signin?signed_out=1")
+    return OidcLogoutResponse(end_session_url=url)
+
+
+def _is_oidc(username: str) -> bool:
+    return (users.get(username) or {}).get("source") == "oidc"
+
+
 @auth_router.post("/password", status_code=204, responses={403: {"description": "The current password is wrong"}})
 async def change_password(body: PasswordChange, principal: Principal = Depends(auth.current_pending)):
     """Change your own password. Your other sessions end."""
     if principal.kind != "user":
         raise HTTPException(400, "The service token has no password; change GRAYSPACE_API_TOKEN in the environment file")
+    if _is_oidc(principal.username):
+        raise HTTPException(400, "Your password is Keycloak's; change it there")
     record = await asyncio.to_thread(users.authenticate, principal.username, body.current_password)
     if record is None:
         raise HTTPException(403, "The current password is wrong")
@@ -152,6 +319,8 @@ async def list_users():
 async def create_user(body: CreateUser):
     """A local account with a one-time password, shown once; the user changes it at first sign-in.
     deployments: add them to these with use access."""
+    if "local" not in settings.provider_list:
+        raise HTTPException(409, "Local accounts are off on this server (GRAYSPACE_AUTH_PROVIDERS); people sign in at Keycloak")
     for deployment_id in body.deployments:
         if registry.get(deployment_id) is None:
             raise HTTPException(422, f"No deployment '{deployment_id}'")
@@ -178,6 +347,9 @@ async def update_user(username: str, body: UpdateUser, principal: Principal = De
     fields = body.model_dump(exclude_none=True)
     if username == principal.username and (fields.get("disabled") or fields.get("role", "admin") != "admin"):
         raise HTTPException(409, "You can't disable or demote yourself; ask another admin")
+    record = users.get(username)
+    if record and record.get("source") == "oidc" and fields.get("role", record["role"]) != record["role"]:
+        raise HTTPException(409, "A Keycloak user's role is Keycloak's (GRAYSPACE_OIDC_ROLE_MAP); change their roles there")
     return _user(await asyncio.to_thread(_call, users.update, username, **fields))
 
 
@@ -193,6 +365,8 @@ async def delete_user(username: str, principal: Principal = Depends(auth.current
 @users_router.post("/{username}/reset-password", response_model=OneTimePassword)
 async def reset_password(username: str):
     """A new one-time password, shown once. Their sessions end; they change it at next sign-in."""
+    if _is_oidc(username):
+        raise HTTPException(409, "A Keycloak user's password is Keycloak's")
     one_time = await asyncio.to_thread(_call, users.reset_password, username)
     return OneTimePassword(user=_user(users.get(username)), one_time_password=one_time)
 

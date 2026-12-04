@@ -59,9 +59,23 @@ export GRAYSPACE_API_TOKEN="generate"
 # The web UI's first admin account, created on first start; its one-time password is in the API's log.
 # More accounts: the UI's Admin > Users, or task user:create NAME=<name> ROLE=admin|builder|user
 export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
-# Sign-in sources (local; oidc later) and how long a session lasts unused, in seconds
+# Sign-in sources (local, oidc: Keycloak) and how long a session lasts unused, in seconds
 #export GRAYSPACE_AUTH_PROVIDERS="local"
 #export GRAYSPACE_SESSION_TTL=43200
+# Keycloak (docs/deployments.md, Keycloak): the realm, and the address people open GraySpace at.
+# With the realm set, its access tokens for the audience are accepted; with oidc above, people sign in there
+#export GRAYSPACE_OIDC_AUTHORITY="https://keycloak.example/realms/crucible"
+#export GRAYSPACE_PUBLIC_URL="https://grayspace.example"
+#export GRAYSPACE_OIDC_CLIENT_ID="grayspace.ui"
+#export GRAYSPACE_OIDC_SWAGGER_CLIENT_ID="grayspace.api"
+#export GRAYSPACE_OIDC_AUDIENCE="grayspace"
+# Keycloak roles to GraySpace roles; the highest wins, else the default
+#export GRAYSPACE_OIDC_ROLE_MAP="Administrator=admin,Content Developer=builder"
+#export GRAYSPACE_OIDC_DEFAULT_ROLE="user"
+# A first Keycloak sign-in takes over the local account of the same name (and its deployments)
+#export GRAYSPACE_OIDC_ADOPT_LOCAL=false
+# A CA file or directory for a Keycloak with a private CA, on top of the system's trust store
+#export GRAYSPACE_OIDC_CA_BUNDLE="/usr/local/share/ca-certificates/keycloak.crt"
 # The header's app switcher (GET /api/apps), in order; apps without a Url are not shown.
 # Unset: Scenario Builder (http://localhost:4310), GraySpace, Chronicle (http://localhost:4320), GHOSTS
 #export GRAYSPACE_APPS='[{"Id":"scenario-builder","Name":"Scenario Builder","Url":"http://localhost:4310"},{"Id":"grayspace","Name":"GraySpace"},{"Id":"chronicle","Name":"Chronicle","Url":"http://localhost:4320"},{"Id":"ghosts","Name":"GHOSTS"}]'

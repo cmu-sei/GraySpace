@@ -76,6 +76,10 @@ PATHS = {
     "/api/v1/audit",
     "/api/v1/nodes",
     "/api/v1/directory",
+    # Since 1.30: signing in at Keycloak
+    "/api/v1/auth/oidc/login",
+    "/api/v1/auth/oidc/session",
+    "/api/v1/auth/oidc/logout",
     # Since 1.9 (control/platform_api.py)
     "/api/v1/platform",
     "/api/v1/platform/defaults",
@@ -120,12 +124,13 @@ class ContractSpec(unittest.TestCase):
                     self.assertNotIn("servers", item)
 
     def test_every_route_needs_the_token(self):
-        """All but signing in: which providers there are, and the login itself."""
+        """All but signing in: which providers there are, and the logins themselves (local and Keycloak's)."""
         spec = contract.contract_app().openapi()
         self.assertIn("GrayspaceToken", spec["components"]["securitySchemes"])
         for path, operations in spec["paths"].items():
             for method, op in operations.items():
-                if method == "servers" or path in ("/api/v1/auth/providers", "/api/v1/auth/login"):
+                if method == "servers" or path in ("/api/v1/auth/providers", "/api/v1/auth/login", "/api/v1/auth/oidc/login",
+                                                       "/api/v1/auth/oidc/session"):
                     continue
                 with self.subTest(path=path, method=method):
                     self.assertEqual(op.get("security"), [{"GrayspaceToken": []}])

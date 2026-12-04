@@ -8,6 +8,7 @@ import { AuthProvider } from './auth/AuthProvider';
 import { ChangePasswordPage } from './auth/ChangePasswordPage';
 import { RequireAuth } from './auth/RequireAuth';
 import { SignInPage } from './auth/SignInPage';
+import { SsoCallbackPage } from './auth/SsoCallbackPage';
 import { AccountPage } from './pages/account/AccountPage';
 import { DeploymentsHome } from './pages/home/DeploymentsHome';
 import { AppShell, BareShell } from './shell/AppShell';
@@ -25,6 +26,7 @@ export const AppRoutes: React.FC = () => (
     <Route element={<BareShell />}>
       <Route path="/signin" element={<SignInPage />} />
       <Route path="/signin/change-password" element={<ChangePasswordPage />} />
+      <Route path="/signin/sso" element={<SsoCallbackPage />} />
     </Route>
     <Route element={<RequireAuth><DeploymentsProvider><AppShell /></DeploymentsProvider></RequireAuth>}>
       <Route index element={<DeploymentsHome />} />
