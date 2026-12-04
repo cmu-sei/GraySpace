@@ -14,10 +14,13 @@ import copy
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
@@ -92,9 +95,37 @@ async def lifespan(app: FastAPI):
     await proxy.close_clients()
 
 
-app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url="/control/docs", openapi_url="/control/openapi.json",
-              swagger_ui_oauth2_redirect_url="/control/docs/oauth2-redirect")
+app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url=None, openapi_url="/control/openapi.json")
 _openapi = app.openapi
+
+DOCS_URL = "/control/docs"
+DOCS_REDIRECT_URL = "/control/docs/oauth2-redirect"
+DOCS_ASSETS_URL = "/control/docs/assets"
+SWAGGER_CDN = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5"
+
+
+def _swagger_assets() -> Optional[Path]:
+    path = Path(settings.swagger_ui_path) if settings.swagger_ui_path else None
+    return path if path and (path / "swagger-ui-bundle.js").is_file() else None
+
+
+if _swagger_assets():
+    app.mount(DOCS_ASSETS_URL, StaticFiles(directory=str(_swagger_assets())), name="control-swagger-ui")
+
+
+@app.get(DOCS_URL, include_in_schema=False)
+async def swagger_ui() -> HTMLResponse:
+    """The control plane's Swagger UI, with Swagger UI's files from the image when it ships them (as the
+    contract's /api/docs, routers/api_docs.py) and Keycloak sign-in when the realm is set."""
+    base = DOCS_ASSETS_URL if _swagger_assets() else SWAGGER_CDN
+    return get_swagger_ui_html(openapi_url=app.openapi_url, title=f"{app.title} - Swagger UI", oauth2_redirect_url=DOCS_REDIRECT_URL,
+                               init_oauth=app.swagger_ui_init_oauth, swagger_js_url=f"{base}/swagger-ui-bundle.js",
+                               swagger_css_url=f"{base}/swagger-ui.css", swagger_favicon_url=f"{base}/favicon-32x32.png")
+
+
+@app.get(DOCS_REDIRECT_URL, include_in_schema=False)
+async def swagger_ui_redirect() -> HTMLResponse:
+    return get_swagger_ui_oauth2_redirect_html()
 
 
 def openapi_with_keycloak():

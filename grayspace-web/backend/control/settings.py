@@ -83,6 +83,8 @@ class ControlSettings(BaseSettings):
     # The address people open GraySpace at, e.g. https://grayspace.example: Keycloak returns them there.
     # Unset, the request's own (X-Forwarded-Host and -Proto from the server's nginx)
     public_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_PUBLIC_URL")
+    # Swagger UI's files, which the container ships (sites without internet access); unset, the CDN's
+    swagger_ui_path: Optional[str] = Field(None, validation_alias="SWAGGER_UI_PATH")
 
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
     worker_python: str = Field(sys.executable, validation_alias="BACKEND_PYTHON")

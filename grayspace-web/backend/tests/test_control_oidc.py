@@ -441,6 +441,19 @@ class SignInFlow(Keycloak):
         self.assertIn("/control/docs/oauth2-redirect", docs)
         self.assertEqual(self.client.get("/control/docs/oauth2-redirect").status_code, 200)
 
+    def test_swagger_uses_the_shipped_files_when_there_are_some(self):
+        import tempfile
+        from pathlib import Path
+
+        shipped = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, shipped, True)
+        (shipped / "swagger-ui-bundle.js").write_text("// bundle")
+        self.assertIn("cdn.jsdelivr.net", self.client.get("/control/docs").text)
+        with patch.object(settings, "swagger_ui_path", str(shipped)):
+            page = self.client.get("/control/docs").text
+        self.assertIn("/control/docs/assets/swagger-ui-bundle.js", page)
+        self.assertNotIn("cdn.jsdelivr.net", page)
+
     def test_the_contract_stays_without_keycloak(self):
         import contract
 
