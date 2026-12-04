@@ -38,8 +38,12 @@ class ControlSettings(BaseSettings):
     deployments_path: Optional[str] = Field(None, validation_alias="GRAYSPACE_DEPLOYMENTS_PATH")
     # The site's environment file: Proxmox credentials and defaults every deployment's file sources
     site_environment: Optional[str] = Field(None, validation_alias="GRAYSPACE_SITE_ENVIRONMENT")
-    # An existing single-deployment tree to adopt as the default deployment on first start
+    # An existing single-deployment tree to adopt as the default deployment on first start: a
+    # checkout that already has a deployment (the repo's Aspire AppHost). The container doesn't.
     adopt_path: Optional[str] = Field(None, validation_alias="GRAYSPACE_ADOPT_PATH")
+    # Connections to make on start (control/platform.seed_connections), and their secrets by ID
+    platform_seed: Optional[str] = Field(None, validation_alias="GRAYSPACE_PLATFORM_SEED")
+    platform_seed_secrets: Optional[str] = Field(None, validation_alias="GRAYSPACE_PLATFORM_SEED_SECRETS")
     # The Python environment Taskfile's tasks use (linked as .venv into new work trees)
     ops_venv: Optional[str] = Field(None, validation_alias="GRAYSPACE_OPS_VENV")
 

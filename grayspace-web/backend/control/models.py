@@ -1,7 +1,7 @@
 """The deployments resource (/api/v1/deployments)."""
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 ID_PATTERN = r"^[a-z][a-z0-9]{0,3}$"
 CONNECTION_ID = r"^[a-z][a-z0-9-]{0,31}$"
@@ -139,6 +139,49 @@ class Platform(BaseModel):
 
 class PlatformDefaults(BaseModel):
     default_proxmox: Optional[str] = None
+
+
+# The platform seed (GRAYSPACE_PLATFORM_SEED, control/platform.seed_connections): the connections the
+# API's POSTs make, as a file. Unknown keys are refused, so that a misspelled one isn't silently dropped.
+
+class SeedProxmoxNode(ProxmoxNode):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SeedProxmoxConnection(CreateProxmoxConnection):
+    model_config = ConfigDict(extra="forbid")
+    nodes: List[SeedProxmoxNode] = Field(..., min_length=1)
+
+
+class SeedCrucibleConnection(CreateCrucibleConnection):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SeedProxmoxSecrets(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_token: Optional[str] = None
+    password: Optional[str] = None
+    ssh_password: Optional[str] = None
+
+
+class SeedCrucibleSecrets(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: Optional[str] = None
+
+
+class SeedPlatform(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    proxmox: List[SeedProxmoxConnection] = Field(default_factory=list)
+    crucible: List[SeedCrucibleConnection] = Field(default_factory=list)
+    default_proxmox: Optional[str] = Field(None, description="The connection new deployments get, when the seed makes it")
+
+
+class SeedSecrets(BaseModel):
+    """GRAYSPACE_PLATFORM_SEED_SECRETS: the seed's write-only settings, by connection ID, kept apart from
+    the rest so that they can come from a Kubernetes Secret."""
+    model_config = ConfigDict(extra="forbid")
+    proxmox: Dict[str, SeedProxmoxSecrets] = Field(default_factory=dict)
+    crucible: Dict[str, SeedCrucibleSecrets] = Field(default_factory=dict)
 
 
 class ConnectionCheck(BaseModel):

@@ -61,5 +61,6 @@ COPY container/entrypoint.sh /usr/local/bin/grayspace-entrypoint
 
 VOLUME /data
 EXPOSE 80
-WORKDIR /data/work
+# A deployment's tasks run in its tree: docker compose exec -w /data/deployments/<id>/work grayspace task plan
+WORKDIR /data
 ENTRYPOINT ["grayspace-entrypoint"]

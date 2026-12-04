@@ -87,4 +87,5 @@ Topology CSVs     -->  generate_tfvars.py  -->  terraform.tfvars.json
 
 - [Full Documentation](https://cmu-sei.github.io/grayspace)
 - [Graph Model Schema](docs/graph_model.md)
-- [Environment Template](scripts/environment.template)
+- [Environment Template](scripts/environment.template) (a checkout's) and [the container's](container/environment.template)
+- [Platform seed example](examples/platform-seed.yaml)

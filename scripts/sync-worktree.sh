@@ -19,6 +19,7 @@ mkdir -p "$WORK"
 rsync -a --delete \
     --exclude '/.environment*' \
     --exclude '/environment' \
+    --exclude '/platform-seed*' \
     --exclude '/.venv' \
     --exclude '/.ssh/' \
     --exclude '/terraform/terraform.tfstate*' \
