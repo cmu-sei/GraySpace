@@ -310,9 +310,26 @@ FORGOTTEN = "forgotten-trees.json"
 
 
 def forgotten() -> List[str]:
-    """The adopted trees removed (forgotten) since: never adopted again (container/entrypoint.sh reads it too)."""
+    """The adopted trees removed (forgotten) since, which aren't adopted again until their Terraform
+    state has resources again (container/entrypoint.sh reads it too)."""
     found = _read(root() / FORGOTTEN)
     return found if isinstance(found, list) else []
+
+
+def live_state(tree: Path) -> bool:
+    """Whether the tree's core Terraform state has resources (a destroyed one has none)."""
+    state = _read(Path(tree) / "terraform" / "terraform.tfstate")
+    return bool(state.get("resources")) if isinstance(state, dict) else False
+
+
+def still_forgotten(tree: Path) -> bool:
+    """A forgotten tree stays forgotten while its state has nothing; deployed again, it is dropped from the list."""
+    if str(tree) not in forgotten():
+        return False
+    if not live_state(tree):
+        return True
+    _write(root() / FORGOTTEN, [t for t in forgotten() if t != str(tree)])
+    return False
 
 
 def remove(deployment_id: str):
@@ -348,7 +365,7 @@ def adopt(tree: Path) -> Optional[Dict]:
 
     record = {"kind": "external", "work_dir": str(tree)}
     path = environment_file(record)
-    if path is None or str(tree) in forgotten():
+    if path is None or still_forgotten(tree):
         return None
     env_id = envfile.load(path).get("TF_VAR_environment_id", "")
     if not re.match(ID_PATTERN, env_id) or get(env_id) is not None:

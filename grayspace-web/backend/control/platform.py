@@ -532,12 +532,11 @@ def _read_seed_file(variable: str, path: str) -> Dict:
     """A seed file as a mapping. Errors say where, never what: the file may hold secrets, and the
     message goes to the log. PyYAML's own text quotes the line, and its problem can quote a value
     (an unquoted *secret is an undefined alias), so only the position is given."""
-    p = Path(path)
-    if not p.is_file():
-        raise SeedMissing(f"{variable} is {path}, which isn't a file")
     try:
-        text = p.read_text()
-    except (OSError, UnicodeDecodeError) as e:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        raise SeedMissing(f"{variable} is {path}, which doesn't exist") from None
+    except (OSError, UnicodeDecodeError) as e:  # a directory, permissions, encoding
         raise RuntimeError(f"{variable} ({path}) can't be read: {type(e).__name__}") from None
     try:
         found = yaml.safe_load(text)

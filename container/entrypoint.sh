@@ -40,12 +40,6 @@ legacy_work() {
 import json, sys
 from pathlib import Path
 root, work = Path(sys.argv[1]), sys.argv[2]
-try:
-    # Removed (forgotten) through the API: never adopted again (control/registry.forgotten)
-    if work in json.loads((root / "forgotten-trees.json").read_text()):
-        sys.exit(1)
-except (OSError, ValueError, TypeError):
-    pass
 records = list(root.glob("*/deployment.json"))
 for record in records:
     try:
@@ -58,6 +52,8 @@ try:
     live = bool(json.loads(state.read_text()).get("resources")) if state.is_file() else False
 except (OSError, ValueError):
     live = True  # unreadable: keep it rather than lose it
+# A tree removed through the API had nothing deployed, so it isn't adopted again until it has
+# (control/registry.still_forgotten, which then drops it from forgotten-trees.json)
 sys.exit(2 if not records and live else 1)
 PY
 }

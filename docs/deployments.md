@@ -564,9 +564,11 @@ With `GRAYSPACE_ADOPT_PATH` set, the control plane **adopts** that single-deploy
 default deployment on its first start (no deployments yet), under the tree's own
 `TF_VAR_environment_id`. The Aspire AppHost's deployment mode adopts the checkout this way. An
 adopted tree keeps its own environment file, state and data where they were. The control plane
-never refreshes or deletes it; `DELETE` only forgets it, for good: the tree is listed in
+never refreshes or deletes it; `DELETE` only forgets it. The tree is then listed in
 `forgotten-trees.json` in the deployments root, and neither the control plane nor the container adopts
-it again.
+it again while its Terraform state has nothing; once it has resources again (`task apply` there), the
+next start adopts it and drops the entry. The start logs why it skips a listed tree; removing the
+entry adopts it at the next start.
 
 The container adopts nothing: a new installation starts with no deployments, and the first one made
 becomes the default. An earlier container's adopted `/data/work` stays its deployment, and the

@@ -226,7 +226,7 @@ class Seed(unittest.TestCase):
 
     def test_a_missing_file_stops_the_start(self):
         with patch.object(settings, "platform_seed", str(self.tmp / "nope.yaml")):
-            with self.assertRaisesRegex(RuntimeError, "isn't a file"):
+            with self.assertRaisesRegex(RuntimeError, "doesn't exist"):
                 platform.seed_connections(lambda *_: None)
 
     def test_json_is_a_seed_too(self):
@@ -326,6 +326,10 @@ proxmox:
         (self.tmp / "seed.yaml").write_text(SEED + "  - id: lab2\n    password: *oops\n")
         with self.assertRaisesRegex(RuntimeError, "isn't YAML"):
             platform.seed_connections(lambda *_: None)
+        # Not a file at all (a ConfigMap mounted as a directory): refused too
+        with patch.object(settings, "platform_seed", str(self.tmp)):
+            with self.assertRaisesRegex(RuntimeError, "can't be read: IsADirectoryError"):
+                platform.seed_connections(lambda *_: None)
 
     def test_a_seed_that_cant_be_decoded_is_refused_without_its_bytes(self):
         (self.tmp / "seed.yaml").write_bytes(b"proxmox:\n  - id: \xff\xfe\n")

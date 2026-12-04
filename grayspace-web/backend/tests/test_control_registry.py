@@ -137,9 +137,15 @@ class Adopt(unittest.TestCase):
             registry.update("abc", UpdateDeployment(proxmox=ProxmoxSettings(node="x")), True)
         registry.remove("abc")
         self.assertTrue((self.tree / ".environment").exists())  # never deleted
-        # Forgotten for good: a restart with no deployments doesn't adopt it again
+        # Forgotten: a restart with no deployments doesn't adopt it again while its state has nothing
         self.assertEqual(registry.forgotten(), [str(self.tree)])
         self.assertIsNone(registry.adopt(self.tree))
+        (self.tree / "terraform" / "terraform.tfstate").write_text('{"version": 4, "resources": []}')
+        self.assertIsNone(registry.adopt(self.tree))
+        # Deployed again from the tree: adopted, and no longer listed
+        (self.tree / "terraform" / "terraform.tfstate").write_text('{"version": 4, "resources": [{"type": "x"}]}')
+        self.assertEqual(registry.adopt(self.tree)["id"], "abc")
+        self.assertEqual(registry.forgotten(), [])
 
     def test_a_tree_without_an_environment_file_isnt_adopted(self):
         self.assertIsNone(registry.adopt(self.tree))

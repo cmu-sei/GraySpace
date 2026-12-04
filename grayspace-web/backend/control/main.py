@@ -44,6 +44,9 @@ def prepare():
         record = registry.adopt(Path(settings.adopt_path))
         if record:
             logger.info("Adopted %s as deployment '%s' (the default)", settings.adopt_path, record["id"])
+        elif str(Path(settings.adopt_path)) in registry.forgotten():
+            logger.info("Not adopting %s: it was removed, and is listed in %s until its Terraform state has resources "
+                        "again (remove the entry there to adopt it now)", settings.adopt_path, registry.root() / registry.FORGOTTEN)
     platform.migrate_records(logger.info)
     users.prepare(logger.info)
     owner = settings.bootstrap_admin or next((name for name, role in settings.seed_user_list if role == "admin"), None)
