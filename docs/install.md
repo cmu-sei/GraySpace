@@ -208,7 +208,9 @@ Choosing the Docker host is up to you, and it has to be able to reach:
 
 ### Start it
 
-From a checkout of this repository on the Docker host, copy `container/environment.template` to `.environment` in the checkout (or anywhere, named by `GRAYSPACE_ENV_FILE`) and fill it in. It holds the server's settings: at least `GRAYSPACE_API_TOKEN`, a random token of your own (`openssl rand -hex 32`). The checkout's `scripts/environment.template` is for running `task` from a checkout instead; an older container's file made from it still works.
+From a checkout of this repository on the Docker host, copy `container/environment.template` to `.environment` in the checkout (or anywhere, named by `GRAYSPACE_ENV_FILE`) and fill it in. It holds the server's settings: at least `GRAYSPACE_API_TOKEN`, a random token of your own (`openssl rand -hex 32`). The checkout's `scripts/environment.template` is for running `task` from a checkout instead. If this checkout also runs `task` or the Aspire AppHost, keep the two apart: name the container's `.environment.container`, for example, and start with `GRAYSPACE_ENV_FILE=../.environment.container` (relative to `container/`).
+
+An earlier installation whose container adopted `/data/work` as its deployment keeps the environment file it was deployed with: that deployment takes its ID (`TF_VAR_environment_id`), Proxmox settings and router password from it. A file made from `container/environment.template` alone leaves it without them, and the container warns. Keep the old file, or copy those lines into the new one.
 
 ```bash
 docker compose -f container/compose.yaml up -d --build

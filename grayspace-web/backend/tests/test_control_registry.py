@@ -202,10 +202,6 @@ class EnvFile(unittest.TestCase):
         self.assertEqual(envfile.load(path)["TF_VAR_proxy"], "it's $HOME `x`")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Token(unittest.TestCase):
     """The template's placeholder isn't a token (control/main.check_token): a file copied by hand would make it everyone's."""
 
@@ -223,3 +219,7 @@ class Token(unittest.TestCase):
         for value in (uuid.uuid4().hex, None, ""):
             with self.subTest(value=value), patch.object(settings, "api_token", value):
                 main.check_token()
+
+
+if __name__ == "__main__":
+    unittest.main()

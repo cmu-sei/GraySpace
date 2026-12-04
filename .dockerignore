@@ -16,6 +16,8 @@ site/
 # Site settings and credentials
 .environment
 environment
+# The container's connection seed and its secrets (container/compose.yaml); examples/ stays
+/platform-seed*.yaml
 **/*.env
 **/.env*
 .ssh/

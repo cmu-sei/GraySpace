@@ -285,16 +285,23 @@ crucible:
 `GRAYSPACE_PLATFORM_SEED_SECRETS`, optionally, names a second file with their passwords and tokens
 by ID (`proxmox: {lab: {api_token, password, ssh_password}}`, `crucible: {crucible: {password}}`), so
 that they can come from a secret store such as a Kubernetes Secret. They may be in the seed too; the
-secrets file wins.
+secrets file wins, and an empty value there leaves the secret unset. Quote `"off"`: YAML reads a bare
+`off` as false (the seed takes `management_firewall: off` as `"off"` anyway).
 
 - **Once each.** A connection is made the first time the server starts with it in the seed, and is
   the admins' from then on: changing it in the seed changes nothing, and one an admin deletes isn't
   made again (`platform.json` lists the IDs the seed made, as `seeded`). One that already exists,
-  made in the UI, is left as it is. Adding a connection to the seed makes it at the next start.
+  made in the UI, is left as it is; an ID a connection of the other kind has is refused. Adding a
+  connection to the seed makes it at the next start. `default_proxmox` is set when the seed makes
+  that connection, so an admin's later choice stays.
+- **Checked while there is something to make.** Once every connection the seed lists is made, the
+  seed is read but not checked, and its secrets file isn't needed: a seed that has done its work
+  doesn't stop a later start.
 - **Checked as the API checks.** A new Proxmox connection's management firewall is `enforce` unless
   the seed says otherwise, so it needs `management_sources`, as when an admin makes one. Unknown keys
   are refused, so that a misspelled one isn't dropped. A seed that can't be read or used stops the
-  server with the reason in its log; connections made before the one refused stay made.
+  server with the reason in its log, which names the key and line but never quotes a value;
+  connections made before the one refused stay made, and the corrected seed carries on from there.
 - **GHOSTS** is the Proxmox connections' `ghosts_api`: where `ghosts-client` hosts may report.
 - **Not in simulation**, whose connections are made for it.
 

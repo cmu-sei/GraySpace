@@ -525,13 +525,17 @@ def import_site(log=logger.info) -> None:
 
 
 def _read_seed_file(variable: str, path: str) -> Dict:
+    """A seed file as a mapping. Errors say where, never what: the file may hold secrets, and the
+    message goes to the log (a YAML error's own text quotes the line)."""
     p = Path(path)
     if not p.is_file():
         raise RuntimeError(f"{variable} is {path}, which isn't a file")
     try:
         found = yaml.safe_load(p.read_text())
     except yaml.YAMLError as e:
-        raise RuntimeError(f"{variable} ({path}) isn't YAML or JSON: {e}") from None
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise RuntimeError(f"{variable} ({path}) isn't YAML or JSON{where}: {getattr(e, 'problem', None) or 'unreadable'}") from None
     if found is None:
         return {}
     if not isinstance(found, dict):
@@ -539,19 +543,46 @@ def _read_seed_file(variable: str, path: str) -> Dict:
     return found
 
 
-def _load_seed():
+def _invalid(variable: str, path: str, e: ValidationError) -> RuntimeError:
+    """A validation error as where and why, without the values (Pydantic's own text quotes them)."""
+    problems = "; ".join(f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
+                         for err in e.errors(include_url=False, include_input=False, include_context=False))
+    return RuntimeError(f"{variable} ({path}): {problems}")
+
+
+def _coerce_yaml_booleans(raw: Dict) -> None:
+    """YAML 1.1 reads an unquoted off as false: management_firewall: off means "off"."""
+    for conn in raw.get("proxmox") or []:
+        if isinstance(conn, dict) and conn.get("management_firewall") is False:
+            conn["management_firewall"] = "off"
+
+
+def _pending(raw: Dict) -> bool:
+    """Whether the seed lists a connection it hasn't made yet (or isn't the shape that can tell)."""
+    seeded = set(data()["seeded"])
+    for kind in ("proxmox", "crucible"):
+        entries = raw.get(kind) or []
+        if not isinstance(entries, list):
+            return True
+        if any(not isinstance(e, dict) or f"{kind}/{e.get('id')}" not in seeded for e in entries):
+            return True
+    return False
+
+
+def _load_seed(raw: Dict):
     """The seed and its secrets, checked as a whole before anything is made."""
     from control.models import SeedPlatform, SeedSecrets
 
+    _coerce_yaml_booleans(raw)
     try:
-        seed = SeedPlatform.model_validate(_read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed))
+        seed = SeedPlatform.model_validate(raw)
     except ValidationError as e:
-        raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED ({settings.platform_seed}): {e}") from None
+        raise _invalid("GRAYSPACE_PLATFORM_SEED", settings.platform_seed, e) from None
     try:
         secret = SeedSecrets.model_validate(_read_seed_file("GRAYSPACE_PLATFORM_SEED_SECRETS", settings.platform_seed_secrets)
                                             if settings.platform_seed_secrets else {})
     except ValidationError as e:
-        raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED_SECRETS ({settings.platform_seed_secrets}): {e}") from None
+        raise _invalid("GRAYSPACE_PLATFORM_SEED_SECRETS", settings.platform_seed_secrets, e) from None
     ids = [c.id for c in seed.proxmox] + [c.id for c in seed.crucible]
     twice = sorted({i for i in ids if ids.count(i) > 1})
     if twice:
@@ -578,37 +609,45 @@ def seed_connections(log=logger.info) -> None:
     """GRAYSPACE_PLATFORM_SEED: a YAML or JSON file of Proxmox and Crucible connections (the bodies of
     POST /api/v1/platform/proxmox and /crucible, as lists), made on start so admins needn't make them
     in Admin > Platform; GRAYSPACE_PLATFORM_SEED_SECRETS, optionally, their write-only settings by ID,
-    which win over any in the seed. Each connection is made once, by its ID: one that already exists is
-    left as it is (it is the admins' from then on), and one an admin deleted isn't made again
-    (platform.json's seeded). A seed that can't be read, or a connection the API would refuse, stops
-    the server. Not in simulation, whose connections are seed_simulated's."""
+    which win over any in the seed (an empty one clears it). Each connection is made once, by its ID:
+    one that already exists is left as it is (it is the admins' from then on), and one an admin
+    deleted isn't made again (platform.json's seeded). The seed's default_proxmox is set when the seed
+    makes that connection. A seed with a connection still to make that can't be read, or that the API
+    would refuse, stops the server; once all are made, the seed is no longer checked, nor its secrets
+    file needed. Not in simulation, whose connections are seed_simulated's."""
     if not settings.platform_seed or settings.simulate:
         return
-    seed, secret = _load_seed()
-    made = []
+    raw = _read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed)
+    if not _pending(raw):
+        return
+    seed, secret = _load_seed(raw)
     for kind, connections, put in (("proxmox", seed.proxmox, put_proxmox), ("crucible", seed.crucible, put_crucible)):
+        other = "crucible" if kind == "proxmox" else "proxmox"
         for conn in connections:
             key = f"{kind}/{conn.id}"
             d = data()
             if key in d["seeded"]:
                 continue
-            if conn.id in d["proxmox"] or conn.id in d["crucible"]:
+            if conn.id in d[other]:
+                raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': a {other} connection has that ID")
+            if conn.id in d[kind]:
                 log(f"The seed's {kind} connection '{conn.id}' already exists; left as it is")
                 _mark_seeded(key)
                 continue
             fields = conn.model_dump(exclude={"id"})
             kept_apart = getattr(secret, kind).get(conn.id)
             if kept_apart is not None:
-                fields.update({k: v for k, v in kept_apart.model_dump().items() if v})
+                # Set ones only, empty included: the API clears a secret sent empty
+                fields.update(kept_apart.model_dump(exclude_unset=True, exclude_none=True))
             try:
                 put(conn.id, fields, True)
             except PlatformError as e:
                 raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': {e.detail}") from None
+            if kind == "proxmox" and conn.id == seed.default_proxmox:
+                # Before it counts as made: a start that stops after this keeps the seed's default
+                set_default(conn.id)
             _mark_seeded(key)
-            made.append(key)
             log(f"Made the {kind} connection '{conn.id}' from {settings.platform_seed}")
-    if seed.default_proxmox and f"proxmox/{seed.default_proxmox}" in made:
-        set_default(seed.default_proxmox)
 
 
 def seed_simulated() -> None:

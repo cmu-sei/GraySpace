@@ -61,7 +61,8 @@ export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
 
 # ── Defaults for every deployment ───────────────────────────────────────────────────────────────
 # The proxy guests install packages through (Ansible), for connections whose proxy is the site's (the
-# default), and the container's own. Unset, no proxy
+# default), and the container's own. Unset, guests use the container's own http_proxy and no_proxy, if
+# any; set empty (""), no proxy at all
 #export TF_VAR_proxy="http://proxy.corp.com:80"
 # Hosts and networks reached without the proxy, comma-separated
 #export TF_VAR_no_proxy="localhost,127.0.0.1,192.168.0.1/24,.corp.com"

@@ -5,8 +5,9 @@
 # (state, keys, generated files, the backend's own files) stays on the volume.
 #
 # /data/work is only for an earlier installation whose control plane adopted it as its default
-# deployment: while a deployment's record still points at it, it is refreshed here as before. A new
-# installation starts with no deployment at all.
+# deployment: while a deployment's record still points at it, it is refreshed here as before, and one
+# with Terraform state but no deployments at all is still adopted, as the earlier image would have. A
+# new installation starts with no deployment at all.
 set -euo pipefail
 
 SRC=/opt/grayspace
@@ -31,24 +32,32 @@ fi
 WORK="$DATA/work"
 mkdir -p "$DATA/root-ssh" "$DATA/terraform-plugins" "$DATA/deployments"
 
-# Whether a deployment's record (control/registry.py) is the adopted /data/work
-adopted_work() {
+# Whether /data/work is an earlier installation's deployment: 0 when a record (control/registry.py)
+# points at it, 2 when there are no records at all but it has Terraform state (to adopt), else 1
+legacy_work() {
     /opt/venv-web/bin/python - "$DATA/deployments" "$WORK" <<'PY'
 import json, sys
 from pathlib import Path
 root, work = Path(sys.argv[1]), sys.argv[2]
-for record in root.glob("*/deployment.json"):
+records = list(root.glob("*/deployment.json"))
+for record in records:
     try:
         if json.loads(record.read_text()).get("work_dir") == work:
             sys.exit(0)
     except (OSError, ValueError):
         pass
-sys.exit(1)
+sys.exit(2 if not records and Path(work, "terraform", "terraform.tfstate").is_file() else 1)
 PY
 }
 LEGACY_WORK=
-if adopted_work; then
+ADOPT=
+legacy_work && found=0 || found=$?
+if [ "$found" -ne 1 ]; then
     LEGACY_WORK=1
+    if [ "$found" -eq 2 ]; then
+        ADOPT=1
+        echo "grayspace: $WORK has Terraform state and there are no deployments; adopting it as the default deployment" >&2
+    fi
     "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
     # task runs .venv/bin/python and sources .environment, both from the tree's root.
     ln -sfn /opt/venv-ops "$WORK/.venv"
@@ -79,6 +88,11 @@ if [ -n "$LEGACY_WORK" ]; then
     (umask 077 && printf '# Written by the container entrypoint on every start (docs/deployments.md)\nsource %q\nexport GRAYSPACE_LOCK_FILE=%q\n' \
         "$ENV_FILE" "$lock" > "$WORK/.environment")
     export GRAYSPACE_LOCK_FILE="$lock"
+    # The adopted tree's deployment settings are the site file's (its .environment only sources it)
+    if [ -z "${TF_VAR_environment_id:-}" ]; then
+        echo "grayspace: $WORK is an adopted deployment, but $ENV_FILE doesn't set TF_VAR_environment_id: its jobs and" \
+             "task there have no deployment settings. Keep the site file it was deployed with (docs/install.md)" >&2
+    fi
 fi
 
 # A command runs instead of the services: in the adopted tree if there is one, else in /data. A
@@ -97,6 +111,9 @@ fi
 # (control/worker_env.py); the site's file is the one every deployment's sources.
 export GRAYSPACE_SOURCE_PATH="$SRC" GRAYSPACE_DEPLOYMENTS_PATH="$DATA/deployments" GRAYSPACE_SITE_ENVIRONMENT="$ENV_FILE" \
     GRAYSPACE_OPS_VENV=/opt/venv-ops
+if [ -n "$ADOPT" ]; then
+    export GRAYSPACE_ADOPT_PATH="$WORK"
+fi
 
 nginx -g 'daemon off;' &
 # The image's code; each deployment's worker gets its work tree's paths (control/worker_env.py)

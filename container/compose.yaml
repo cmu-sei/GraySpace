@@ -5,7 +5,8 @@
 #   docker compose -f container/compose.yaml exec -w /data/deployments/<id>/work grayspace task plan
 #
 # GRAYSPACE_ENV_FILE is the server's environment file (container/environment.template), default
-# ../.environment.
+# ../.environment. A checkout that also runs task keeps its own there: name the container's
+# ../.environment.container, say, and set GRAYSPACE_ENV_FILE to it.
 name: grayspace
 services:
   grayspace:
