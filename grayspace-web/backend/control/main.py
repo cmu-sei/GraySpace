@@ -16,11 +16,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse
 
 from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
@@ -109,8 +108,14 @@ def _swagger_assets() -> Optional[Path]:
     return path if path and (path / "swagger-ui-bundle.js").is_file() else None
 
 
-if _swagger_assets():
-    app.mount(DOCS_ASSETS_URL, StaticFiles(directory=str(_swagger_assets())), name="control-swagger-ui")
+@app.get(DOCS_ASSETS_URL + "/{name}", include_in_schema=False)
+async def swagger_ui_asset(name: str):
+    """One of Swagger UI's files, from the same SWAGGER_UI_PATH the page reads; a name, never a path."""
+    assets = _swagger_assets()
+    path = assets / name if assets and "/" not in name and "\\" not in name and not name.startswith(".") else None
+    if path is None or path.resolve().parent != assets.resolve() or not path.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(path)
 
 
 @app.get(DOCS_URL, include_in_schema=False)

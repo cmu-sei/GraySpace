@@ -81,7 +81,7 @@ class ControlSettings(BaseSettings):
     oidc_token_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_TOKEN_URL")
     oidc_end_session_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_END_SESSION_URL")
     # The address people open GraySpace at, e.g. https://grayspace.example: Keycloak returns them there.
-    # Unset, the request's own (X-Forwarded-Host and -Proto from the server's nginx)
+    # Keycloak sign-in needs it (oidc is left out without it); never taken from request headers
     public_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_PUBLIC_URL")
     # Swagger UI's files, which the container ships (sites without internet access); unset, the CDN's
     swagger_ui_path: Optional[str] = Field(None, validation_alias="SWAGGER_UI_PATH")

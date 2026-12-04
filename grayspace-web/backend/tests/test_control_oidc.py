@@ -448,11 +448,19 @@ class SignInFlow(Keycloak):
         shipped = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, shipped, True)
         (shipped / "swagger-ui-bundle.js").write_text("// bundle")
+        (shipped.parent / f"{shipped.name}-secret").write_text("not Swagger's")
+        self.addCleanup((shipped.parent / f"{shipped.name}-secret").unlink)
         self.assertIn("cdn.jsdelivr.net", self.client.get("/control/docs").text)
         with patch.object(settings, "swagger_ui_path", str(shipped)):
             page = self.client.get("/control/docs").text
+            bundle = self.client.get("/control/docs/assets/swagger-ui-bundle.js")
+            for sneaky in ("%2E%2E", f"..%2F{shipped.name}-secret", "%2E%2E%2F%2E%2E%2Fetc%2Fpasswd", ".hidden"):
+                self.assertEqual(self.client.get(f"/control/docs/assets/{sneaky}").status_code, 404, sneaky)
+            self.assertEqual(self.client.get("/control/docs/assets/missing.js").status_code, 404)
         self.assertIn("/control/docs/assets/swagger-ui-bundle.js", page)
         self.assertNotIn("cdn.jsdelivr.net", page)
+        self.assertEqual((bundle.status_code, bundle.text), (200, "// bundle"))
+        self.assertEqual(self.client.get("/control/docs/assets/swagger-ui-bundle.js").status_code, 404)
 
     def test_the_contract_stays_without_keycloak(self):
         import contract
