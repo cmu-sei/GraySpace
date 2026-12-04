@@ -454,7 +454,7 @@ class SignInFlow(Keycloak):
         with patch.object(settings, "swagger_ui_path", str(shipped)):
             page = self.client.get("/control/docs").text
             bundle = self.client.get("/control/docs/assets/swagger-ui-bundle.js")
-            for sneaky in ("%2E%2E", f"..%2F{shipped.name}-secret", "%2E%2E%2F%2E%2E%2Fetc%2Fpasswd", ".hidden"):
+            for sneaky in ("%2E%2E", f"..%2F{shipped.name}-secret", "%2E%2E%2F%2E%2E%2Fetc%2Fpasswd", ".hidden", "%00", "a%00b"):
                 self.assertEqual(self.client.get(f"/control/docs/assets/{sneaky}").status_code, 404, sneaky)
             self.assertEqual(self.client.get("/control/docs/assets/missing.js").status_code, 404)
         self.assertIn("/control/docs/assets/swagger-ui-bundle.js", page)

@@ -112,8 +112,12 @@ def _swagger_assets() -> Optional[Path]:
 async def swagger_ui_asset(name: str):
     """One of Swagger UI's files, from the same SWAGGER_UI_PATH the page reads; a name, never a path."""
     assets = _swagger_assets()
-    path = assets / name if assets and "/" not in name and "\\" not in name and not name.startswith(".") else None
-    if path is None or path.resolve().parent != assets.resolve() or not path.is_file():
+    path = assets / name if assets and not any(c in name for c in "/\\\x00") and not name.startswith(".") else None
+    try:
+        found = path is not None and path.resolve().parent == assets.resolve() and path.is_file()
+    except (OSError, ValueError):
+        found = False
+    if not found:
         raise HTTPException(404, "Not found")
     return FileResponse(path)
 
