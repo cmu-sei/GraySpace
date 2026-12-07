@@ -14,6 +14,10 @@ SRC=/opt/grayspace
 DATA=/data
 ENV_FILE=/config/environment
 
+# PID 1 ignores signals it doesn't trap: a stop that comes while the container is still starting
+# ends it here (once the services run, stop() below takes over)
+trap 'echo "grayspace: stopped while starting" >&2; exit 143' TERM INT
+
 if [ ! -f "$ENV_FILE" ]; then
     if [ "${GRAYSPACE_ALLOW_UNCONFIGURED:-}" = "1" ]; then
         # For the image's startup test (CI): nginx and the control plane with no site settings. Its

@@ -236,7 +236,7 @@ $c exec -w /opt/grayspace grayspace task user:create NAME=alice ROLE=builder
 
 An earlier installation whose container adopted `/data/work` keeps that deployment there, and its tasks run in `/data/work` as before.
 
-Stopping the container (`docker compose stop`, a restart, an upgrade) stops each deployment's worker, which interrupts a running job: Terraform saves its state and releases its lock, and the job is marked failed, to retry with `POST /api/v1/jobs/{id}/retry`. Requests still open, such as a streamed job log, get 10 seconds first, and each worker gets 45 to stop. `compose.yaml` allows 60 seconds in all (`stop_grace_period`) before Docker kills what remains, so stop the container while no jobs run where you can.
+Stopping the container (`docker compose stop`, a restart, an upgrade) stops each deployment's worker, which interrupts a running job: Terraform saves its state and releases its lock, and the job is marked failed, to retry with `POST /api/v1/jobs/{id}/retry`. Requests still open, such as a streamed job log, get 10 seconds first, and each worker gets 45 to stop, of which an interrupted job has 25 before it's killed. `compose.yaml` allows 60 seconds in all (`stop_grace_period`) before Docker kills what remains; on Kubernetes, give the pod a `terminationGracePeriodSeconds` of 60 or more (the default is 30). Stop the container while no jobs run where you can.
 
 ### Run a demo
 

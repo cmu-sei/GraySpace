@@ -27,10 +27,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 MAX_BACKOFF = 60.0
 
 
-# How long a stopping worker gets before it's killed: it interrupts a running Terraform or Ansible
-# job first, and Terraform saves its state on the way out (services/slices/runner.py). With the
-# control plane's 10 seconds for open requests (container/entrypoint.sh), a container stop fits in
-# the 60 seconds compose.yaml and the Helm chart allow.
+# A stopping worker gets WORKER_REQUEST_SECONDS for its open requests, then interrupts a running
+# Terraform or Ansible job, which Terraform takes to save its state, within
+# runner.SHUTDOWN_GRACE_SECONDS plus a 10-second kill (services/slices/runner.py): 40 seconds, inside
+# WORKER_STOP_SECONDS, after which the worker is killed. With the control plane's own 10 seconds for
+# open requests (container/entrypoint.sh), a container stop takes up to 55 seconds: compose.yaml allows
+# 60, and on Kubernetes terminationGracePeriodSeconds must be 60 or more (its default is 30).
+WORKER_REQUEST_SECONDS = 5
 WORKER_STOP_SECONDS = 45
 
 
@@ -153,6 +156,7 @@ class Worker:
                 debug = ["-m", "debugpy", "--listen", f"127.0.0.1:{settings.worker_debug.partition(':')[2]}"]
             self.proc = await asyncio.create_subprocess_exec(
                 settings.worker_python, *debug, "-m", "uvicorn", "main:app", "--uds", str(sock), "--log-level", "info",
+                "--timeout-graceful-shutdown", str(WORKER_REQUEST_SECONDS),
                 cwd=str(BACKEND), env=env, stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_parent)
         (run / "worker.pid").write_text(f"{self.proc.pid}\n")
         self.started = datetime.now(timezone.utc).isoformat(timespec="seconds")

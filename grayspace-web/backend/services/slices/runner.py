@@ -118,7 +118,7 @@ class JobContext:
         except Cancelled:
             raise
         except BaseException:
-            await stop_process(proc)
+            await stop_process(proc, SHUTDOWN_GRACE_SECONDS if runner.stopping else 60.0)
             self.log(f"Stopped {name}")
             raise
         finally:
@@ -150,6 +150,12 @@ class JobContext:
         lines.append(line)
         if not quiet:
             self._fh.write(line + "\n")
+
+
+# How long an interrupted command gets when the backend itself stops, before it's killed: the
+# control plane kills a worker that hasn't stopped within its limit (control/supervisor.py
+# WORKER_STOP_SECONDS), which would leave the command running without the node lock
+SHUTDOWN_GRACE_SECONDS = 25.0
 
 
 async def stop_process(proc, grace: float = 60.0):
@@ -275,12 +281,15 @@ class Runner:
     def __init__(self):
         self.queue: Optional[asyncio.Queue] = None
         self.task: Optional[asyncio.Task] = None
+        # The backend is stopping: a running command gets SHUTDOWN_GRACE_SECONDS to stop
+        self.stopping = False
 
     @property
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
     async def start(self):
+        self.stopping = False
         available, why = environment.base_jobs_available()
         if not available:
             logger.info(f"Jobs are unavailable: {why}")
@@ -302,6 +311,7 @@ class Runner:
         logger.info("Job runner started")
 
     async def stop(self):
+        self.stopping = True
         if self.task:
             self.task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

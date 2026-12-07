@@ -19,23 +19,28 @@ async def _spawn(ignore_term: bool):
 
 
 class WorkerStop(unittest.TestCase):
-    def _stop(self, ignore_term: bool):
+    def _stop(self, ignore_term: bool, limit: float):
         async def run():
             worker = supervisor.Worker("d1", lambda _id: None)
             worker.proc = await _spawn(ignore_term)
-            with patch.object(supervisor, "WORKER_STOP_SECONDS", 0.5):
-                await worker._kill()
+            try:
+                with patch.object(supervisor, "WORKER_STOP_SECONDS", limit):
+                    await worker._kill()
+            finally:
+                if worker.proc.returncode is None:
+                    worker.proc.kill()
+                    await worker.proc.wait()
             return worker.proc.returncode
-        with self.assertLogs(supervisor.logger, "WARNING") if ignore_term else self.assertNoLogs(supervisor.logger, "WARNING") as logs:
-            rc = asyncio.run(run())
-        return rc, logs
+        return asyncio.run(run())
 
     def test_a_worker_that_stops_on_sigterm_isnt_killed(self):
-        rc, _ = self._stop(ignore_term=False)
+        with self.assertNoLogs(supervisor.logger, "WARNING"):
+            rc = self._stop(ignore_term=False, limit=10)
         self.assertEqual(rc, -signal.SIGTERM)
 
     def test_a_worker_that_ignores_sigterm_is_killed_after_the_limit_and_logged(self):
-        rc, logs = self._stop(ignore_term=True)
+        with self.assertLogs(supervisor.logger, "WARNING") as logs:
+            rc = self._stop(ignore_term=True, limit=0.5)
         self.assertEqual(rc, -signal.SIGKILL)
         self.assertIn("didn't stop within 0.5 seconds", logs.output[0])
 

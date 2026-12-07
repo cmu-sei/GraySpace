@@ -68,6 +68,27 @@ class Run(unittest.TestCase):
             else:
                 self.fail("the child kept running after the job was cancelled")
 
+    def test_a_stopping_backend_gives_the_command_the_shutdown_grace(self):
+        # The control plane kills a stopping worker after its limit (control/supervisor.py), so a
+        # command that doesn't stop on SIGINT is killed within SHUTDOWN_GRACE_SECONDS, not 60
+        script = ("import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); "
+                  "print('started', flush=True); time.sleep(600)")
+
+        async def scenario():
+            task = asyncio.create_task(self.ctx.run([sys.executable, "-c", script], Path.cwd(), env=dict(os.environ)))
+            for _ in range(100):
+                if "started" in Path(self.ctx._fh.name).read_text():
+                    break
+                await asyncio.sleep(0.1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        started = time.monotonic()
+        with patch.object(runner, "SHUTDOWN_GRACE_SECONDS", 0.5), patch.object(runner.runner, "stopping", True):
+            asyncio.run(scenario())
+        self.assertLess(time.monotonic() - started, 15)
+
     def test_a_cancel_request_interrupts_the_running_command(self):
         # POST /jobs/{id}/cancel only sets cancel_requested; a Terraform that is hanging (a refresh
         # waiting on a locked guest) must still stop, gracefully, without waiting for it to finish
