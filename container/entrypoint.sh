@@ -15,7 +15,8 @@ DATA=/data
 ENV_FILE=/config/environment
 
 # PID 1 ignores signals it doesn't trap: a stop that comes while the container is still starting
-# ends it here (once the services run, stop() below takes over)
+# ends it here (once the services run, stop() below takes over). Bash runs a trap only between
+# commands, so a long step runs in the background with a wait the trap interrupts
 trap 'echo "grayspace: stopped while starting" >&2; exit 143' TERM INT
 
 if [ ! -f "$ENV_FILE" ]; then
@@ -70,7 +71,10 @@ if [ "$found" -ne 1 ]; then
         ADOPT=1
         echo "grayspace: $WORK has Terraform state and there are no deployments; adopting it as the default deployment" >&2
     fi
-    "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
+    # In the background, so that a stop during a long sync isn't held until it finishes (bash runs
+    # a trap only between commands, and wait is one it can interrupt)
+    "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK" &
+    wait $!
     # task runs .venv/bin/python and sources .environment, both from the tree's root.
     ln -sfn /opt/venv-ops "$WORK/.venv"
 fi

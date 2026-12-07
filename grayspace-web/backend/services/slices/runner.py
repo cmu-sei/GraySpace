@@ -159,21 +159,39 @@ SHUTDOWN_GRACE_SECONDS = 25.0
 
 
 async def stop_process(proc, grace: float = 60.0):
-    """Interrupt a process group (Terraform stops gracefully on SIGINT), then kill what remains."""
+    """Interrupt a process group (Terraform stops gracefully on SIGINT), then kill what remains.
+
+    Being cancelled meanwhile (the backend stopping during a cancel request's interrupt) doesn't cut
+    the interrupt short: it gets at most SHUTDOWN_GRACE_SECONDS more while the backend stops, then
+    the cancellation goes on to the caller."""
     if proc.returncode is not None:
         return
+    loop = asyncio.get_running_loop()
+    cancelled = False
     for sig, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 10.0)):
         try:
             os.killpg(proc.pid, sig)
         except ProcessLookupError:
-            return
-        try:
-            await asyncio.wait_for(asyncio.shield(proc.wait()), wait)
-            return
-        except asyncio.TimeoutError:
-            continue
-        except asyncio.CancelledError:
-            continue
+            break
+        deadline = loop.time() + wait
+        if cancelled and sig == signal.SIGINT:
+            deadline = min(deadline, loop.time() + SHUTDOWN_GRACE_SECONDS)
+        exited = False
+        while True:
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.wait()), max(0.0, deadline - loop.time()))
+                exited = True
+                break
+            except asyncio.TimeoutError:
+                break
+            except asyncio.CancelledError:
+                cancelled = True
+                if sig == signal.SIGINT:
+                    deadline = min(deadline, loop.time() + SHUTDOWN_GRACE_SECONDS)
+        if exited:
+            break
+    if cancelled:
+        raise asyncio.CancelledError()
 
 
 @contextlib.asynccontextmanager
@@ -323,7 +341,7 @@ class Runner:
         self.queue.put_nowait(job.id)
 
     async def _work(self):
-        while True:
+        while not self.stopping:
             job_id = await self.queue.get()
             try:
                 await execute(job_id)
