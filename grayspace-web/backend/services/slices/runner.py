@@ -314,7 +314,12 @@ class Runner:
             return
         self.queue = asyncio.Queue()
         for job in store.list_jobs():
-            if job.state == "running":
+            if job.state == "running" and job.cancel_requested:
+                # Stopped while its cancel was interrupting it: what was asked for, not a stage to retry
+                with store.update_job(job.id) as j:
+                    j.state, j.error, j.finished = "cancelled", "Cancelled; GraySpace stopped while the job was stopping", now()
+                _fail(job, "Cancelled")
+            elif job.state == "running":
                 message = "Interrupted: GraySpace stopped while the job ran. Retry it to resume from this stage"
                 with store.update_job(job.id) as j:
                     j.state, j.error, j.finished = "failed", message, now()

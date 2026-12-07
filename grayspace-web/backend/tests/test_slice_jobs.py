@@ -506,6 +506,15 @@ class Jobs(unittest.TestCase):
         self.assertIn("Interrupted", store.get_job(job.id).error)
         self.assertEqual(store.get_instance(iid).state, "failed")
 
+    def test_restart_marks_a_job_stopped_during_its_cancel_cancelled(self):
+        iid, job = self.create("meridian-bank")
+        with store.update_job(job.id) as j:
+            j.state, j.cancel_requested = "running", True
+        r = runner.Runner()
+        asyncio.run(self._start_stop(r))
+        self.assertEqual(store.get_job(job.id).state, "cancelled")
+        self.assertNotIn("Retry", store.get_job(job.id).error)
+
     async def _start_stop(self, r):
         await r.start()
         await r.stop()
