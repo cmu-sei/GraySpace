@@ -1,0 +1,167 @@
+{
+  "slice_ca_bundle": "/data/instances/md/ca-bundle.pem",
+  "slice_domains": [
+    "tidewater-supply.com"
+  ],
+  "slice_edges": {
+    "md-office-edge": {
+      "bgp": null,
+      "mgmt_interface": "eth2",
+      "published": [
+        {
+          "hostname": "md-mail",
+          "private_ip": "192.168.0.12",
+          "public_ip": "209.151.130.3"
+        },
+        {
+          "hostname": "md-www",
+          "private_ip": "192.168.0.13",
+          "public_ip": "209.151.130.4"
+        }
+      ],
+      "resolver": "8.8.8.8",
+      "routed": false,
+      "segments": [
+        {
+          "cidr": "192.168.0.0/24",
+          "gateway": "192.168.0.1",
+          "interface": "eth1",
+          "name": "md-lan"
+        }
+      ],
+      "site": "office",
+      "wans": [
+        {
+          "gateway": "209.151.130.1",
+          "interface": "eth0",
+          "ip": "209.151.130.2",
+          "prefixlen": 24,
+          "router": "lum-chi"
+        }
+      ]
+    }
+  },
+  "slice_hosts": {
+    "md-dc": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.10",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "dc",
+      "os_family": "debian",
+      "prefixlen": 24,
+      "public_ip": null,
+      "resolver": "8.8.8.8",
+      "roles": [
+        "ad-dc",
+        "dns"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    },
+    "md-files": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.11",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "files",
+      "os_family": "debian",
+      "prefixlen": 24,
+      "public_ip": null,
+      "resolver": "192.168.0.10",
+      "roles": [
+        "file"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    },
+    "md-mail": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.12",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "mail",
+      "os_family": "debian",
+      "prefixlen": 24,
+      "public_ip": "209.151.130.3",
+      "resolver": "192.168.0.10",
+      "roles": [
+        "mail"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    },
+    "md-www": {
+      "certificate": {
+        "cert": "/data/instances/md/md-www.crt",
+        "key": "/data/instances/md/md-www.key"
+      },
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.13",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "www",
+      "os_family": "debian",
+      "prefixlen": 24,
+      "public_ip": "209.151.130.4",
+      "resolver": "192.168.0.10",
+      "roles": [
+        "web"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    }
+  },
+  "slice_instance": "md",
+  "slice_mgmt_routes": [],
+  "slice_role_vars": {
+    "ad-dc": {
+      "admin_password": "GraySpace-2026!",
+      "domain": "TIDEWATER",
+      "realm": "corp.tidewater-supply.com"
+    },
+    "mail": {
+      "users": [
+        {
+          "name": "alice",
+          "password": "grayspace"
+        },
+        {
+          "name": "bob",
+          "password": "grayspace"
+        }
+      ]
+    }
+  },
+  "slice_site_hosts": {
+    "office": [
+      {
+        "hostname": "md-dc",
+        "ip": "192.168.0.10",
+        "name": "dc"
+      },
+      {
+        "hostname": "md-files",
+        "ip": "192.168.0.11",
+        "name": "files"
+      },
+      {
+        "hostname": "md-mail",
+        "ip": "192.168.0.12",
+        "name": "mail"
+      },
+      {
+        "hostname": "md-www",
+        "ip": "192.168.0.13",
+        "name": "www"
+      }
+    ]
+  }
+}

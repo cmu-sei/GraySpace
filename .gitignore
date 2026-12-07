@@ -37,6 +37,8 @@ packer/alpine-lxc/output/
 packer/desktop-lxc/output/
 packer/ubuntu-lxc/output/
 packer/ubuntu-vm/output/
+packer/debian-lxc/output/
+packer/debian-vm/output/
 packer/ubuntu-vm/packer_cache/
 __pycache__/
 .devcontainer/ssh/*

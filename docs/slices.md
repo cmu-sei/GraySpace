@@ -207,6 +207,15 @@ runs without its stub listener, which would hold port 53 against Samba's DNS. It
 Ubuntu cloud image (`ubuntu-24.04-vm`), which the catalog no longer has: every shipped Linux image is
 now GraySpace's own, and a site that wants another adds it as a local image.
 
+`grayspace-debian-lxc` (`packer/debian-lxc/`) and `grayspace-debian-vm` (`packer/debian-vm/`) are
+the same pair for Debian 13 (trixie) hosts: Proxmox's Debian 13 template and Debian's generic cloud
+image, with the same roles' packages, the QEMU guest agent in the VM and its services off. Proxmox
+sets up a Debian container's network with ifupdown and dhclient, rewriting `/etc/network/interfaces`
+at every start, so configure keeps management's lease from setting the default route and resolver
+with dhclient hooks instead (`grayspace-host`'s `mgmt_dhcp.yml`, one way per network stack); the VM
+uses systemd-networkd as Ubuntu's does. Debian 13 has Dovecot 2.4, whose settings the `mail` role
+writes in its new names.
+
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
 the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
 

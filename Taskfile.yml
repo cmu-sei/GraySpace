@@ -153,6 +153,27 @@ tasks:
       - task: image:build:qemu
         vars: {DIR: packer/ubuntu-vm}
 
+  image:build:debian-lxc:
+    desc: Build the GraySpace Debian LXC template with Packer and Docker (packer/debian-lxc; publish it at images/images.csv's grayspace-debian-lxc URL)
+    dir: packer/debian-lxc
+    vars:
+      # Proxmox's Debian template, the image's base
+      PVE_TEMPLATE: http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst
+      BASE_IMAGE: grayspace/pve-debian:13
+    cmds:
+      - >-
+        docker image inspect {{.BASE_IMAGE}} > /dev/null 2>&1 || curl -fsSL {{.PVE_TEMPLATE}}
+        | docker run --rm -i --network=host -e http_proxy -e https_proxy -e no_proxy alpine:3.24 sh -c 'apk add -q zstd >/dev/null && zstd -dc'
+        | docker import - {{.BASE_IMAGE}}
+      - packer init .
+      - packer build -force .
+
+  image:build:debian-vm:
+    desc: Build the GraySpace Debian VM image with Packer and QEMU in a container (packer/debian-vm; publish it at images/images.csv's grayspace-debian-vm URL). KVM if the host has /dev/kvm, else software emulation (slow)
+    cmds:
+      - task: image:build:qemu
+        vars: {DIR: packer/debian-vm}
+
   # A VM image's Packer build (DIR) in the QEMU builder container (packer/qemu-builder)
   image:build:qemu:
     internal: true

@@ -1,0 +1,51 @@
+# An office on GraySpace's other Linux images: a Debian 13 domain controller (a VM, for Samba's
+# sysvol) with the site's DNS, and Debian 13 containers for files, mail and a published web server.
+#
+#   task slice:up SLICE=examples/slices/mixed-distros.yaml
+apiVersion: grayspace/v1
+kind: Slice
+slug: mixed-distros
+prefix: md
+description: An office on Debian 13 hosts, with a directory, files, mail and a web site
+sites:
+  - name: office
+    attach: { isp: Lumen, location: Chicago }
+    segments:
+      - name: md-lan
+hosts:
+  - name: dc
+    segment: md-lan
+    image: grayspace-debian-vm
+    roles: [ad-dc, dns]
+  - name: files
+    segment: md-lan
+    image: grayspace-debian-lxc
+    roles: [file]
+  - name: mail
+    segment: md-lan
+    image: grayspace-debian-lxc
+    roles: [mail]
+    publish: true
+  - name: www
+    segment: md-lan
+    image: grayspace-debian-lxc
+    roles: [web]
+    publish: true
+dns:
+  domains:
+    - { domain: tidewater-supply.com, hosting_server: dns-ovh }
+  records:
+    - { name: www.tidewater-supply.com, host: www }
+    - { name: mail.tidewater-supply.com, host: mail }
+    - { name: tidewater-supply.com, type: MX, data: "10 mail.tidewater-supply.com." }
+tls:
+  - { host: www, names: [www.tidewater-supply.com], ca: ca-graytrust }
+role_vars:
+  mail:
+    users:
+      - { name: alice, password: grayspace }
+      - { name: bob, password: grayspace }
+  ad-dc:
+    realm: corp.tidewater-supply.com
+    domain: TIDEWATER
+    admin_password: GraySpace-2026!
