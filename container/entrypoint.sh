@@ -139,11 +139,16 @@ CONTROL=$!
 stop() {
     trap '' TERM INT
     echo "grayspace: stopping" >&2
+    local status=0
     kill -TERM "$CONTROL" 2>/dev/null || true
-    wait "$CONTROL" 2>/dev/null || true
+    wait "$CONTROL" 2>/dev/null || status=$?
     kill -TERM "$NGINX" 2>/dev/null || true
     wait "$NGINX" 2>/dev/null || true
-    exit 0
+    # The control plane's status: 0 when it stopped cleanly
+    if [ "$status" -ne 0 ]; then
+        echo "grayspace: the control plane exited with status $status while stopping" >&2
+    fi
+    exit "$status"
 }
 trap stop TERM INT
 

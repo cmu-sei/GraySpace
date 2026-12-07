@@ -178,6 +178,7 @@ class Worker:
         try:
             await asyncio.wait_for(proc.wait(), WORKER_STOP_SECONDS)
         except asyncio.TimeoutError:
+            logger.warning("Worker %s didn't stop within %s seconds; killing it", self.id, WORKER_STOP_SECONDS)
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
             await proc.wait()
