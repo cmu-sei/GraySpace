@@ -124,9 +124,29 @@ if [ -n "$ADOPT" ]; then
 fi
 
 nginx -g 'daemon off;' &
+NGINX=$!
 # The image's code; each deployment's worker gets its work tree's paths (control/worker_env.py)
 cd "$SRC/grayspace-web/backend"
-/opt/venv-web/bin/python -m uvicorn control.main:app --host 127.0.0.1 --port 8000 &
+# Open requests (a streamed job log) hold up a graceful shutdown, and with it the workers' stop:
+# give them 10 seconds
+/opt/venv-web/bin/python -m uvicorn control.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 10 &
+CONTROL=$!
+
+# docker stop and Kubernetes send SIGTERM, which PID 1 ignores unless it traps it. Stop the control
+# plane first: it stops each deployment's worker, which interrupts a running Terraform or Ansible
+# job (services/slices/runner.py). Then nginx, at once: with the control plane gone it has nothing
+# to finish, and a graceful quit would wait for a request that is still arriving.
+stop() {
+    trap '' TERM INT
+    echo "grayspace: stopping" >&2
+    kill -TERM "$CONTROL" 2>/dev/null || true
+    wait "$CONTROL" 2>/dev/null || true
+    kill -TERM "$NGINX" 2>/dev/null || true
+    wait "$NGINX" 2>/dev/null || true
+    exit 0
+}
+trap stop TERM INT
+
 # Whichever stops first stops the container, so the restart policy brings both back.
 wait -n
 exit 1

@@ -27,6 +27,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 MAX_BACKOFF = 60.0
 
 
+# How long a stopping worker gets before it's killed: it interrupts a running Terraform or Ansible
+# job first, and Terraform saves its state on the way out (services/slices/runner.py). With the
+# control plane's 10 seconds for open requests (container/entrypoint.sh), a container stop fits in
+# the 60 seconds compose.yaml and the Helm chart allow.
+WORKER_STOP_SECONDS = 45
+
+
 def _die_with_parent():
     """A worker outlives a control plane that's killed outright otherwise, and keeps running jobs
     next to the worker the next control plane starts."""
@@ -169,7 +176,7 @@ class Worker:
         with contextlib.suppress(ProcessLookupError):
             proc.terminate()
         try:
-            await asyncio.wait_for(proc.wait(), 15)
+            await asyncio.wait_for(proc.wait(), WORKER_STOP_SECONDS)
         except asyncio.TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
