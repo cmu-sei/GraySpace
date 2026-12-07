@@ -149,11 +149,20 @@ tasks:
 
   image:build:ubuntu-vm:
     desc: Build the GraySpace Ubuntu VM image with Packer and QEMU in a container (packer/ubuntu-vm; publish it at images/images.csv's grayspace-ubuntu-vm URL). KVM if the host has /dev/kvm, else software emulation (slow)
-    dir: packer/ubuntu-vm
+    cmds:
+      - task: image:build:qemu
+        vars: {DIR: packer/ubuntu-vm}
+
+  # A VM image's Packer build (DIR) in the QEMU builder container (packer/qemu-builder)
+  image:build:qemu:
+    internal: true
+    dir: '{{.DIR}}'
+    requires:
+      vars: [DIR]
     vars:
       BUILDER: grayspace/packer-qemu:1.14.2
     cmds:
-      - docker build -q --network=host --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy -t {{.BUILDER}} builder > /dev/null
+      - docker build -q --network=host --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy -t {{.BUILDER}} {{.ROOT_DIR}}/packer/qemu-builder > /dev/null
       - |
         set -e
         kvm=""; accel=tcg

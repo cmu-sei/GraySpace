@@ -1,6 +1,6 @@
-"""packer validate on the Windows slice template (packer/windows/) and the GraySpace Alpine,
-desktop and Ubuntu LXC and VM images (packer/alpine-lxc/, packer/desktop-lxc/, packer/ubuntu-lxc/,
-packer/ubuntu-vm/)."""
+"""packer validate on the Windows slice template (packer/windows/) and the GraySpace images
+(packer/alpine-lxc/, packer/desktop-lxc/, and the enclave host images, one HostImage each), and
+that each host image has its roles' packages."""
 
 import re
 import shutil
@@ -120,67 +120,79 @@ def role_packages(image_type: str) -> dict:
     return out
 
 
+def rpm_names() -> dict:
+    """The dnf names of the roles' Debian package names (grayspace-host's gs_rpm_names)."""
+    return yaml.safe_load((ROOT / "ansible" / "roles" / "grayspace-host" / "vars" / "main.yml").read_text())["gs_rpm_names"]
+
+
 def provisioned_packages(script: Path) -> set:
-    """Every package an apt-get install line of a provision script names."""
+    """Every package an apt-get or dnf install line of a provision script names."""
     installed = set()
-    for args in re.findall(r"apt-get install ((?:[^\n]*\\\n)*[^\n]*)", script.read_text()):
+    for args in re.findall(r"(?:apt-get|dnf) install ((?:[^\n]*\\\n)*[^\n]*)", script.read_text()):
         installed |= {w for w in args.replace("\\\n", " ").split() if not w.startswith("-")}
     return installed
 
 
-class UbuntuLxcImage(unittest.TestCase):
+class HostImage:
+    """The checks of a GraySpace image for enclave hosts: a subclass per build sets these."""
+    directory: Path
+    catalog: str  # its images/images.csv row
+    extension: str
+    image_type: str  # lxc or vm: the roles whose image_types allow it
+    package_manager = "apt"
+
     @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
     def test_validate(self):
-        packer_init(self, UBUNTU_LXC)
-        result = subprocess.run(["packer", "validate", "."], cwd=UBUNTU_LXC, capture_output=True, text=True)
+        packer_init(self, self.directory)
+        result = subprocess.run(["packer", "validate", "."], cwd=self.directory, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
     def test_fmt(self):
-        result = subprocess.run(["packer", "fmt", "-check", "."], cwd=UBUNTU_LXC, capture_output=True, text=True)
+        result = subprocess.run(["packer", "fmt", "-check", "."], cwd=self.directory, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_the_catalog_url_names_the_build(self):
         """Enclaves name the file after the image, so a new build needs a new URL to replace it."""
-        version = variable_default((UBUNTU_LXC / "ubuntu-lxc.pkr.hcl").read_text(), "image_version")
-        url = catalog_url("grayspace-ubuntu-lxc")
-        self.assertTrue(url.endswith(f"/grayspace-ubuntu-lxc-{version}.tar.zst"), url)
+        version = variable_default((self.directory / f"{self.directory.name}.pkr.hcl").read_text(), "image_version")
+        url = catalog_url(self.catalog)
+        self.assertTrue(url.endswith(f"/{self.catalog}-{version}.{self.extension}"), url)
 
     def test_the_image_has_the_roles_packages(self):
         """A role skips its install (and the package index download) only when the image has all of it."""
-        installed = provisioned_packages(UBUNTU_LXC / "scripts" / "provision.sh")
-        packages = role_packages("lxc")
+        installed = provisioned_packages(self.directory / "scripts" / "provision.sh")
+        names = rpm_names() if self.package_manager == "dnf" else {}
+        packages = role_packages(self.image_type)
         self.assertIn("dns", packages)
-        self.assertNotIn("ad-dc", packages)  # VMs only
-        for role, names in packages.items():
-            self.assertEqual(sorted(set(names) - installed), [], role)
+        if self.image_type == "lxc":
+            self.assertNotIn("ad-dc", packages)  # VMs only
+        for role, debian_names in packages.items():
+            wanted = {names.get(n, n) for n in debian_names} - {None, ""}
+            self.assertEqual(sorted(wanted - installed), [], role)
 
 
-class UbuntuVmImage(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
-    def test_validate(self):
-        packer_init(self, UBUNTU_VM)
-        result = subprocess.run(["packer", "validate", "."], cwd=UBUNTU_VM, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+class UbuntuLxcImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = UBUNTU_LXC, "grayspace-ubuntu-lxc", "tar.zst", "lxc"
 
-    @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
-    def test_fmt(self):
-        result = subprocess.run(["packer", "fmt", "-check", "."], cwd=UBUNTU_VM, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout)
 
-    def test_the_catalog_url_names_the_build(self):
-        """Enclaves name the file after the image, so a new build needs a new URL to replace it."""
-        version = variable_default((UBUNTU_VM / "ubuntu-vm.pkr.hcl").read_text(), "image_version")
-        url = catalog_url("grayspace-ubuntu-vm")
-        self.assertTrue(url.endswith(f"/grayspace-ubuntu-vm-{version}.qcow2"), url)
+class UbuntuVmImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = UBUNTU_VM, "grayspace-ubuntu-vm", "qcow2", "vm"
 
-    def test_the_image_has_the_roles_packages(self):
-        """A role skips its install (and the package index download) only when the image has all of it."""
-        installed = provisioned_packages(UBUNTU_VM / "scripts" / "provision.sh")
-        packages = role_packages("vm")
-        self.assertIn("ad-dc", packages)
-        for role, names in packages.items():
-            self.assertEqual(sorted(set(names) - installed), [], role)
+
+class DockerBuilds(unittest.TestCase):
+    def test_the_provisioners_set_a_umask(self):
+        """Packer's Docker provisioner runs scripts with umask 0, which left world-writable files in
+        the images (/etc/grayspace/image, the desktop's apt keyring)."""
+        for directory in (UBUNTU_LXC, DESKTOP):
+            with self.subTest(image=directory.name):
+                self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
+
+
+class RpmNames(unittest.TestCase):
+    def test_every_name_is_a_roles_package(self):
+        """A mapping no role uses is a leftover (or a typo of the Debian name)."""
+        used = {n for names in role_packages("vm").values() for n in names} | {n for names in role_packages("lxc").values() for n in names}
+        self.assertEqual(sorted(set(rpm_names()) - used), [])
 
 
 if __name__ == "__main__":

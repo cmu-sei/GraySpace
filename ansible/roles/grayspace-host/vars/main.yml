@@ -1,0 +1,12 @@
+---
+# The host roles name their packages as Debian and Ubuntu do (gs_packages); on dnf guests
+# packages.yml installs these names instead. A name that isn't here is the same on both, and an
+# empty one has no counterpart (the base system has it).
+gs_rpm_names:
+  bind9: bind
+  bind9-utils: bind-utils
+  dovecot-imapd: dovecot
+  dovecot-pop3d: dovecot
+  krb5-user: krb5-workstation
+  smbclient: samba-client
+  winbind: samba-winbind

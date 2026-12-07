@@ -12,3 +12,8 @@
       {{ (gs.wans[0].gateway if not gs.routed else '') if gs_edge else gs.gateway }}
     gs_sim_interface: "{{ gs.wans[0].interface if gs_edge else gs.sim_interface }}"
     gs_family: "{{ 'alpine' if gs_edge else gs.os_family }}"
+
+- name: Choose the package manager
+  ansible.builtin.set_fact:
+    # Roles name Debian packages; packages.yml maps them for dnf (vars/main.yml)
+    gs_pkg: "{{ {'alpine': 'apk', 'rocky': 'dnf', 'windows': 'none'}.get(gs_family, 'apt') }}"

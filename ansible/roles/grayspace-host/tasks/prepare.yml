@@ -15,13 +15,29 @@
       ansible.builtin.shell: |
         iface=$(ip -o -4 addr show | awk -v ip="{{ ansible_host }}" '{split($4, a, "/"); if (a[1] == ip) print $2}')
         gw=$(ip -4 route show default dev "$iface" | awk '{print $3; exit}')
+        # The lease, where each DHCP client keeps it: systemd-networkd, NetworkManager, dhclient
+        # (ifupdown, as Proxmox sets up Debian and Kali containers)
+        nm=$(nmcli -t -f DHCP4 device show "$iface" 2>/dev/null)
+        dhc=$(cat /var/lib/dhcp/dhclient*"$iface"*.leases /var/lib/dhcp/dhclient.leases 2>/dev/null)
         if [ -z "$gw" ]; then
           gw=$(cat /run/systemd/netif/leases/* 2>/dev/null | sed -n 's/^ROUTER=//p' | head -1)
+        fi
+        if [ -z "$gw" ]; then
+          gw=$(echo "$nm" | sed -n 's/^DHCP4\.OPTION\[[0-9]*\]:routers = //p' | head -1 | cut -d' ' -f1)
+        fi
+        if [ -z "$gw" ]; then
+          gw=$(echo "$dhc" | sed -n 's/^ *option routers \([^,;]*\).*/\1/p' | tail -1)
         fi
         if [ -z "$gw" ] && [ -f /var/lib/grayspace/mgmt_gateway ]; then
           gw=$(cat /var/lib/grayspace/mgmt_gateway)
         fi
         dns=$(cat /run/systemd/netif/leases/* 2>/dev/null | sed -n 's/^DNS=//p' | head -1 | cut -d' ' -f1)
+        if [ -z "$dns" ]; then
+          dns=$(echo "$nm" | sed -n 's/^DHCP4\.OPTION\[[0-9]*\]:domain_name_servers = //p' | head -1 | cut -d' ' -f1)
+        fi
+        if [ -z "$dns" ]; then
+          dns=$(echo "$dhc" | sed -n 's/^ *option domain-name-servers \([^,;]*\).*/\1/p' | tail -1)
+        fi
         if [ -z "$dns" ] && [ -f /var/lib/grayspace/mgmt_resolver ]; then
           dns=$(cat /var/lib/grayspace/mgmt_resolver)
         fi
@@ -37,6 +53,27 @@
         gs_mgmt_interface: "{{ gs_mgmt.stdout.split()[0] }}"
         gs_mgmt_gateway: "{{ gs_mgmt.stdout.split()[1] | default('') }}"
         gs_mgmt_resolver: "{{ gs_mgmt.stdout.split()[2] | default(gs_mgmt.stdout.split()[1] | default('')) }}"
+
+    # What keeps management DHCP from adding a default route or resolver (main.yml). Proxmox
+    # rewrites a container's own network files at every start (ifupdown's interfaces on Debian and
+    # Kali, NetworkManager's connections on Rocky), so that lives outside them
+    - name: Find the network stack
+      ansible.builtin.shell: |
+        if systemctl is-active -q NetworkManager 2>/dev/null; then echo nm
+        elif systemctl is-active -q systemd-networkd 2>/dev/null; then echo networkd
+        elif [ -f /etc/network/interfaces ]; then echo ifupdown
+        else echo none
+        fi
+      args:
+        executable: /bin/sh
+      register: gs_net_check
+      changed_when: false
+      check_mode: false
+      when: gs_family != 'alpine'
+
+    - name: Record the network stack
+      ansible.builtin.set_fact:
+        gs_net: "{{ 'udhcpc' if gs_family == 'alpine' else gs_net_check.stdout | trim }}"
 
     - name: Fail without a management gateway
       ansible.builtin.fail:
@@ -81,8 +118,8 @@
     - name: Record their addresses
       ansible.builtin.set_fact:
         gs_mgmt_route_ips: >-
-          {{ gs_mgmt_lookup.results | map(attribute='stdout') | select | list
-             + (slice_mgmt_routes | select('match', '^[0-9.]+$') | list) | unique }}
+          {{ (gs_mgmt_lookup.results | map(attribute='stdout') | select | list
+              + slice_mgmt_routes | select('match', '^[0-9.]+$') | list) | unique }}
 
     # The GraySpace image has them, so the install (and its index download) is skipped there
     - name: Check for CA certificate tools on Alpine

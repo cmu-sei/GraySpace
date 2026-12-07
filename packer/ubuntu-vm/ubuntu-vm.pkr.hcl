@@ -9,7 +9,7 @@
 # package index download) when the image has them. Nothing is provisioned at build time: a domain's
 # realm, password and SIDs belong to each instance.
 #
-# Built with QEMU in a container (packer/ubuntu-vm/builder), with KVM when the host has /dev/kvm and
+# Built with QEMU in a container (packer/qemu-builder), with KVM when the host has /dev/kvm and
 # software emulation (much slower) otherwise:
 #
 #   task image:build:ubuntu-vm

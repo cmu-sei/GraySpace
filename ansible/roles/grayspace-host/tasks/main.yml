@@ -12,45 +12,15 @@
   ansible.builtin.include_tasks: ca.yml
   when: gs_family != 'windows' and slice_ca_bundle | default('', true) | length > 0
 
-- name: Create the management interface's networkd drop-in directory
-  ansible.builtin.file:
-    path: "/etc/systemd/network/{{ gs_mgmt_interface }}.network.d"
-    state: directory
-    mode: "0755"
-  when: gs_family in ['ubuntu', 'debian']
-
-- name: Keep DHCP on management from adding a default route or resolver (systemd-networkd)
-  ansible.builtin.copy:
-    dest: "/etc/systemd/network/{{ gs_mgmt_interface }}.network.d/50-grayspace.conf"
-    content: |
-      # Written by GraySpace: management carries Ansible and the GHOSTS API, not default traffic.
-      [DHCPv4]
-      UseGateway=false
-      UseDNS=false
-      UseDomains=false
-      {% for ip in gs_mgmt_route_ips %}
-
-      [Route]
-      Destination={{ ip }}/32
-      Gateway=_dhcp4
-      {% endfor %}
-    mode: "0644"
-  when: gs_family in ['ubuntu', 'debian']
-
-- name: Keep DHCP on management from adding a default route or resolver (udhcpc)
-  ansible.builtin.copy:
-    dest: /etc/udhcpc/udhcpc.conf
-    content: |
-      NO_GATEWAY="{{ gs_mgmt_interface }}"
-      RESOLV_CONF="no"
-    mode: "0644"
-  when: gs_family == 'alpine'
+- name: Keep management DHCP from adding a default route or resolver
+  ansible.builtin.include_tasks: mgmt_dhcp.yml
+  when: gs_family != 'windows'
 
 - name: Use the simulated resolver
   ansible.builtin.shell: |
     rm -f /etc/resolv.conf
     echo "nameserver {{ gs.resolver }}" > /etc/resolv.conf
-    {% if gs_family in ['ubuntu', 'debian'] %}
+    {% if gs_family != 'alpine' %}
     if [ -d /etc/systemd/resolved.conf.d ] || systemctl is-active -q systemd-resolved 2>/dev/null; then
       mkdir -p /etc/systemd/resolved.conf.d
       printf '[Resolve]\nDNS={{ gs.resolver }}\nDomains=~.\n' > /etc/systemd/resolved.conf.d/grayspace.conf

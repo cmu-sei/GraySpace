@@ -235,7 +235,7 @@ class RoleFacts(unittest.TestCase):
     - ansible.builtin.include_tasks: {ROOT / 'ansible' / 'roles' / 'grayspace-host' / 'tasks' / 'facts.yml'}
     - ansible.builtin.copy:
         dest: "{work}/{{{{ inventory_hostname }}}}.json"
-        content: "{{{{ {{'gateway': gs_default_gateway | trim, 'sim': gs_sim_interface, 'family': gs_family, 'edge': gs_edge}} | to_json }}}}"
+        content: "{{{{ {{'gateway': gs_default_gateway | trim, 'sim': gs_sim_interface, 'family': gs_family, 'pkg': gs_pkg, 'edge': gs_edge}} | to_json }}}}"
       delegate_to: localhost
 """)
                 r = subprocess.run(["ansible-playbook", "-i", str(work / "inv.ini"), "-e", f"@{work / 'vars.json'}", str(work / "play.yml")],
@@ -251,6 +251,8 @@ class RoleFacts(unittest.TestCase):
                     else:
                         host = v["slice_hosts"][g]
                         self.assertEqual((facts["gateway"], facts["sim"], facts["family"]), (host["gateway"], "eth0", host["os_family"]))
+                    pkg = {"alpine": "apk", "rocky": "dnf", "windows": "none"}.get(facts["family"], "apt")
+                    self.assertEqual(facts["pkg"], pkg, g)
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible is not installed")
