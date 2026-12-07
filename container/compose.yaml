@@ -19,6 +19,9 @@ services:
         - NO_PROXY=${NO_PROXY:-}
     image: grayspace:local
     restart: unless-stopped
+    # Stopping interrupts running jobs, which then save their Terraform state (docs/install.md,
+    # Operate it); Docker's default 10 seconds would kill them first
+    stop_grace_period: 60s
     ports:
       - "${GRAYSPACE_PORT:-8080}:80"
     volumes:

@@ -14,6 +14,11 @@ SRC=/opt/grayspace
 DATA=/data
 ENV_FILE=/config/environment
 
+# PID 1 ignores signals it doesn't trap: a stop that comes while the container is still starting
+# ends it here (once the services run, stop() below takes over). Bash runs a trap only between
+# commands, so a long step runs in the background with a wait the trap interrupts
+trap 'echo "grayspace: stopped while starting" >&2; exit 143' TERM INT
+
 if [ ! -f "$ENV_FILE" ]; then
     if [ "${GRAYSPACE_ALLOW_UNCONFIGURED:-}" = "1" ]; then
         # For the image's startup test (CI): nginx and the control plane with no site settings. Its
@@ -66,7 +71,10 @@ if [ "$found" -ne 1 ]; then
         ADOPT=1
         echo "grayspace: $WORK has Terraform state and there are no deployments; adopting it as the default deployment" >&2
     fi
-    "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK"
+    # In the background, so that a stop during a long sync isn't held until it finishes (bash runs
+    # a trap only between commands, and wait is one it can interrupt)
+    "$SRC/scripts/sync-worktree.sh" "$SRC" "$WORK" &
+    wait $!
     # task runs .venv/bin/python and sources .environment, both from the tree's root.
     ln -sfn /opt/venv-ops "$WORK/.venv"
 fi
@@ -124,9 +132,34 @@ if [ -n "$ADOPT" ]; then
 fi
 
 nginx -g 'daemon off;' &
+NGINX=$!
 # The image's code; each deployment's worker gets its work tree's paths (control/worker_env.py)
 cd "$SRC/grayspace-web/backend"
-/opt/venv-web/bin/python -m uvicorn control.main:app --host 127.0.0.1 --port 8000 &
+# Open requests (a streamed job log) hold up a graceful shutdown, and with it the workers' stop:
+# give them 10 seconds
+/opt/venv-web/bin/python -m uvicorn control.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 10 &
+CONTROL=$!
+
+# docker stop and Kubernetes send SIGTERM, which PID 1 ignores unless it traps it. Stop the control
+# plane first: it stops each deployment's worker, which interrupts a running Terraform or Ansible
+# job (services/slices/runner.py). Then nginx, at once: with the control plane gone it has nothing
+# to finish, and a graceful quit would wait for a request that is still arriving.
+stop() {
+    trap '' TERM INT
+    echo "grayspace: stopping" >&2
+    local status=0
+    kill -TERM "$CONTROL" 2>/dev/null || true
+    wait "$CONTROL" 2>/dev/null || status=$?
+    kill -TERM "$NGINX" 2>/dev/null || true
+    wait "$NGINX" 2>/dev/null || true
+    # The control plane's status: 0 when it stopped cleanly
+    if [ "$status" -ne 0 ]; then
+        echo "grayspace: the control plane exited with status $status while stopping" >&2
+    fi
+    exit "$status"
+}
+trap stop TERM INT
+
 # Whichever stops first stops the container, so the restart policy brings both back.
 wait -n
 exit 1

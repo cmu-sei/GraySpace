@@ -68,6 +68,64 @@ class Run(unittest.TestCase):
             else:
                 self.fail("the child kept running after the job was cancelled")
 
+    def test_a_stopping_backend_gives_the_command_the_shutdown_grace(self):
+        # The control plane kills a stopping worker after its limit (control/supervisor.py), so a
+        # command that doesn't stop on SIGINT is killed within SHUTDOWN_GRACE_SECONDS, not 60
+        script = ("import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); "
+                  "print('started', flush=True); time.sleep(600)")
+
+        async def scenario():
+            task = asyncio.create_task(self.ctx.run([sys.executable, "-c", script], Path.cwd(), env=dict(os.environ)))
+            for _ in range(100):
+                if "started" in store.job_log("j1").read_text().splitlines():
+                    break
+                await asyncio.sleep(0.1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        started = time.monotonic()
+        with patch.object(runner, "SHUTDOWN_GRACE_SECONDS", 0.5), patch.object(runner.runner, "stopping", True):
+            asyncio.run(scenario())
+        self.assertLess(time.monotonic() - started, 15)
+
+    def test_stopping_during_a_cancel_request_still_lets_the_command_stop_gracefully(self):
+        # A user's cancel is interrupting a command that takes a moment to stop on SIGINT (Terraform
+        # saving its state) when the backend stops: the command still ends through its SIGINT
+        # handler, not a kill, and the cancellation reaches the job (the runner's task ends)
+        with tempfile.TemporaryDirectory() as d:
+            done = Path(d, "stopped")
+            script = (f"import signal, sys, time\n"
+                      f"def stop(*_):\n    print('Interrupt received', flush=True); time.sleep(1.5)\n"
+                      f"    open('{done}', 'w').write('saved'); sys.exit(1)\n"
+                      f"signal.signal(signal.SIGINT, stop)\n"
+                      f"print('started', flush=True); time.sleep(600)\n")
+
+            async def scenario():
+                task = asyncio.create_task(self.ctx.run([sys.executable, "-c", script], Path.cwd(), env=dict(os.environ), check=False))
+                def printed(line):  # the command's output, not the log's copy of the script
+                    return line in store.job_log("j1").read_text().splitlines()
+                for _ in range(100):
+                    if printed("started"):
+                        break
+                    await asyncio.sleep(0.1)
+                with store.update_job("j1") as j:
+                    j.cancel_requested = True
+                for _ in range(100):
+                    if printed("Interrupt received"):
+                        break
+                    await asyncio.sleep(0.1)
+                self.assertTrue(printed("Interrupt received"))
+                task.cancel()  # the backend stopping (Runner.stop)
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 15)
+
+            started = time.monotonic()
+            with patch.object(runner, "CANCEL_POLL_SECONDS", 0.2), patch.object(runner.runner, "stopping", True):
+                asyncio.run(scenario())
+            self.assertLess(time.monotonic() - started, 15)
+            self.assertEqual(done.read_text(), "saved")  # it finished its SIGINT handler, not SIGKILLed
+
     def test_a_cancel_request_interrupts_the_running_command(self):
         # POST /jobs/{id}/cancel only sets cancel_requested; a Terraform that is hanging (a refresh
         # waiting on a locked guest) must still stop, gracefully, without waiting for it to finish
