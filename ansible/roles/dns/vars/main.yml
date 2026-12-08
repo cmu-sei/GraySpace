@@ -1,0 +1,15 @@
+---
+# Where BIND keeps its configuration, by package manager (grayspace-host's gs_pkg): Debian and
+# Ubuntu split named.conf into named.conf.options and .local under /etc/bind; Rocky has one
+# /etc/named.conf, which the role writes whole, and its zones in /var/named (named_zone_t)
+dns_bind:
+  apt:
+    options: /etc/bind/named.conf.options
+    zones: /etc/bind/named.conf.local
+    zone_dir: /etc/bind
+    directory: /var/cache/bind
+  dnf:
+    options: /etc/named.conf
+    zones: /etc/named/grayspace.conf
+    zone_dir: /var/named
+    directory: /var/named

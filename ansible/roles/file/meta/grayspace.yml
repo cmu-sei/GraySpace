@@ -1,5 +1,5 @@
 description: A Samba file share
-os_families: [ubuntu, debian]
+os_families: [ubuntu, debian, rocky]
 variables:
   share_name:
     description: Name of the share

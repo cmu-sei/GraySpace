@@ -1,12 +1,14 @@
 # An office on GraySpace's other Linux images: a Debian 13 domain controller (a VM, for Samba's
-# sysvol) with the site's DNS, and Debian 13 containers for files, mail and a published web server.
+# sysvol) with the site's DNS, Debian 13 containers for files, mail and a published web server, and
+# Rocky Linux 10 for an intranet web server (a VM, SELinux enforcing; Proxmox's nodes need AVX2)
+# and an archive share (a container).
 #
 #   task slice:up SLICE=examples/slices/mixed-distros.yaml
 apiVersion: grayspace/v1
 kind: Slice
 slug: mixed-distros
 prefix: md
-description: An office on Debian 13 hosts, with a directory, files, mail and a web site
+description: An office on Debian 13 and Rocky Linux 10 hosts, with a directory, files, mail and web sites
 sites:
   - name: office
     attach: { isp: Lumen, location: Chicago }
@@ -31,6 +33,14 @@ hosts:
     image: grayspace-debian-lxc
     roles: [web]
     publish: true
+  - name: intranet
+    segment: md-lan
+    image: grayspace-rocky-vm
+    roles: [web]
+  - name: archive
+    segment: md-lan
+    image: grayspace-rocky-lxc
+    roles: [file]
 dns:
   domains:
     - { domain: tidewater-supply.com, hosting_server: dns-ovh }

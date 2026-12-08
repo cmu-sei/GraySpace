@@ -41,6 +41,8 @@ packer/ubuntu-lxc/output/
 packer/ubuntu-vm/output/
 packer/debian-lxc/output/
 packer/debian-vm/output/
+packer/rocky-lxc/output/
+packer/rocky-vm/output/
 packer/ubuntu-vm/packer_cache/
 __pycache__/
 .devcontainer/ssh/*

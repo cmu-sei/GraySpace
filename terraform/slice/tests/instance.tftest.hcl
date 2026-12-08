@@ -68,6 +68,14 @@ run "plan" {
   }
 
   assert {
+    condition = alltrue([
+      for k, v in proxmox_virtual_environment_vm.vm :
+      v.cpu[0].type == (var.vm_hosts[k].os_family == "rocky" ? "x86-64-v3" : "x86-64-v2-AES")
+    ])
+    error_message = "Rocky VMs get an x86-64-v3 CPU (Rocky 10 won't boot on v2), others x86-64-v2-AES"
+  }
+
+  assert {
     condition     = length(proxmox_virtual_environment_container.edge) + length(proxmox_virtual_environment_container.lxc) + length(proxmox_virtual_environment_container.oci) + length(proxmox_virtual_environment_vm.vm) == length(var.edges) + length(var.lxc_hosts) + length(var.oci_hosts) + length(var.vm_hosts)
     error_message = "One guest per edge and host"
   }

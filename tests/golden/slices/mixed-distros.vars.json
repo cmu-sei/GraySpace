@@ -42,6 +42,24 @@
     }
   },
   "slice_hosts": {
+    "md-archive": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.15",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "archive",
+      "os_family": "rocky",
+      "prefixlen": 24,
+      "public_ip": null,
+      "resolver": "192.168.0.10",
+      "roles": [
+        "file"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    },
     "md-dc": {
       "certificate": null,
       "gateway": "192.168.0.1",
@@ -74,6 +92,24 @@
       "resolver": "192.168.0.10",
       "roles": [
         "file"
+      ],
+      "segment": "md-lan",
+      "sim_interface": "eth0",
+      "site": "office"
+    },
+    "md-intranet": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.14",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "intranet",
+      "os_family": "rocky",
+      "prefixlen": 24,
+      "public_ip": null,
+      "resolver": "192.168.0.10",
+      "roles": [
+        "web"
       ],
       "segment": "md-lan",
       "sim_interface": "eth0",
@@ -161,6 +197,16 @@
         "hostname": "md-www",
         "ip": "192.168.0.13",
         "name": "www"
+      },
+      {
+        "hostname": "md-intranet",
+        "ip": "192.168.0.14",
+        "name": "intranet"
+      },
+      {
+        "hostname": "md-archive",
+        "ip": "192.168.0.15",
+        "name": "archive"
       }
     ]
   }

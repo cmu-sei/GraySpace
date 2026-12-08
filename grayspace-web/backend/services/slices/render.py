@@ -22,7 +22,8 @@ from models.instances import Allocation, HostAllocation, SiteAllocation
 from services.slices.catalog import EDGE_IMAGE
 from services.slices.plan import EDGE_SIZE
 
-LXC_OS_TYPES = {"ubuntu": "ubuntu", "debian": "debian", "alpine": "alpine"}
+# Proxmox ostypes (pve-container Setup): Rocky is set up as centos
+LXC_OS_TYPES = {"ubuntu": "ubuntu", "debian": "debian", "alpine": "alpine", "rocky": "centos"}
 TLS_CERT = "/tmp/grayspace-tls.crt"
 TLS_KEY = "/tmp/grayspace-tls.key"
 

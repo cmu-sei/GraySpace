@@ -162,6 +162,10 @@ permissions. The guests' IP filter follows their DHCP leases. Only admins see an
 deployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where
 `ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a
 management rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).
+Since 1.31 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace-rocky-lxc` and `grayspace-rocky-vm`
+images), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has
+no domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13
+images (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -194,7 +198,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.30.0",
+        version="1.31.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )
