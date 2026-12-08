@@ -20,6 +20,15 @@ class BasePath(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 base_path.normalize(value)
 
+    def test_grayspaces_own_paths_are_refused(self):
+        # The rewrite would strip them from the un-prefixed requests that still reach the container
+        for value in ("/api", "/deployments/x", "/ws", "/WS", "/control", "/static", "/health", "/index.html", "/novnc.js"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "GraySpace's own paths"):
+                base_path.normalize(value)
+        for value in ("/apis", "/grayspace/api", "/healthy"):
+            with self.subTest(value=value):
+                self.assertEqual(base_path.normalize(value), value)
+
     def test_both_settings_normalize_it(self):
         # The control plane's and the workers' (which inherit it)
         for cls in (ControlSettings, Settings):

@@ -143,6 +143,8 @@ if [ -n "$BASE_PATH" ]; then
     cat > /etc/nginx/grayspace/base-path.conf <<EOF
 # Written by the container entrypoint from GRAYSPACE_BASE_PATH on every start
 location = $BASE_PATH { return 301 $BASE_PATH/\$is_args\$args; }
+# The slash redirects nginx makes itself for these would be built from the stripped path: make them here
+rewrite ^$pattern/(api|deployments|static|ws/console|ws/desktop)\$ $BASE_PATH/\$1/ permanent;
 rewrite ^$pattern(/.*)\$ \$1 last;
 sub_filter '<base href="/">' '<base href="$BASE_PATH/">';
 EOF

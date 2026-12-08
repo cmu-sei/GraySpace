@@ -103,7 +103,7 @@ def _view(record: Dict, base: Optional[BaseSummary], rest: Optional[DeploymentSu
         placement, proxmox = platform.placement_for_host(env.get("TF_VAR_proxmox_host_addr")), _from_env(env)
     return dict(
         id=record["id"], name=record.get("name") or record["id"], description=record.get("description", ""), kind=record["kind"],
-        default=registry.default_id() == record["id"], created=record.get("created", ""), url=f"/deployments/{record['id']}",
+        default=registry.default_id() == record["id"], created=record.get("created", ""), url=f"{settings.base_path}/deployments/{record['id']}",
         placement=placement, proxmox=proxmox, options=record.get("options") or {},
         secrets=secret_names(secret.get("credentials"), secret.get("router_password")),
         worker=supervisor.status(record["id"]), base=base, summary=rest, owner=record.get("owner"),

@@ -523,6 +523,13 @@ class UnderABasePath(Keycloak):
         query = parse_qs(urlparse(r.json()["end_session_url"]).query)
         self.assertEqual(query["post_logout_redirect_uri"], [f"{UI}/grayspace/signin?signed_out=1"])
 
+    def test_a_deployments_url_is_under_the_base_path(self):
+        # GHOSTS and other clients take it as the deployment's address
+        registry.create(CreateDeployment(id="abc"), owner="alice")
+        listed = self.client.get("/grayspace/api/v1/deployments", headers=AUTH).json()
+        self.assertEqual({d["id"]: d["url"] for d in listed}["abc"], "/grayspace/deployments/abc")
+        self.assertEqual(self.client.get("/grayspace/api/v1/deployments/abc", headers=AUTH).json()["url"], "/grayspace/deployments/abc")
+
     def test_swagger_is_under_the_base_path(self):
         docs = self.client.get("/grayspace/control/docs").text
         self.assertIn("'/grayspace/control/openapi.json'", docs)
@@ -557,6 +564,17 @@ class KeycloakOff(Base):
                     patch.object(settings, "oidc_authority", authority), patch.object(settings, "public_url", public):
                 with self.assertRaisesRegex(RuntimeError, "GRAYSPACE_OIDC_AUTHORITY"):
                     main.check_sign_in()
+
+    def test_a_public_address_outside_the_base_path_doesnt_start(self):
+        # Keycloak would return the browser where the flow's cookies (under the base path) aren't sent
+        for public, base in ((f"{UI}/grayspace", ""), (f"{UI}/other", "/grayspace"), (f"{UI}/grayspace/x", "/grayspace")):
+            with self.subTest(public=public, base=base), patch.object(settings, "public_url", public), \
+                    patch.object(settings, "base_path", base), self.assertRaisesRegex(RuntimeError, "GRAYSPACE_BASE_PATH"):
+                main.check_sign_in()
+        for public, base in ((UI, ""), (f"{UI}/", ""), (UI, "/grayspace"), (f"{UI}/grayspace/", "/grayspace"), (None, "/grayspace")):
+            with self.subTest(public=public, base=base), patch.object(settings, "public_url", public), \
+                    patch.object(settings, "base_path", base):
+                main.check_sign_in()
 
     def test_an_older_environment_listing_oidc_still_starts_with_local(self):
         with patch.object(settings, "auth_providers", "local,oidc"), patch.object(settings, "oidc_authority", None), \
