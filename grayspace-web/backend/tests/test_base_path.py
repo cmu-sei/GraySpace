@@ -21,10 +21,13 @@ class BasePath(unittest.TestCase):
                 base_path.normalize(value)
 
     def test_both_settings_normalize_it(self):
-        self.assertEqual(ControlSettings(GRAYSPACE_BASE_PATH="grayspace/").base_path, "/grayspace")
-        self.assertEqual(ControlSettings().base_path, "")
-        with self.assertRaises(ValueError):
-            ControlSettings(GRAYSPACE_BASE_PATH="/a b")
+        # The control plane's and the workers' (which inherit it)
+        for cls in (ControlSettings, Settings):
+            with self.subTest(cls.__name__):
+                self.assertEqual(cls(GRAYSPACE_BASE_PATH="grayspace/").base_path, "/grayspace")
+                self.assertEqual(cls(GRAYSPACE_BASE_PATH="").base_path, "")
+                with self.assertRaises(ValueError):
+                    cls(GRAYSPACE_BASE_PATH="/a b")
 
     def test_the_public_address_gets_the_base_path_when_it_names_only_the_origin(self):
         for public, base, expected in (("https://example.test", "/grayspace", "https://example.test/grayspace"),
@@ -34,9 +37,6 @@ class BasePath(unittest.TestCase):
                                        (None, "/grayspace", None)):
             with self.subTest(public=public, base=base):
                 self.assertEqual(ControlSettings(GRAYSPACE_PUBLIC_URL=public, GRAYSPACE_BASE_PATH=base).public_address, expected)
-
-    def test_the_workers_settings_have_it_too(self):
-        self.assertEqual(Settings.model_fields["base_path"].validation_alias, "GRAYSPACE_BASE_PATH")
 
 
 if __name__ == "__main__":
