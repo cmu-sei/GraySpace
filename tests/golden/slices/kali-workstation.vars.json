@@ -1,0 +1,61 @@
+{
+  "slice_ca_bundle": "/data/instances/red/ca-bundle.pem",
+  "slice_domains": [],
+  "slice_edges": {
+    "red-base-edge": {
+      "bgp": null,
+      "mgmt_interface": "eth2",
+      "published": [],
+      "resolver": "118.221.112.10",
+      "routed": false,
+      "segments": [
+        {
+          "cidr": "192.168.0.0/24",
+          "gateway": "192.168.0.1",
+          "interface": "eth1",
+          "name": "red-lan"
+        }
+      ],
+      "site": "base",
+      "wans": [
+        {
+          "gateway": "195.161.64.1",
+          "interface": "eth0",
+          "ip": "195.161.64.2",
+          "prefixlen": 24,
+          "router": "mts-vla"
+        }
+      ]
+    }
+  },
+  "slice_hosts": {
+    "red-kali": {
+      "certificate": null,
+      "gateway": "192.168.0.1",
+      "ip": "192.168.0.10",
+      "labels": {},
+      "mgmt_interface": "eth1",
+      "name": "kali",
+      "os_family": "kali",
+      "prefixlen": 24,
+      "public_ip": null,
+      "resolver": "118.221.112.10",
+      "roles": [],
+      "segment": "red-lan",
+      "sim_interface": "eth0",
+      "site": "base"
+    }
+  },
+  "slice_instance": "red",
+  "slice_mgmt_routes": [],
+  "slice_role_vars": {},
+  "slice_site_hosts": {
+    "base": [
+      {
+        "hostname": "red-kali",
+        "ip": "192.168.0.10",
+        "name": "kali"
+      }
+    ]
+  }
+}

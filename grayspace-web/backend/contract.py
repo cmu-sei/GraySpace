@@ -164,6 +164,8 @@ Since 1.30 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace
 images), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has
 no domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13
 images (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.
+Since 1.31 an image's `os_family` may be `kali`: the `grayspace-kali-desktop` image (feature `desktop`), a Kali
+workstation with its command line tools, Burp Suite and Wireshark, which the `ghosts-client` role supports.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -196,7 +198,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.30.0",
+        version="1.31.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

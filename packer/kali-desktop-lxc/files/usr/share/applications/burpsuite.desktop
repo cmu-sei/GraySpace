@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Burp Suite
+Comment=Web application security testing (Community Edition)
+Exec=burpsuite
+Icon=applications-internet
+Terminal=false
+Categories=Network;Security;

@@ -46,6 +46,7 @@ The examples in `examples/slices/`:
 | `routed-campus.yaml` | A routed site with a public /24, dual-homed to Lumen and Arelion over eBGP |
 | `windows-office.yaml` | A mail server, a Samba AD domain controller and file server, and a Windows GHOSTS client (needs a local Windows image) |
 | `residential-customer.yaml` | A household behind a home router on Comcast, with a desktop in the browser (`grayspace-desktop`) |
+| `kali-workstation.yaml` | A red team's Kali desktop behind a home router on MTS (`grayspace-kali-desktop`) |
 | `mixed-distros.yaml` | An office on Debian 13 and Rocky Linux 10: a domain controller VM with the site's DNS, file, mail and web containers, an intranet web server VM (SELinux enforcing) and an archive share |
 
 ## Placement
@@ -228,13 +229,22 @@ start, so configure keeps management's lease from setting the default route and 
 dispatcher script and `dns=none`. Both images are built in a Rocky VM (`packer/qemu-builder/`), not
 with Docker: Rocky's binaries don't run on a build machine without AVX2.
 
+`grayspace-kali-desktop` (`packer/kali-desktop-lxc/`) is an attacker workstation: Kali's container
+image (the last release, by digest) with systemd, sshd and ifupdown, Kali's command line tools
+(`kali-linux-headless`, without its recommends: Metasploit, nmap, Hydra, John, sqlmap, Impacket,
+NetExec and the rest), Burp Suite and Wireshark, on the same desktop as `grayspace-desktop` (its
+files, with Kali's Firefox ESR) and with the same credential. Its OS family is `kali`, which only
+`ghosts-client` supports: the server roles stay off it. Proxmox sets it up as a Debian container.
+The tools' services (PostgreSQL for Metasploit, INetSim) are off until the user starts them. The
+image is large (about 6.5 GB installed): it asks for a 24 GB disk and 4 GB of memory.
+
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
 the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
 
 | Role | OS families | Does |
 |---|---|---|
 | `web` | ubuntu, debian, rocky | nginx with a placeholder page; HTTPS when the host has a certificate |
-| `ghosts-client` | ubuntu, debian, rocky, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
+| `ghosts-client` | ubuntu, debian, rocky, kali, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
 | `mail` | ubuntu, debian, rocky | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
 | `dns` | ubuntu, debian, rocky | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
 | `file` | ubuntu, debian, rocky | A Samba share |

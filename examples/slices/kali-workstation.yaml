@@ -1,0 +1,18 @@
+# A red team's workstation on an MTS connection: a home router (NAT) and a Kali desktop in the
+# browser. The desktop (grayspace-kali-desktop, packer/kali-desktop-lxc) has Kali's command line
+# tools (kali-linux-headless: Metasploit, nmap, Hydra, John, sqlmap, Impacket and the rest), Burp
+# Suite, Wireshark, Firefox ESR and a terminal; open it with Desktop on the host in the Enclaves page.
+apiVersion: grayspace/v1
+kind: Slice
+slug: kali-workstation
+prefix: red
+description: A Kali desktop for a red team, behind a home router on MTS
+sites:
+  - name: base
+    attach: { isp: MTS }
+    segments:
+      - name: red-lan
+hosts:
+  - name: kali
+    segment: red-lan
+    image: grayspace-kali-desktop

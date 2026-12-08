@@ -132,6 +132,13 @@ tasks:
       - packer init .
       - packer build -force .
 
+  image:build:kali-desktop:
+    desc: Build the GraySpace Kali desktop LXC template with Packer and Docker (packer/kali-desktop-lxc; publish it at images/images.csv's grayspace-kali-desktop URL). Needs about 15 GB free for Docker
+    dir: packer/kali-desktop-lxc
+    cmds:
+      - packer init .
+      - packer build -force .
+
   image:build:ubuntu-lxc:
     desc: Build the GraySpace Ubuntu LXC template with Packer and Docker (packer/ubuntu-lxc; publish it at images/images.csv's grayspace-ubuntu-lxc URL)
     dir: packer/ubuntu-lxc

@@ -1,5 +1,5 @@
 """packer validate on the Windows slice template (packer/windows/) and the GraySpace images
-(packer/alpine-lxc/, packer/desktop-lxc/, and the enclave host images, one HostImage each), and
+(packer/alpine-lxc/, packer/desktop-lxc/, packer/kali-desktop-lxc/, and the enclave host images, one HostImage each), and
 that each host image has its roles' packages."""
 
 import re
@@ -21,6 +21,7 @@ DEBIAN_LXC = ROOT / "packer" / "debian-lxc"
 DEBIAN_VM = ROOT / "packer" / "debian-vm"
 ROCKY_LXC = ROOT / "packer" / "rocky-lxc"
 ROCKY_VM = ROOT / "packer" / "rocky-vm"
+KALI_DESKTOP = ROOT / "packer" / "kali-desktop-lxc"
 
 
 def packer_init(test: unittest.TestCase, directory: Path):
@@ -106,6 +107,44 @@ class DesktopImage(unittest.TestCase):
         icons = [line.split()[0] for line in re.search(r"<<'EOF'\n(.*?)\nEOF", provision, re.S).group(1).splitlines()]
         launchers = re.findall(r"launcher_item_app = /usr/share/applications/(\S+)\.desktop", tint2)
         self.assertEqual(launchers, icons)
+
+
+def desktop_icons(directory: Path) -> list:
+    """The desktop icons a desktop build's provision.sh writes, by launcher name."""
+    provision = (directory / "scripts" / "provision.sh").read_text()
+    return [line.split()[0] for line in re.search(r"<<'EOF'\n(.*?)\nEOF", provision, re.S).group(1).splitlines()]
+
+
+class KaliDesktopImage(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
+    def test_validate(self):
+        packer_init(self, KALI_DESKTOP)
+        result = subprocess.run(["packer", "validate", "."], cwd=KALI_DESKTOP, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
+    def test_fmt(self):
+        result = subprocess.run(["packer", "fmt", "-check", "."], cwd=KALI_DESKTOP, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_the_catalog_url_names_the_build(self):
+        version = variable_default((KALI_DESKTOP / "kali-desktop-lxc.pkr.hcl").read_text(), "image_version")
+        url = catalog_url("grayspace-kali-desktop")
+        self.assertTrue(url.endswith(f"/grayspace-kali-desktop-{version}.tar.zst"), url)
+
+    def test_the_base_image_is_pinned(self):
+        """A Kali release's image is replaced in place: only its digest names one build."""
+        base = variable_default((KALI_DESKTOP / "kali-desktop-lxc.pkr.hcl").read_text(), "base_image")
+        self.assertRegex(base, r"^kalilinux/kali-last-release@sha256:[0-9a-f]{64}$")
+
+    def test_the_desktops_launchers_come_first(self):
+        """It installs the GraySpace desktop's files, with Firefox ESR for Firefox: the panel's
+        launchers (rewritten so) are its first desktop icons, then the Kali tools'."""
+        tint2 = (DESKTOP / "files" / "etc" / "skel" / ".config" / "tint2" / "tint2rc").read_text()
+        launchers = re.findall(r"launcher_item_app = /usr/share/applications/(\S+)\.desktop", tint2)
+        icons = desktop_icons(KALI_DESKTOP)
+        self.assertEqual(icons[:len(launchers)], ["firefox-esr" if name == "firefox" else name for name in launchers])
+        self.assertIn("firefox-esr.desktop", (KALI_DESKTOP / "scripts" / "provision.sh").read_text())
 
 
 def role_packages(image_type: str, os_family: str | None = None) -> dict:
@@ -214,7 +253,7 @@ class DockerBuilds(unittest.TestCase):
     def test_the_provisioners_set_a_umask(self):
         """Packer's Docker provisioner runs scripts with umask 0, which left world-writable files in
         the images (/etc/grayspace/image, the desktop's apt keyring)."""
-        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC):
+        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC, KALI_DESKTOP):
             with self.subTest(image=directory.name):
                 self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
 
