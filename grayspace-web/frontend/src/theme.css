@@ -245,6 +245,38 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 
 /* Admin */
 .gs-subtabs { height: 32px; border-bottom: 1px solid var(--gs-line); margin-bottom: 12px; }
+/* Admin > Images & roles: the OS releases on the left, the selected one's images on the right */
+.gs-catalog-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--gs-line); margin-bottom: 12px; }
+.gs-catalog-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--gs-muted); padding: 6px 12px; font: inherit; cursor: pointer; }
+.gs-catalog-tabs button:hover { color: var(--gs-text); }
+.gs-catalog-tabs button.on { color: #fff; border-bottom-color: var(--gs-accent); }
+.gs-catalog-tabs .gs-input { margin-bottom: 4px; }
+.gs-catalog { display: grid; grid-template-columns: 280px 1fr; gap: var(--gs-pad); align-items: start; }
+.gs-release-list { padding: 4px; }
+.gs-release-group { color: var(--gs-faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 3px; }
+.gs-release { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.gs-release:hover { background: var(--gs-panel2); }
+.gs-release.on { background: var(--gs-selected); }
+.gs-release:focus-visible { outline: 1px solid var(--gs-accent); }
+.gs-os-logo { width: 24px; height: 24px; flex: none; border-radius: 5px; display: grid; place-items: center; background: #3a4552; color: #fff; font-style: normal; font-weight: 700; font-size: 10px; }
+.gs-os-logo svg { width: 16px; height: 16px; fill: #fff; }
+/* The Kali dragon is a thin line drawing: drawn larger to read at this size */
+.gs-os-logo.kali svg { width: 21px; height: 21px; }
+.gs-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.gs-tags .gs-pill:not(.gs-type) { color: var(--gs-text); background: var(--gs-panel2); }
+.gs-tags .gs-pill .gs-faint { font-size: 10px; }
+.gs-pill.gs-type.lxc { color: #7cc4ff; border-color: #29506f; background: rgb(78 161 255 / 0.08); }
+.gs-pill.gs-type.vm { color: #c6a6ff; border-color: #4b3a72; background: rgb(163 113 247 / 0.08); }
+.gs-pill.gs-type.oci { color: #9fdcae; border-color: #2c5a39; background: rgb(63 185 80 / 0.08); }
+.gs-image-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.gs-image-card { border: 1px solid var(--gs-line); border-radius: 6px; padding: 10px; background: var(--gs-panel2); }
+.gs-image-card .gs-kv { gap: 2px 12px; margin: 0; padding: 0; background: none; border: 0; font-size: 11px; }
+.gs-faint { color: var(--gs-faint); }
+.gs-sm { font-size: 11px; }
+.gs-req { color: var(--gs-warn); }
+.gs-vars { font-family: var(--gs-mono); font-size: 11px; color: var(--gs-muted); }
+.gs-vars .required { color: var(--gs-text); }
+.gs-vars .required::after { content: '*'; color: var(--gs-warn); }
 .gs-otp { font-size: 18px; letter-spacing: 0.05em; background: #0b0f14; border: 1px solid var(--gs-line); border-radius: 6px; padding: 12px; text-align: center; }
 
 /* Leaflet's popups, tooltips and controls on the dark theme. Scoped to .gs-app: leaflet.css is bundled after this file */

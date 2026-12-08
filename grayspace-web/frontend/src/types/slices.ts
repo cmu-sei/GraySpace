@@ -252,6 +252,8 @@ export interface CatalogImage {
   name: string;
   type: 'lxc' | 'vm' | 'oci';
   os_family: string;
+  /** The OS release (contract 1.33), e.g. 24.04; none for application containers */
+  os_version?: string | null;
   source: string;
   cores: number;
   memory: number;

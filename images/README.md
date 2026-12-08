@@ -10,12 +10,13 @@ the base versions under `bases/`, which keep their own `os_images.csv` for the c
 |---|---|
 | `name` | What a slice's `image:` names |
 | `type` | `lxc`, `oci` or `vm` |
-| `os_family` | `alpine`, `ubuntu`, `debian`, `windows`, or `oci` for application containers. Roles declare the families they support |
+| `os_family` | `alpine`, `ubuntu`, `debian`, `rocky`, `kali`, `windows`, or `oci` for application containers. Roles declare the families they support |
 | `source` | A download URL (LXC template or VM disk image), an OCI reference, `template:<vmid>` for a Proxmox VM template to clone, or `volume:<storage>:<path>` for a template already on the node |
 | `cores`, `memory`, `disk` | The default size (MiB, GiB) of a host made from the image |
 | `features` | `;`-separated. `tls-kestrel`: an ASP.NET Core image that serves a slice certificate through Kestrel |
-| `description` | Free text |
+| `description` | What the image adds: its tools and settings. Not its OS release (`os_version`) or the roles it supports (each role's `meta/grayspace.yml` says which images it runs on), which the admin page shows from those |
 | `entrypoint` | OCI images: the image's command, which GraySpace wraps to install a certificate before starting it |
+| `os_version` | The OS release, e.g. `24.04`; empty for application containers |
 
 `grayspace-alpine` is the GraySpace Alpine image (`packer/alpine-lxc/`, `task image:build`): the
 image of the base's routers, core DNS and CAs, which read its URL from this file, and of every
