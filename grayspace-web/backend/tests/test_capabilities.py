@@ -47,6 +47,10 @@ class GetCapabilities(Api):
         self.assertEqual({i["name"] for i in body["images"]}, {"grayspace-alpine", "grayspace-desktop", "grayspace-ubuntu-vm", "grayspace-ubuntu-lxc",
                                                                   "grayspace-debian-lxc", "grayspace-debian-vm",
                                                                   "grayspace-rocky-lxc", "grayspace-rocky-vm", "grayspace-kali-desktop", "ghosts-pandora"})
+        versions = {i["name"]: i["os_version"] for i in body["images"]}
+        self.assertEqual(versions["grayspace-ubuntu-lxc"], "24.04")
+        self.assertEqual(versions["grayspace-kali-desktop"], "2026.3")
+        self.assertIsNone(versions["ghosts-pandora"])
         self.assertEqual(len(body["dns"]["tlds"]), 16)
         self.assertIn("com", body["dns"]["tlds"])
         self.assertNotIn(".", body["dns"]["tlds"])
