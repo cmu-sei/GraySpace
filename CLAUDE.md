@@ -242,6 +242,14 @@ The multi-purpose VM for enclave hosts (`packer/ubuntu-vm/`, catalog image `gray
 - Roles install packages through `grayspace-host`'s `packages.yml` (`gs_packages`), which skips the install when dpkg (or rpm) has them all; roles name Debian packages, and dnf guests get the names in `grayspace-host`'s `vars/main.yml` (`gs_rpm_names`). How management DHCP is kept from adding a default route or resolver depends on the guest's network stack (`gs_net`: networkd, NetworkManager, ifupdown's dhclient, udhcpc; `mgmt_dhcp.yml`), outside the files Proxmox rewrites at every container start; `tests/test_packer.py` fails if a role's package is missing from `scripts/provision.sh`, so add a role's packages to both
 - Uploaded like the other `grayspace-*` images (`import` content). It replaced the stock `ubuntu-24.04-vm`: every shipped Linux image in `images/images.csv` is GraySpace's own (other images are a site's local ones). The packages test covers roles whose `image_types` allow `vm`
 
+### The GraySpace Debian Images
+
+The Debian 13 (trixie) pair for enclave hosts, built as the Ubuntu ones are: `packer/debian-lxc/` (catalog image `grayspace-debian-lxc`, from Proxmox's `debian-13-standard` template imported as `grayspace/pve-debian:13`, `task image:build:debian-lxc`) and `packer/debian-vm/` (`grayspace-debian-vm`, from Debian's genericcloud image, `task image:build:debian-vm` in `packer/qemu-builder/`). Same roles' packages and services off, the VM with the QEMU guest agent, samba-ad-dc masked and resolved without its stub listener.
+
+- Proxmox sets up Debian containers with ifupdown2 and dhclient and rewrites `/etc/network/interfaces` at every start; `grayspace-host` keeps management DHCP in check there with dhclient hooks (`mgmt_dhcp.yml`). The VM uses netplan and systemd-networkd, as Ubuntu's
+- Debian 13 has Dovecot 2.4: the `mail` role writes `mail_driver`/`mail_path`/`auth_allow_cleartext` for 2.4 and the 2.3 names otherwise
+- Unpublished until the `images-2026.12` release; bump `image_version` for every published build
+
 ### Proxmox Permissions
 
 Only guests made before the GraySpace image ran the hook script, which needed sudo for `pct exec` for non-root Proxmox users (`/etc/sudoers.d/pct-exec-perms`):

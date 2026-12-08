@@ -48,12 +48,29 @@
   changed_when: true
   notify: Restart Postfix
 
+# Dovecot 2.4 (Debian 13) renamed the settings 2.3 (Ubuntu 24.04) has, and refuses the old names
+- name: Read Dovecot's version
+  ansible.builtin.command:
+    cmd: dovecot --version
+  register: mail_dovecot_version
+  changed_when: false
+  check_mode: false
+
 - name: Store mail in Maildir for Dovecot
   ansible.builtin.copy:
     dest: /etc/dovecot/conf.d/99-grayspace.conf
     content: |
+      {% if mail_dovecot_version.stdout.split()[0] is version('2.4', '>=') %}
+      mail_driver = maildir
+      mail_path = %{home}/Maildir
+      # INBOX is the Maildir's root, where Postfix delivers (2.4 would make a .INBOX folder instead,
+      # and Debian's default is the mbox in /var/mail)
+      mail_inbox_path = %{home}/Maildir
+      auth_allow_cleartext = yes
+      {% else %}
       mail_location = maildir:~/Maildir
       disable_plaintext_auth = no
+      {% endif %}
       auth_mechanisms = plain login
     mode: "0644"
   notify: Restart Dovecot

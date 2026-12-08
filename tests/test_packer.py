@@ -17,6 +17,8 @@ ALPINE = ROOT / "packer" / "alpine-lxc"
 DESKTOP = ROOT / "packer" / "desktop-lxc"
 UBUNTU_LXC = ROOT / "packer" / "ubuntu-lxc"
 UBUNTU_VM = ROOT / "packer" / "ubuntu-vm"
+DEBIAN_LXC = ROOT / "packer" / "debian-lxc"
+DEBIAN_VM = ROOT / "packer" / "debian-vm"
 
 
 def packer_init(test: unittest.TestCase, directory: Path):
@@ -179,11 +181,19 @@ class UbuntuVmImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = UBUNTU_VM, "grayspace-ubuntu-vm", "qcow2", "vm"
 
 
+class DebianLxcImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = DEBIAN_LXC, "grayspace-debian-lxc", "tar.zst", "lxc"
+
+
+class DebianVmImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = DEBIAN_VM, "grayspace-debian-vm", "qcow2", "vm"
+
+
 class DockerBuilds(unittest.TestCase):
     def test_the_provisioners_set_a_umask(self):
         """Packer's Docker provisioner runs scripts with umask 0, which left world-writable files in
         the images (/etc/grayspace/image, the desktop's apt keyring)."""
-        for directory in (UBUNTU_LXC, DESKTOP):
+        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP):
             with self.subTest(image=directory.name):
                 self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
 
