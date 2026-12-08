@@ -112,7 +112,7 @@ class DesktopImage(unittest.TestCase):
 def desktop_icons(directory: Path) -> list:
     """The desktop icons a desktop build's provision.sh writes, by launcher name."""
     provision = (directory / "scripts" / "provision.sh").read_text()
-    return [line.split()[0] for line in re.search(r"<<'EOF'\n(.*?)\nEOF", provision, re.S).group(1).splitlines()]
+    return [line.split()[0] for line in re.search(r"done <<'EOF'\n(.*?)\nEOF", provision, re.S).group(1).splitlines()]
 
 
 class KaliDesktopImage(unittest.TestCase):

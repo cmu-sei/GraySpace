@@ -89,14 +89,14 @@ build {
     environment_vars = concat(local.proxy_env, ["IMAGE_VERSION=${var.image_version}"])
   }
 
-  # Docker leaves /.dockerenv in the export; zstd decompresses fastest, inside the create slot. At its
-  # highest level (a 128 MB window, which zstd decompresses without --long), since a GitHub release
-  # asset must be under 2 GiB: the build fails above that
+  # Docker leaves /.dockerenv in the export: strip-dockerenv.py drops it (tar --delete corrupted a
+  # large export) and checks every header on the way. zstd decompresses fastest, inside the create
+  # slot; at its highest level (a 128 MB window, which zstd decompresses without --long), since a
+  # GitHub release asset must be under 2 GiB: the build fails above that
   post-processor "shell-local" {
     inline = [
       "set -e",
-      "tar --delete -f '${local.output}.tar' .dockerenv",
-      "docker run --rm -i --network=${var.network} ${join(" ", [for e in local.proxy_env : "-e '${e}'"])} alpine:3.24 sh -c 'apk add -q zstd >/dev/null && zstd --ultra -22 -T0 -c' < '${local.output}.tar' > '${local.output}.tar.zst'",
+      "docker run --rm -i --network=${var.network} ${join(" ", [for e in local.proxy_env : "-e '${e}'"])} -v '${abspath("${path.root}/../scripts")}:/scripts:ro' alpine:3.24 sh -c 'set -o pipefail; apk add -q zstd python3 >/dev/null && python3 -I /scripts/strip-dockerenv.py | zstd --ultra -22 -T0 -c' < '${local.output}.tar' > '${local.output}.tar.zst'",
       "rm '${local.output}.tar'",
       "size=$(wc -c < '${local.output}.tar.zst'); echo \"$size bytes\"; if [ \"$size\" -ge 2147483648 ]; then echo 'Over GitHub release assets 2 GiB limit' >&2; exit 1; fi",
       "cd '${path.root}/output' && sha256sum 'grayspace-kali-desktop-${var.image_version}.tar.zst' > 'grayspace-kali-desktop-${var.image_version}.tar.zst.sha256'",
