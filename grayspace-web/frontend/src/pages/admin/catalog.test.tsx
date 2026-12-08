@@ -67,6 +67,11 @@ describe('the catalog releases', () => {
     ]);
     expect(releases[0].images.map((i) => i.type)).toEqual(['lxc', 'vm']);
   });
+
+  it("shows no version for a container pinned by digest", () => {
+    const [pinned] = releasesOf([image('app', 'oci', 'oci', null, { source: 'docker.io/org/app@sha256:abc123' })]);
+    expect(pinned.version).toBe('');
+  });
 });
 
 describe('Admin > Images & roles', () => {
@@ -95,7 +100,7 @@ describe('Admin > Images & roles', () => {
     fireEvent.click(screen.getByRole('option', { name: /Alpine 3\.24/ }));
     const alpine = screen.getByTestId('image grayspace-alpine');
     expect(within(alpine).getByText('—')).toBeInTheDocument();
-    expect(within(alpine).getByText('Routers, core services and enclave edges')).toBeInTheDocument();
+    expect(within(alpine).getByText('routers, core services and enclave edges')).toBeInTheDocument();
   });
 
   it('lists the roles with the images they run on and their required variables', async () => {
@@ -123,6 +128,22 @@ describe('Admin > Images & roles', () => {
     expect(screen.getByText('No images match.')).toBeInTheDocument();
   });
 
+  it('moves the selection with the arrow keys, and keeps it across the tabs', async () => {
+    app();
+    const ubuntu = await screen.findByRole('option', { name: /Ubuntu 24\.04/ });
+    expect(ubuntu).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('option', { name: /Debian 13/ })).toHaveAttribute('tabindex', '-1');
+    fireEvent.keyDown(ubuntu, { key: 'ArrowDown' });
+    const debian = screen.getByRole('option', { name: /Debian 13/ });
+    expect(debian).toHaveAttribute('aria-selected', 'true');
+    expect(debian).toHaveFocus();
+    fireEvent.keyDown(debian, { key: 'End' });
+    expect(screen.getByRole('option', { name: /Alpine 3\.24/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Roles' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Images' }));
+    expect(screen.getByRole('option', { name: /Alpine 3\.24/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it("leaves out a deployment's own images", async () => {
     app();
     await screen.findByRole('option', { name: /Ubuntu 24\.04/ });
@@ -134,6 +155,7 @@ describe('Admin > Images & roles', () => {
   it("shows the catalog's error", async () => {
     app(undefined, (url) => (url.endsWith('/api/v1/images') ? { status: 500, body: { detail: 'catalog unreadable' } } : undefined));
     expect(await screen.findByText(/catalog unreadable/)).toBeInTheDocument();
+    expect(screen.queryByText('No images match.')).not.toBeInTheDocument();
   });
 
   it("shows the deployment list's error rather than saying none is running", async () => {

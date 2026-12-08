@@ -253,7 +253,7 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-catalog-tabs .gs-input { margin-bottom: 4px; }
 .gs-catalog { display: grid; grid-template-columns: 280px 1fr; gap: var(--gs-pad); align-items: start; }
 .gs-release-list { padding: 4px; }
-.gs-release-group { color: var(--gs-faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 3px; }
+.gs-release-group { color: var(--gs-muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 8px 3px; }
 .gs-release { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
 .gs-release:hover { background: var(--gs-panel2); }
 .gs-release.on { background: var(--gs-selected); }
@@ -264,7 +264,7 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-os-logo.kali svg { width: 21px; height: 21px; }
 .gs-tags { display: flex; gap: 4px; flex-wrap: wrap; }
 .gs-tags .gs-pill:not(.gs-type) { color: var(--gs-text); background: var(--gs-panel2); }
-.gs-tags .gs-pill .gs-faint { font-size: 10px; }
+.gs-tags .gs-pill .gs-faint { font-size: 10px; color: var(--gs-muted); }
 .gs-pill.gs-type.lxc { color: #7cc4ff; border-color: #29506f; background: rgb(78 161 255 / 0.08); }
 .gs-pill.gs-type.vm { color: #c6a6ff; border-color: #4b3a72; background: rgb(163 113 247 / 0.08); }
 .gs-pill.gs-type.oci { color: #9fdcae; border-color: #2c5a39; background: rgb(63 185 80 / 0.08); }

@@ -8,7 +8,7 @@
  * variables it reads. Which roles an image takes comes from the roles' os_families and image_types,
  * not from the image's description.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { control } from '../../api/control';
 import { OsLogo, osLabel } from '../../components/OsLogo';
 import { useDeployments } from '../../shell/DeploymentsProvider';
@@ -44,12 +44,13 @@ const groupOf = (im: CatalogImage): Group => {
   return 'server';
 };
 
-// An application container's version is its tag: docker.io/x/y:latest is latest
+// An application container's version is its tag: docker.io/x/y:latest is latest. One pinned by
+// digest (x/y@sha256:...) has none to show
 const versionOf = (im: CatalogImage): string => {
   if (im.os_version) return im.os_version;
   if (im.type !== 'oci') return '';
-  const tag = im.source.split('/').pop()?.split(':')[1];
-  return tag ?? '';
+  const last = im.source.split('/').pop() ?? '';
+  return last.includes('@') ? '' : last.split(':')[1] ?? '';
 };
 
 const labelOf = (im: CatalogImage, group: Group): string => {
@@ -88,12 +89,12 @@ export const fits = (role: CatalogRole, im: CatalogImage): boolean =>
 
 const typeLabel = (t: string) => (t === 'vm' ? 'VM' : t.toUpperCase());
 
-// What the image adds: its description after "Title: ", as a list
-const includesOf = (im: CatalogImage): string => {
+// What the image adds and needs: its description after "Title: ", as a list. The text is kept as
+// written (kali-linux-headless is a package name)
+const detailsOf = (im: CatalogImage): string => {
   const d = im.description.trim();
   const i = d.indexOf(': ');
-  const list = (i < 0 ? d : d.slice(i + 2)).split(/;\s*/).filter(Boolean).join(', ');
-  return list.charAt(0).toUpperCase() + list.slice(1);
+  return (i < 0 ? d : d.slice(i + 2)).split(/;\s*/).filter(Boolean).join(', ');
 };
 
 const gib = (mib: number) => (mib >= 1024 ? `${+(mib / 1024).toFixed(1)}G` : `${mib}M`);
@@ -104,13 +105,13 @@ const Dash = () => <span className="gs-faint">—</span>;
 
 const ImageCard: React.FC<{ image: CatalogImage; roles: CatalogRole[] }> = ({ image, roles }) => {
   const takes = roles.filter((r) => fits(r, image));
-  const includes = includesOf(image);
+  const details = detailsOf(image);
   return (
     <div className="gs-image-card" data-testid={`image ${image.name}`}>
       <div className="gs-row" style={{ marginBottom: 6 }}><TypePill type={image.type} /><span className="gs-mono">{image.name}</span></div>
       <dl className="gs-kv">
         <dt>CPU · RAM · disk</dt><dd className="gs-mono">{image.cores}c · {gib(image.memory)} · {image.disk}G</dd>
-        {includes && <><dt>Includes</dt><dd>{includes}</dd></>}
+        {details && <><dt>Details</dt><dd>{details}</dd></>}
         <dt>Roles</dt>
         <dd><div className="gs-tags">{takes.length ? takes.map((r) => <span key={r.name} className="gs-pill">{r.name}</span>) : <Dash />}</div></dd>
       </dl>
@@ -118,21 +119,31 @@ const ImageCard: React.FC<{ image: CatalogImage; roles: CatalogRole[] }> = ({ im
   );
 };
 
-const ImagesView: React.FC<{ releases: Release[]; roles: CatalogRole[] }> = ({ releases, roles }) => {
-  const [selected, setSelected] = useState('');
+interface ImagesViewProps { releases: Release[]; roles: CatalogRole[]; selected: string; onSelect: (key: string) => void }
+
+const ImagesView: React.FC<ImagesViewProps> = ({ releases, roles, selected, onSelect }) => {
+  const list = useRef<HTMLDivElement>(null);
   if (!releases.length) return <div className="gs-box gs-empty">No images match.</div>;
   const current = releases.find((r) => r.key === selected) ?? releases[0];
-  const both = current.images.some((i) => i.type === 'lxc') && current.images.some((i) => i.type === 'vm');
+  // A listbox is one tab stop: the arrow keys, Home and End move the selection, and focus with it
+  const move = (e: React.KeyboardEvent) => {
+    const at = releases.indexOf(current);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: releases.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const index = Math.max(0, Math.min(releases.length - 1, to));
+    onSelect(releases[index].key);
+    list.current?.querySelectorAll<HTMLElement>('[role="option"]')[index]?.focus();
+  };
   return (
     <div className="gs-catalog">
-      <div className="gs-box gs-release-list" role="listbox" aria-label="Images">
+      <div className="gs-box gs-release-list" role="listbox" aria-label="Images" ref={list} onKeyDown={move}>
         {GROUPS.filter((g) => releases.some((r) => r.group === g.key)).map((g) => (
           <React.Fragment key={g.key}>
             <div className="gs-release-group">{g.label}</div>
             {releases.filter((r) => r.group === g.key).map((r) => (
-              <div key={r.key} role="option" aria-selected={r.key === current.key} tabIndex={0}
-                className={`gs-release${r.key === current.key ? ' on' : ''}`}
-                onClick={() => setSelected(r.key)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setSelected(r.key))}>
+              <div key={r.key} role="option" aria-selected={r.key === current.key} tabIndex={r.key === current.key ? 0 : -1}
+                className={`gs-release${r.key === current.key ? ' on' : ''}`} onClick={() => onSelect(r.key)}>
                 <OsLogo family={r.family} />
                 <span className="gs-spacer">{r.label} <span className="gs-muted">{r.version}</span></span>
                 <span className="gs-tags">{r.images.map((i) => <TypePill key={i.name} type={i.type} />)}</span>
@@ -144,7 +155,6 @@ const ImagesView: React.FC<{ releases: Release[]; roles: CatalogRole[] }> = ({ r
       <div className="gs-box">
         <h3><OsLogo family={current.family} />{current.label} {current.version}</h3>
         <div className="gs-image-cards">{current.images.map((i) => <ImageCard key={i.name} image={i} roles={roles} />)}</div>
-        {both && <div className="gs-faint gs-sm">Same packages in both. Pick LXC for a light host and VM for roles that need a full kernel.</div>}
       </div>
     </div>
   );
@@ -186,20 +196,22 @@ export const CatalogPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<'images' | 'roles'>('images');
   const [filter, setFilter] = useState('');
-  const load = useCallback(async () => {
+  // Kept here, so it survives a visit to the Roles tab
+  const [selected, setSelected] = useState('');
+  useEffect(() => {
     if (!source) return;
-    try {
-      const [i, r] = await Promise.all([control.images(source), control.roles(source)]);
+    // A deployment's answer that arrives after another took over as the source is dropped
+    let current = true;
+    Promise.all([control.images(source), control.roles(source)]).then(([i, r]) => {
+      if (!current) return;
       setImages(i.filter((im) => im.origin !== 'local'));
       setRoles(r);
       setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    }).catch((err) => current && setError(err instanceof Error ? err.message : String(err)));
+    return () => {
+      current = false;
+    };
   }, [source]);
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const all = useMemo(() => releasesOf(images), [images]);
   const q = filter.trim().toLowerCase();
@@ -219,7 +231,10 @@ export const CatalogPage: React.FC = () => {
         <input className="gs-input" style={{ width: 200 }} placeholder="Filter…" aria-label={`Filter ${tab}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
       </div>
       {error && <div className="gs-banner bad">{error}</div>}
-      {tab === 'images' ? <ImagesView releases={releases} roles={roles} /> : <RolesView roles={shownRoles} releases={all} />}
+      {/* With nothing loaded, the error says it all: "No images match." would point at the filter */}
+      {error && !images.length ? null : tab === 'images'
+        ? <ImagesView releases={releases} roles={roles} selected={selected} onSelect={setSelected} />
+        : <RolesView roles={shownRoles} releases={all} />}
     </>
   );
 };
