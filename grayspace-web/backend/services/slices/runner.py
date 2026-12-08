@@ -118,7 +118,7 @@ class JobContext:
         except Cancelled:
             raise
         except BaseException:
-            await stop_process(proc)
+            await stop_process(proc, SHUTDOWN_GRACE_SECONDS if runner.stopping else 60.0)
             self.log(f"Stopped {name}")
             raise
         finally:
@@ -152,22 +152,46 @@ class JobContext:
             self._fh.write(line + "\n")
 
 
+# How long an interrupted command gets when the backend itself stops, before it's killed: the
+# control plane kills a worker that hasn't stopped within its limit (control/supervisor.py
+# WORKER_STOP_SECONDS), which would leave the command running without the node lock
+SHUTDOWN_GRACE_SECONDS = 25.0
+
+
 async def stop_process(proc, grace: float = 60.0):
-    """Interrupt a process group (Terraform stops gracefully on SIGINT), then kill what remains."""
+    """Interrupt a process group (Terraform stops gracefully on SIGINT), then kill what remains.
+
+    Being cancelled meanwhile (the backend stopping during a cancel request's interrupt) doesn't cut
+    the interrupt short: it gets at most SHUTDOWN_GRACE_SECONDS more while the backend stops, then
+    the cancellation goes on to the caller."""
     if proc.returncode is not None:
         return
+    loop = asyncio.get_running_loop()
+    cancelled = False
     for sig, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 10.0)):
         try:
             os.killpg(proc.pid, sig)
         except ProcessLookupError:
-            return
-        try:
-            await asyncio.wait_for(asyncio.shield(proc.wait()), wait)
-            return
-        except asyncio.TimeoutError:
-            continue
-        except asyncio.CancelledError:
-            continue
+            break
+        deadline = loop.time() + wait
+        if cancelled and sig == signal.SIGINT:
+            deadline = min(deadline, loop.time() + SHUTDOWN_GRACE_SECONDS)
+        exited = False
+        while True:
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.wait()), max(0.0, deadline - loop.time()))
+                exited = True
+                break
+            except asyncio.TimeoutError:
+                break
+            except asyncio.CancelledError:
+                cancelled = True
+                if sig == signal.SIGINT:
+                    deadline = min(deadline, loop.time() + SHUTDOWN_GRACE_SECONDS)
+        if exited:
+            break
+    if cancelled:
+        raise asyncio.CancelledError()
 
 
 @contextlib.asynccontextmanager
@@ -275,19 +299,27 @@ class Runner:
     def __init__(self):
         self.queue: Optional[asyncio.Queue] = None
         self.task: Optional[asyncio.Task] = None
+        # The backend is stopping: a running command gets SHUTDOWN_GRACE_SECONDS to stop
+        self.stopping = False
 
     @property
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
     async def start(self):
+        self.stopping = False
         available, why = environment.base_jobs_available()
         if not available:
             logger.info(f"Jobs are unavailable: {why}")
             return
         self.queue = asyncio.Queue()
         for job in store.list_jobs():
-            if job.state == "running":
+            if job.state == "running" and job.cancel_requested:
+                # Stopped while its cancel was interrupting it: what was asked for, not a stage to retry
+                with store.update_job(job.id) as j:
+                    j.state, j.error, j.finished = "cancelled", "Cancelled; GraySpace stopped while the job was stopping", now()
+                _fail(job, "Cancelled")
+            elif job.state == "running":
                 message = "Interrupted: GraySpace stopped while the job ran. Retry it to resume from this stage"
                 with store.update_job(job.id) as j:
                     j.state, j.error, j.finished = "failed", message, now()
@@ -302,6 +334,7 @@ class Runner:
         logger.info("Job runner started")
 
     async def stop(self):
+        self.stopping = True
         if self.task:
             self.task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -313,7 +346,7 @@ class Runner:
         self.queue.put_nowait(job.id)
 
     async def _work(self):
-        while True:
+        while not self.stopping:
             job_id = await self.queue.get()
             try:
                 await execute(job_id)

@@ -2,10 +2,11 @@
 # (docs/install.md, "Run GraySpace in a container"). From the repository root:
 #
 #   docker compose -f container/compose.yaml up -d --build
-#   docker compose -f container/compose.yaml exec grayspace task parse    # then apply, configure
+#   docker compose -f container/compose.yaml exec -w /data/deployments/<id>/work grayspace task plan
 #
-# GRAYSPACE_ENV_FILE is the site's environment file (scripts/environment.template), default
-# ../.environment.
+# GRAYSPACE_ENV_FILE is the server's environment file (container/environment.template), default
+# ../.environment. A checkout that also runs task keeps its own there: name the container's
+# ../.environment.container, say, and set GRAYSPACE_ENV_FILE to it.
 name: grayspace
 services:
   grayspace:
@@ -18,11 +19,18 @@ services:
         - NO_PROXY=${NO_PROXY:-}
     image: grayspace:local
     restart: unless-stopped
+    # Stopping interrupts running jobs, which then save their Terraform state (docs/install.md,
+    # Operate it); Docker's default 10 seconds would kill them first
+    stop_grace_period: 60s
     ports:
       - "${GRAYSPACE_PORT:-8080}:80"
     volumes:
       - grayspace-data:/data
       - ${GRAYSPACE_ENV_FILE:-../.environment}:/config/environment:ro
+      # Connections to make on start (GRAYSPACE_PLATFORM_SEED and _SECRETS in the environment file;
+      # docs/deployments.md, Seeding connections)
+      # - ../platform-seed.yaml:/config/platform-seed.yaml:ro
+      # - ../platform-seed-secrets.yaml:/config/platform-seed-secrets.yaml:ro
     environment:
       # Optional overrides; by default the entrypoint derives these from the environment file and
       # the generated inventory.

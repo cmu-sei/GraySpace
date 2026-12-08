@@ -141,16 +141,10 @@ resource "local_file" "ansible_ungrouped_inventory" {
   })
 }
 
-output "grayspace_web_url" {
-  description = "Where the GraySpace container serves the UI and API (TF_VAR_grayspace_url)"
-  value       = var.grayspace_url
-}
-
 output "management_services" {
   description = "Management service URLs"
   value = {
-    prometheus    = "http://${values(proxmox_virtual_environment_container.prometheus.ipv4)[0]}:9090"
-    grayspace_web = var.grayspace_url
+    prometheus = "http://${values(proxmox_virtual_environment_container.prometheus.ipv4)[0]}:9090"
   }
 }
 # The Player view and team slice instances register their guests in; null with Crucible off. Slice

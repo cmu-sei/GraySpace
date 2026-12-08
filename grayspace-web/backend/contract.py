@@ -14,7 +14,7 @@ Since 1.6 one GraySpace runs several deployments (docs/deployments.md). Every ro
 control plane's is a deployment's, under its base URL /deployments/{deployment}; the spec says so
 with servers. The control plane serves /api/v1/deployments (control/api.py) and, since 1.7,
 sign-in, users, the audit log and nodes (control/accounts.py); since 1.9, the platform's Proxmox and
-Crucible connections (control/platform_api.py).
+Crucible connections (control/platform_api.py); since 1.30, signing in at Keycloak.
 
 Regenerate them after changing a contract route or model:
 
@@ -73,7 +73,9 @@ every other route is a deployment's, under its base URL `/deployments/{deploymen
 deprecated. A client such as GHOSTS takes the deployment's base URL as its GraySpace address.
 
 Every route needs a bearer token, sent as `Authorization: Bearer <token>`: the server's service token
-(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's session token from `POST /api/v1/auth/login`.
+(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's: a session token from `POST /api/v1/auth/login`
+or a Keycloak sign-in (`GET /api/v1/auth/oidc/login`), or, where the server trusts a Keycloak realm, that
+realm's access token for the `grayspace` audience.
 A person sees only the deployments they own or are a member of (others are 404), and may only do what their
 access there allows (403 otherwise): `GET /api/v1/me` gives their role, and each deployment's `my_access`
 what they may do in it.
@@ -192,7 +194,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.29.0",
+        version="1.30.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

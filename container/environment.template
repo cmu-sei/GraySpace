@@ -1,0 +1,76 @@
+#!/bin/bash
+# The GraySpace container's site environment file, mounted at /config/environment (docs/install.md,
+# "Run GraySpace in a container"). It holds the server's own settings and the defaults every
+# deployment's environment file sources. Deployments are made through the API or the web UI, on the
+# Proxmox and Crucible connections admins define in Admin > Platform, or that GRAYSPACE_PLATFORM_SEED
+# makes on start. Everything here is optional except GRAYSPACE_API_TOKEN.
+
+# ── The server ──────────────────────────────────────────────────────────────────────────────────
+# The service token: scripts, GHOSTS and the control plane's calls to its workers. Required, and your
+# own: a random one, e.g. openssl rand -hex 32 (the server refuses the word "generate")
+export GRAYSPACE_API_TOKEN=""
+# The address people open GraySpace at (scheme, host and port), e.g. https://grayspace.example.
+# Keycloak sign-in needs it
+#export GRAYSPACE_PUBLIC_URL=""
+# Other browser origins allowed to call the API, comma-separated (e.g. the GHOSTS UI)
+#export GRAYSPACE_CORS_ORIGINS=""
+# The header's app switcher (GET /api/apps), in order; apps without a Url are not shown.
+# Unset: Scenario Builder (http://localhost:4310), GraySpace, Chronicle (http://localhost:4320), GHOSTS
+#export GRAYSPACE_APPS='[{"Id":"scenario-builder","Name":"Scenario Builder","Url":"https://crucible.example/scenario-builder"},{"Id":"grayspace","Name":"GraySpace"},{"Id":"chronicle","Name":"Chronicle","Url":"https://crucible.example/chronicle"},{"Id":"ghosts","Name":"GHOSTS"}]'
+
+# ── Sign-in (docs/deployments.md, Sign-in and access) ───────────────────────────────────────────
+# The first admin account, made on first start; its one-time password is in the log. More accounts:
+# Admin > Users, or docker compose exec -w /opt/grayspace grayspace task user:create NAME=<name> ROLE=admin|builder|user
+export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
+# Sign-in sources (local, oidc: Keycloak, comma-separated) and how long a session lasts unused, in seconds
+#export GRAYSPACE_AUTH_PROVIDERS="local"
+#export GRAYSPACE_SESSION_TTL=43200
+
+# ── Keycloak (docs/deployments.md, Keycloak) ────────────────────────────────────────────────────
+# The realm. With it, its access tokens for the audience are accepted; with oidc in
+# GRAYSPACE_AUTH_PROVIDERS and GRAYSPACE_PUBLIC_URL set, people sign in there too
+#export GRAYSPACE_OIDC_AUTHORITY="https://keycloak.example/realms/crucible"
+# The UI's client (public, with PKCE) and Swagger UI's; the audience a bearer token must carry
+#export GRAYSPACE_OIDC_CLIENT_ID="grayspace.ui"
+#export GRAYSPACE_OIDC_SWAGGER_CLIENT_ID="grayspace.api"
+#export GRAYSPACE_OIDC_AUDIENCE="grayspace"
+# Only for a confidential client
+#export GRAYSPACE_OIDC_CLIENT_SECRET=""
+#export GRAYSPACE_OIDC_SCOPES="openid profile email"
+# Keycloak roles to GraySpace roles (admin, builder, user); the highest wins, else the default
+#export GRAYSPACE_OIDC_ROLE_MAP="Administrator=admin,Content Developer=builder"
+#export GRAYSPACE_OIDC_DEFAULT_ROLE="user"
+# The claim that names the user, and the dotted path to their roles in an access token
+#export GRAYSPACE_OIDC_USERNAME_CLAIM="preferred_username"
+#export GRAYSPACE_OIDC_ROLES_CLAIM="realm_access.roles"
+# A first Keycloak sign-in takes over the local account of the same name (and its deployments)
+#export GRAYSPACE_OIDC_ADOPT_LOCAL=false
+# A CA file or directory for a Keycloak with a private CA, on top of the system's trust store
+#export GRAYSPACE_OIDC_CA_BUNDLE="/config/keycloak-ca.crt"
+# Keycloak's endpoints when browsers reach it at another address than the server does; else discovery's
+#export GRAYSPACE_OIDC_AUTHORIZATION_URL=""
+#export GRAYSPACE_OIDC_TOKEN_URL=""
+#export GRAYSPACE_OIDC_END_SESSION_URL=""
+
+# ── Connections (docs/deployments.md, Seeding connections) ──────────────────────────────────────
+# Proxmox and Crucible connections to make on start, so admins needn't in Admin > Platform: a YAML or
+# JSON file (examples/platform-seed.yaml), and optionally their passwords and tokens in another, by ID.
+# Each is made once; after that it is the admins'. Mount them next to this file
+#export GRAYSPACE_PLATFORM_SEED="/config/platform-seed.yaml"
+#export GRAYSPACE_PLATFORM_SEED_SECRETS="/config/platform-seed-secrets.yaml"
+
+# ── Defaults for every deployment ───────────────────────────────────────────────────────────────
+# The proxy guests install packages through (Ansible), for connections whose proxy is the site's (the
+# default), and the container's own. Unset, guests use the container's own http_proxy and no_proxy, if
+# any; set empty (""), no proxy at all
+#export TF_VAR_proxy="http://proxy.corp.com:80"
+# Hosts and networks reached without the proxy, comma-separated
+#export TF_VAR_no_proxy="localhost,127.0.0.1,192.168.0.1/24,.corp.com"
+# Where the GraySpace Alpine image (routers, core services, slice edges) comes from, instead of the
+# grayspace-alpine URL in images/images.csv
+#export TF_VAR_alpine_image_url=""
+# Who fetches it, and GraySpace's other images (grayspace-* in images/images.csv) for enclaves:
+# "download" (default), the node, through the cluster's proxy (datacenter.cfg), which must allow
+# github.com and release-assets.githubusercontent.com; or "upload", the container, directly (no
+# proxy), then uploads it to the node over the API, for a server only the container reaches
+#export TF_VAR_alpine_image_transfer="download"

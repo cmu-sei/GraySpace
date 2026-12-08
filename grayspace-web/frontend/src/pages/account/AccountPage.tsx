@@ -1,4 +1,4 @@
-/** Your password and sessions (POST /api/v1/auth/password, GET/DELETE /api/v1/auth/sessions). */
+/** Your password and sessions (POST /api/v1/auth/password, GET/DELETE /api/v1/auth/sessions). A Keycloak user's password is Keycloak's. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { control } from '../../api/control';
 import { useAuth } from '../../auth/AuthProvider';
@@ -11,15 +11,22 @@ export const AccountPage: React.FC = () => {
   const [changed, setChanged] = useState(false);
   const load = useCallback(() => { control.sessions().then(setSessions).catch(() => setSessions([])); }, []);
   useEffect(load, [load]);
+  const keycloak = me?.user?.source === 'oidc';
   return (
     <div className="gs-page">
-      <h2 className="gs-title">Password &amp; sessions</h2>
+      <h2 className="gs-title">{keycloak ? 'Sessions' : <>Password &amp; sessions</>}</h2>
       <div className="gs-subtitle">{me?.user?.name} · <span className="gs-mono">{me?.user?.username}</span> · {me?.role}</div>
       <div className="gs-grid2" style={{ alignItems: 'start', maxWidth: 1000 }}>
         <div className="gs-box">
-          <h3>Change password</h3>
-          {changed && <div className="gs-banner info">Password changed. Your other sessions have ended.</div>}
-          <PasswordForm onChanged={() => { setChanged(true); load(); }} />
+          <h3>{keycloak ? 'Password' : 'Change password'}</h3>
+          {keycloak ? (
+            <div className="gs-muted">You sign in with Keycloak, so your password is managed there. Your role follows your Keycloak roles.</div>
+          ) : (
+            <>
+              {changed && <div className="gs-banner info">Password changed. Your other sessions have ended.</div>}
+              <PasswordForm onChanged={() => { setChanged(true); load(); }} />
+            </>
+          )}
         </div>
         <div className="gs-box">
           <h3>Sessions</h3>
