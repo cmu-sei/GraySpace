@@ -9,10 +9,10 @@
 
 - name: Configure options
   ansible.builtin.copy:
-    dest: /etc/bind/named.conf.options
+    dest: "{{ dns_bind[gs_pkg].options }}"
     content: |
       options {
-          directory "/var/cache/bind";
+          directory "{{ dns_bind[gs_pkg].directory }}";
           recursion yes;
           allow-recursion { any; };
           allow-query { any; };
@@ -22,21 +22,24 @@
           listen-on { any; };
           listen-on-v6 { none; };
       };
+      {% if gs_pkg == 'dnf' %}
+      include "{{ dns_bind[gs_pkg].zones }}";
+      {% endif %}
     mode: "0644"
   notify: Restart BIND
 
 - name: Declare the internal zone
   ansible.builtin.copy:
-    dest: /etc/bind/named.conf.local
+    dest: "{{ dns_bind[gs_pkg].zones }}"
     content: |
-      zone "{{ dns_zone }}" { type master; file "/etc/bind/db.{{ dns_zone }}"; };
+      zone "{{ dns_zone }}" { type master; file "{{ dns_bind[gs_pkg].zone_dir }}/db.{{ dns_zone }}"; };
     mode: "0644"
   notify: Restart BIND
 
 - name: Write the internal zone
   ansible.builtin.template:
     src: zone.j2
-    dest: "/etc/bind/db.{{ dns_zone }}"
+    dest: "{{ dns_bind[gs_pkg].zone_dir }}/db.{{ dns_zone }}"
     mode: "0644"
   notify: Restart BIND
 

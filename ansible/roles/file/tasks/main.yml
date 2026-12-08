@@ -17,6 +17,20 @@
     state: directory
     mode: "0777"
 
+# SELinux (Rocky VMs; off in containers) lets smbd share only files labeled samba_share_t
+- name: Label the share for Samba (SELinux)
+  community.general.sefcontext:
+    target: "/srv/{{ file_share }}(/.*)?"
+    setype: samba_share_t
+  register: file_sefcontext
+  when: ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: Apply the label  # noqa: no-handler (before Samba starts)
+  ansible.builtin.command:
+    cmd: restorecon -R "/srv/{{ file_share }}"
+  changed_when: true
+  when: file_sefcontext.changed | default(false)
+
 - name: Configure Samba
   ansible.builtin.template:
     src: smb.conf.j2
@@ -26,6 +40,7 @@
 
 - name: Start Samba
   ansible.builtin.service:
-    name: smbd
+    # smbd on Debian and Ubuntu, smb on Rocky
+    name: "{{ 'smb' if gs_pkg == 'dnf' else 'smbd' }}"
     state: started
     enabled: true

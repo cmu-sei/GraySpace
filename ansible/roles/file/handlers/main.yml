@@ -1,5 +1,5 @@
 ---
 - name: Restart Samba
   ansible.builtin.service:
-    name: smbd
+    name: "{{ 'smb' if gs_pkg == 'dnf' else 'smbd' }}"
     state: restarted

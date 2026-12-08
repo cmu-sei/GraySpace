@@ -3,6 +3,8 @@ locals {
   zone    = "${var.environment_id}1"
   tags    = [var.environment_id, "slice-${var.instance}"]
   ssh_key = trimspace(file("${path.module}/${var.ssh_public_key_file}"))
+  # VM CPU types by OS family, x86-64-v2-AES otherwise. Rocky 10 needs x86-64-v3 (AVX2)
+  vm_cpu_types = { rocky = "x86-64-v3" }
 }
 
 # --- Networks ---
@@ -216,7 +218,8 @@ resource "proxmox_virtual_environment_vm" "vm" {
   }
   cpu {
     cores = each.value.cores
-    type  = "x86-64-v2-AES"
+    # Rocky 10 is built for x86-64-v3 (AVX2) and won't boot on v2
+    type = lookup(local.vm_cpu_types, each.value.os_family, "x86-64-v2-AES")
   }
   memory { dedicated = each.value.memory }
   disk {

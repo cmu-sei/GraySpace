@@ -174,6 +174,18 @@ tasks:
       - task: image:build:qemu
         vars: {DIR: packer/debian-vm}
 
+  image:build:rocky-lxc:
+    desc: Build the GraySpace Rocky LXC template with Packer, in a Rocky build VM in the QEMU builder container (packer/rocky-lxc; publish it at images/images.csv's grayspace-rocky-lxc URL). Rocky 10 needs x86-64-v3, so without KVM the build VM is emulated (slow)
+    cmds:
+      - task: image:build:qemu
+        vars: {DIR: packer/rocky-lxc}
+
+  image:build:rocky-vm:
+    desc: Build the GraySpace Rocky VM image with Packer and QEMU in a container (packer/rocky-vm; publish it at images/images.csv's grayspace-rocky-vm URL). KVM if the host has /dev/kvm, else software emulation (slow)
+    cmds:
+      - task: image:build:qemu
+        vars: {DIR: packer/rocky-vm}
+
   # A VM image's Packer build (DIR) in the QEMU builder container (packer/qemu-builder)
   image:build:qemu:
     internal: true
@@ -186,18 +198,22 @@ tasks:
       - docker build -q --network=host --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy -t {{.BUILDER}} {{.ROOT_DIR}}/packer/qemu-builder > /dev/null
       - |
         set -e
-        kvm=""; accel=tcg
+        kvm=""; accel=tcg; cpu=max
         if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-          kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"; accel=kvm
+          kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"; accel=kvm; cpu=host
         else
           echo "No usable /dev/kvm: building with software emulation (expect 30-60 minutes)"
         fi
+        # A template that needs a newer CPU than QEMU's default model (Rocky 10: x86-64-v3) declares
+        # cpu_model: max emulates every feature, host passes the build machine's through
+        vars="-var accelerator=$accel"
+        if grep -q 'variable "cpu_model"' *.pkr.hcl; then vars="$vars -var cpu_model=$cpu"; fi
         mkdir -p "$HOME/.cache/grayspace-packer"
         # The build VM's SSH port and Packer's plugins stay on the builder's network and cache
         docker run --rm --network=host $kvm -u "$(id -u):$(id -g)" -e HOME=/tmp \
           -e PACKER_PLUGIN_PATH=/plugins -e PACKER_CACHE_DIR=/plugins/cache -v "$HOME/.cache/grayspace-packer:/plugins" \
           -e http_proxy -e https_proxy -e no_proxy -v "$PWD:/build" -w /build {{.BUILDER}} \
-          sh -c "packer init . && packer build -force -var accelerator=$accel ."
+          sh -c "packer init . && packer build -force $vars ."
 
   dev:
     desc: Run the API, the UI and their infrastructure with Aspire (MODE=deployment for a real deployment); F5 in VS Code does the same

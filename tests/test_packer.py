@@ -19,6 +19,8 @@ UBUNTU_LXC = ROOT / "packer" / "ubuntu-lxc"
 UBUNTU_VM = ROOT / "packer" / "ubuntu-vm"
 DEBIAN_LXC = ROOT / "packer" / "debian-lxc"
 DEBIAN_VM = ROOT / "packer" / "debian-vm"
+ROCKY_LXC = ROOT / "packer" / "rocky-lxc"
+ROCKY_VM = ROOT / "packer" / "rocky-vm"
 
 
 def packer_init(test: unittest.TestCase, directory: Path):
@@ -106,15 +108,19 @@ class DesktopImage(unittest.TestCase):
         self.assertEqual(launchers, icons)
 
 
-def role_packages(image_type: str) -> dict:
+def role_packages(image_type: str, os_family: str | None = None) -> dict:
     """gs_packages of each host role's installs (grayspace-host's packages.yml), by role, for the roles
-    that run on an image type (a role's image_types, every type when it has none)."""
+    that run on an image type (a role's image_types, every type when it has none) and, given one, an
+    OS family (its os_families)."""
     out = {}
     for tasks in sorted((ROOT / "ansible" / "roles").glob("*/tasks/*.yml")):
         role = tasks.parts[-3]
         meta = ROOT / "ansible" / "roles" / role / "meta" / "grayspace.yml"
-        types = (yaml.safe_load(meta.read_text()) or {}).get("image_types") if meta.exists() else None
+        info = (yaml.safe_load(meta.read_text()) or {}) if meta.exists() else {}
+        types = info.get("image_types")
         if types and image_type not in types:
+            continue
+        if os_family and info.get("os_families") and os_family not in info["os_families"]:
             continue
         for task in yaml.safe_load(tasks.read_text()) or []:
             if (task.get("ansible.builtin.include_role") or {}).get("tasks_from") == "packages":
@@ -141,6 +147,7 @@ class HostImage:
     catalog: str  # its images/images.csv row
     extension: str
     image_type: str  # lxc or vm: the roles whose image_types allow it
+    os_family: str  # the roles whose os_families have it
     package_manager = "apt"
 
     @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
@@ -164,10 +171,10 @@ class HostImage:
         """A role skips its install (and the package index download) only when the image has all of it."""
         installed = provisioned_packages(self.directory / "scripts" / "provision.sh")
         names = rpm_names() if self.package_manager == "dnf" else {}
-        packages = role_packages(self.image_type)
+        packages = role_packages(self.image_type, self.os_family)
         self.assertIn("dns", packages)
-        if self.image_type == "lxc":
-            self.assertNotIn("ad-dc", packages)  # VMs only
+        if self.image_type == "lxc" or self.os_family == "rocky":
+            self.assertNotIn("ad-dc", packages)  # VMs only, and not on Rocky
         for role, debian_names in packages.items():
             wanted = {names.get(n, n) for n in debian_names} - {None, ""}
             self.assertEqual(sorted(wanted - installed), [], role)
@@ -175,25 +182,39 @@ class HostImage:
 
 class UbuntuLxcImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = UBUNTU_LXC, "grayspace-ubuntu-lxc", "tar.zst", "lxc"
+    os_family = "ubuntu"
 
 
 class UbuntuVmImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = UBUNTU_VM, "grayspace-ubuntu-vm", "qcow2", "vm"
+    os_family = "ubuntu"
 
 
 class DebianLxcImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = DEBIAN_LXC, "grayspace-debian-lxc", "tar.zst", "lxc"
+    os_family = "debian"
 
 
 class DebianVmImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = DEBIAN_VM, "grayspace-debian-vm", "qcow2", "vm"
+    os_family = "debian"
+
+
+class RockyLxcImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = ROCKY_LXC, "grayspace-rocky-lxc", "tar.zst", "lxc"
+    os_family, package_manager = "rocky", "dnf"
+
+
+class RockyVmImage(HostImage, unittest.TestCase):
+    directory, catalog, extension, image_type = ROCKY_VM, "grayspace-rocky-vm", "qcow2", "vm"
+    os_family, package_manager = "rocky", "dnf"
 
 
 class DockerBuilds(unittest.TestCase):
     def test_the_provisioners_set_a_umask(self):
         """Packer's Docker provisioner runs scripts with umask 0, which left world-writable files in
         the images (/etc/grayspace/image, the desktop's apt keyring)."""
-        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP):
+        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC):
             with self.subTest(image=directory.name):
                 self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
 

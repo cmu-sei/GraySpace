@@ -2,7 +2,7 @@ description: >-
   A GHOSTS client (Universal on Linux, the Windows client on Windows), installed from client_url
   and configured to report to api_url under a hostname-based identity. GraySpace ships no GHOSTS
   binaries.
-os_families: [ubuntu, debian, windows]
+os_families: [ubuntu, debian, rocky, windows]
 variables:
   client_url:
     description: URL of the client release archive (.tar.gz or .zip) the host downloads over the management network

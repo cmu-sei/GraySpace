@@ -46,6 +46,7 @@ The examples in `examples/slices/`:
 | `routed-campus.yaml` | A routed site with a public /24, dual-homed to Lumen and Arelion over eBGP |
 | `windows-office.yaml` | A mail server, a Samba AD domain controller and file server, and a Windows GHOSTS client (needs a local Windows image) |
 | `residential-customer.yaml` | A household behind a home router on Comcast, with a desktop in the browser (`grayspace-desktop`) |
+| `mixed-distros.yaml` | An office on Debian 13 and Rocky Linux 10: a domain controller VM with the site's DNS, file, mail and web containers, an intranet web server VM (SELinux enforcing) and an archive share |
 
 ## Placement
 
@@ -216,16 +217,27 @@ with dhclient hooks instead (`grayspace-host`'s `mgmt_dhcp.yml`, one way per net
 uses systemd-networkd as Ubuntu's does. Debian 13 has Dovecot 2.4, whose settings the `mail` role
 writes in its new names.
 
+`grayspace-rocky-lxc` (`packer/rocky-lxc/`) and `grayspace-rocky-vm` (`packer/rocky-vm/`) are Rocky
+Linux 10, for RHEL-family hosts: Proxmox's Rocky 10 template (with sshd, which it lacks) and Rocky's
+GenericCloud image (SELinux enforcing), with the packages of the roles that support Rocky (`dns`,
+`file`, `mail`, `web`, `ghosts-client`; not `ad-dc`, since Rocky's Samba has no domain controller).
+Roles name Debian packages, and `grayspace-host` installs Rocky's names for them with dnf. Rocky 10
+is built for x86-64-v3, so Rocky VMs get that CPU type (others keep `x86-64-v2-AES`) and the Proxmox
+nodes need AVX2. NetworkManager runs their network, from keyfiles Proxmox rewrites at every container
+start, so configure keeps management's lease from setting the default route and resolver with a
+dispatcher script and `dns=none`. Both images are built in a Rocky VM (`packer/qemu-builder/`), not
+with Docker: Rocky's binaries don't run on a build machine without AVX2.
+
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
 the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
 
 | Role | OS families | Does |
 |---|---|---|
-| `web` | ubuntu, debian | nginx with a placeholder page; HTTPS when the host has a certificate |
-| `ghosts-client` | ubuntu, debian, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
-| `mail` | ubuntu, debian | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
-| `dns` | ubuntu, debian | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
-| `file` | ubuntu, debian | A Samba share |
+| `web` | ubuntu, debian, rocky | nginx with a placeholder page; HTTPS when the host has a certificate |
+| `ghosts-client` | ubuntu, debian, rocky, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
+| `mail` | ubuntu, debian, rocky | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
+| `dns` | ubuntu, debian, rocky | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
+| `file` | ubuntu, debian, rocky | A Samba share |
 | `ad-dc` | ubuntu, debian | A Samba AD domain controller (`realm`, `domain`, `admin_password`); needs a VM image. The other hosts of its site use it as their resolver (the first DC, if several), and it forwards to the core resolver; it serves and registers only its simulated address |
 
 GraySpace also applies internal roles: `grayspace-host` on every managed guest (no management
