@@ -2,6 +2,8 @@
 # Provisions the GraySpace Ubuntu LXC template (ubuntu-lxc.pkr.hcl), inside a container made from
 # Proxmox's Ubuntu template. No systemd runs here: units are enabled and disabled, not started.
 set -euo pipefail
+# Packer's Docker provisioner runs this with umask 0: files it writes would be world-writable
+umask 022
 export DEBIAN_FRONTEND=noninteractive
 
 # Packages' maintainer scripts start nothing in the build

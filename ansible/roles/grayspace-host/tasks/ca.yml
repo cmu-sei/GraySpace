@@ -2,7 +2,8 @@
 - name: Install the GraySpace CA roots
   ansible.builtin.copy:
     src: "{{ slice_ca_bundle }}"
-    dest: /usr/local/share/ca-certificates/grayspace.crt
+    # Debian, Ubuntu and Alpine read update-ca-certificates' directory; Rocky, update-ca-trust's
+    dest: "{{ '/etc/pki/ca-trust/source/anchors' if gs_pkg == 'dnf' else '/usr/local/share/ca-certificates' }}/grayspace.crt"
     mode: "0644"
   notify: Update the trust store
 

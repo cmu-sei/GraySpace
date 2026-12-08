@@ -1,0 +1,121 @@
+---
+# Management DHCP gives the guest its address, not its default route or resolver: management carries
+# Ansible and the GHOSTS API, not default traffic. One way per network stack (gs_net, prepare.yml),
+# each outside the files Proxmox rewrites at every container start.
+
+- name: Configure systemd-networkd
+  when: gs_net == 'networkd'
+  block:
+    - name: Create the management interface's networkd drop-in directory
+      ansible.builtin.file:
+        path: "/etc/systemd/network/{{ gs_mgmt_interface }}.network.d"
+        state: directory
+        mode: "0755"
+
+    - name: Keep DHCP on management from adding a default route or resolver (systemd-networkd)
+      ansible.builtin.copy:
+        dest: "/etc/systemd/network/{{ gs_mgmt_interface }}.network.d/50-grayspace.conf"
+        content: |
+          # Written by GraySpace: management carries Ansible and the GHOSTS API, not default traffic.
+          [DHCPv4]
+          UseGateway=false
+          UseDNS=false
+          UseDomains=false
+          {% for ip in gs_mgmt_route_ips %}
+
+          [Route]
+          Destination={{ ip }}/32
+          Gateway=_dhcp4
+          {% endfor %}
+        mode: "0644"
+
+# NetworkManager has no per-device setting for this outside the connection files, which Proxmox
+# writes: NetworkManager leaves resolv.conf alone, and a dispatcher script removes the DHCP default
+# route whenever the lease comes or changes (proto dhcp only: configure's own route over management
+# stays for the run)
+- name: Configure NetworkManager
+  when: gs_net == 'nm'
+  block:
+    - name: Keep NetworkManager from writing resolv.conf
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/90-grayspace.conf
+        content: |
+          # Written by GraySpace: the simulated resolver, not management's
+          [main]
+          dns=none
+        mode: "0644"
+      register: gs_nm_conf
+
+    - name: Keep DHCP on management from adding a default route (NetworkManager)
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/dispatcher.d/50-grayspace
+        content: |
+          #!/bin/sh
+          # Written by GraySpace: management carries Ansible and the GHOSTS API, not default traffic.
+          [ "$1" = "{{ gs_mgmt_interface }}" ] || exit 0
+          case "$2" in up|dhcp4-change|reapply) ;; *) exit 0 ;; esac
+          while ip route del default dev "$1" proto dhcp 2>/dev/null; do :; done
+          gw=$(cat /var/lib/grayspace/mgmt_gateway 2>/dev/null)
+          [ -n "$gw" ] || exit 0
+          {% for ip in gs_mgmt_route_ips %}
+          ip route replace {{ ip }}/32 via "$gw" dev "$1"
+          {% endfor %}
+        mode: "0755"
+
+    - name: Reload NetworkManager's configuration  # noqa: no-handler (before the resolver is written, not at the end of the play)
+      ansible.builtin.command:
+        cmd: nmcli general reload conf
+      changed_when: true
+      when: gs_nm_conf.changed
+
+# Proxmox sets up Debian and Kali containers with ifupdown, which runs dhclient: its hooks, which
+# Proxmox leaves alone, drop the lease's routers and resolvers
+- name: Configure dhclient
+  when: gs_net == 'ifupdown'
+  block:
+    - name: Create dhclient's hook directories
+      ansible.builtin.file:
+        path: "/etc/dhcp/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [dhclient-enter-hooks.d, dhclient-exit-hooks.d]
+
+    - name: Keep DHCP on management from adding a default route or resolver (dhclient)
+      ansible.builtin.copy:
+        dest: /etc/dhcp/dhclient-enter-hooks.d/grayspace
+        content: |
+          # Written by GraySpace: management carries Ansible and the GHOSTS API, not default traffic.
+          # Sourced by dhclient-script.
+          if [ "$interface" = "{{ gs_mgmt_interface }}" ]; then
+              unset new_routers old_routers
+              make_resolv_conf() { :; }
+          fi
+        mode: "0644"
+
+    - name: Keep routes to addresses that stay on management (dhclient)
+      ansible.builtin.copy:
+        dest: /etc/dhcp/dhclient-exit-hooks.d/grayspace
+        content: |
+          # Written by GraySpace: addresses that stay on management (the GHOSTS API).
+          # Sourced by dhclient-script.
+          if [ "$interface" = "{{ gs_mgmt_interface }}" ]; then
+              case "$reason" in
+              BOUND|RENEW|REBIND|REBOOT)
+                  gw=$(cat /var/lib/grayspace/mgmt_gateway 2>/dev/null)
+                  {% for ip in gs_mgmt_route_ips %}
+                  [ -n "$gw" ] && ip route replace {{ ip }}/32 via "$gw" dev "$interface"
+                  {% endfor %}
+                  ;;
+              esac
+          fi
+          true
+        mode: "0644"
+
+- name: Keep DHCP on management from adding a default route or resolver (udhcpc)
+  ansible.builtin.copy:
+    dest: /etc/udhcpc/udhcpc.conf
+    content: |
+      NO_GATEWAY="{{ gs_mgmt_interface }}"
+      RESOLV_CONF="no"
+    mode: "0644"
+  when: gs_net == 'udhcpc'

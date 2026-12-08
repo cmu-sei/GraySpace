@@ -1,5 +1,5 @@
-# Packer and QEMU for packer/ubuntu-vm (task image:build:ubuntu-vm): the build VM runs in this
-# container, with /dev/kvm when the host has it
+# Packer and QEMU for the GraySpace VM images (packer/*-vm, task image:build:<name>-vm): the build VM
+# runs in this container, with /dev/kvm when the host has it
 FROM ubuntu:24.04
 ARG PACKER_VERSION=1.14.2
 RUN apt-get update \

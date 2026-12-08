@@ -2,6 +2,8 @@
 # Provisions the GraySpace desktop template (desktop-lxc.pkr.hcl), inside a container made from
 # Proxmox's Ubuntu template. The file provisioner put the files to install in /tmp/files.
 set -euo pipefail
+# Packer's Docker provisioner runs this with umask 0: files it writes would be world-writable
+umask 022
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
