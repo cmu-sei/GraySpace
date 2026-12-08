@@ -22,6 +22,7 @@ const IMAGES = [
   image('grayspace-ubuntu-lxc', 'lxc', 'ubuntu', '24.04'),
   image('grayspace-ubuntu-vm', 'vm', 'ubuntu', '24.04', { cores: 2, memory: 2048, disk: 16, description: 'GraySpace Ubuntu VM: QEMU guest agent' }),
   image('ghosts-pandora', 'oci', 'oci', null, { source: 'docker.io/dustinupdyke/ghosts-pandora:latest' }),
+  image('win2022', 'vm', 'windows', '2022', { source: 'template:9002', origin: 'local' }),
 ];
 
 const ROLES: CatalogRole[] = [
@@ -36,8 +37,12 @@ beforeEach(() => {
   setToken('gss_t');
 });
 
-const app = (deployments: Deployment[] = [deployment('ex1'), deployment('ex2', { default: true })]) => {
+type Answer = { status?: number; body?: unknown } | undefined;
+
+const app = (deployments: Deployment[] = [deployment('ex1'), deployment('ex2', { default: true })], extra: (url: string) => Answer = () => undefined) => {
   const calls = fakeServer((url) => {
+    const answer = extra(url);
+    if (answer) return answer;
     if (url.endsWith('/api/v1/me')) return { body: me('admin') };
     if (url.endsWith('/api/v1/deployments')) return { body: deployments };
     if (url.endsWith('/api/v1/images')) return { body: IMAGES };
@@ -56,7 +61,7 @@ const app = (deployments: Deployment[] = [deployment('ex1'), deployment('ex2', {
 
 describe('the catalog releases', () => {
   it('puts an OS release on one row with its LXC and VM images, by group', () => {
-    const releases = releasesOf(IMAGES);
+    const releases = releasesOf(IMAGES.filter((i) => i.origin === 'shipped'));
     expect(releases.map((r) => `${r.group} ${r.label} ${r.version}`)).toEqual([
       'server Ubuntu 24.04', 'server Debian 13', 'desktop Kali desktop 2026.3', 'app ghosts-pandora latest', 'infra Alpine 3.24',
     ]);
@@ -116,6 +121,25 @@ describe('Admin > Images & roles', () => {
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Kali desktop')]);
     fireEvent.change(screen.getByLabelText('Filter images'), { target: { value: 'nothing' } });
     expect(screen.getByText('No images match.')).toBeInTheDocument();
+  });
+
+  it("leaves out a deployment's own images", async () => {
+    app();
+    await screen.findByRole('option', { name: /Ubuntu 24\.04/ });
+    expect(screen.queryByRole('option', { name: /Windows/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Roles' }));
+    expect(within(screen.getByText('ghosts-client').closest('tr')!).queryByText(/Windows/)).not.toBeInTheDocument();
+  });
+
+  it("shows the catalog's error", async () => {
+    app(undefined, (url) => (url.endsWith('/api/v1/images') ? { status: 500, body: { detail: 'catalog unreadable' } } : undefined));
+    expect(await screen.findByText(/catalog unreadable/)).toBeInTheDocument();
+  });
+
+  it("shows the deployment list's error rather than saying none is running", async () => {
+    app(undefined, (url) => (url.endsWith('/api/v1/deployments') ? { status: 500, body: { detail: 'registry unreadable' } } : undefined));
+    expect(await screen.findByText(/registry unreadable/)).toBeInTheDocument();
+    expect(screen.queryByText(/No deployment is running/)).not.toBeInTheDocument();
   });
 
   it('says so when no deployment is running', async () => {

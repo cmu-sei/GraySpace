@@ -1,6 +1,7 @@
 /**
  * The images and roles enclave hosts can use (GET /images, /roles). Shipped images and roles are the
- * same on every deployment, so the page reads them from the default running deployment.
+ * same on every deployment, so the page reads them from the default running deployment. A deployment's
+ * own (local) images, registered through POST /images, aren't shown: the page is the shipped catalog.
  *
  * Images: a list of OS releases, grouped by what they are for, with the selected release's images
  * (its LXC and VM forms) side by side. Roles: what each does, the images it runs on and the
@@ -177,7 +178,7 @@ const RolesView: React.FC<{ roles: CatalogRole[]; releases: Release[] }> = ({ ro
 );
 
 export const CatalogPage: React.FC = () => {
-  const { deployments, loaded } = useDeployments();
+  const { deployments, loaded, error: deploymentsError } = useDeployments();
   const running = deployments.filter((d) => d.worker.state === 'running');
   const source = (running.find((d) => d.default) ?? running[0])?.id ?? '';
   const [images, setImages] = useState<CatalogImage[]>([]);
@@ -189,7 +190,7 @@ export const CatalogPage: React.FC = () => {
     if (!source) return;
     try {
       const [i, r] = await Promise.all([control.images(source), control.roles(source)]);
-      setImages(i);
+      setImages(i.filter((im) => im.origin !== 'local'));
       setRoles(r);
       setError(null);
     } catch (err) {
@@ -206,6 +207,7 @@ export const CatalogPage: React.FC = () => {
   const shownRoles = q ? roles.filter((r) => r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)) : roles;
 
   if (!loaded) return null;
+  if (deploymentsError && !running.length) return <div className="gs-banner bad">{deploymentsError}</div>;
   if (!source) return <div className="gs-box gs-empty">No deployment is running, so there is no catalog to show. Start one to see its images and roles.</div>;
   return (
     <>
