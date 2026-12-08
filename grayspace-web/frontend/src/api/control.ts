@@ -7,7 +7,7 @@ import { CatalogImage, CatalogRole } from '../types/slices';
 import { authHeaders, reportUnauthorized, withToken } from '../services/auth';
 import {
   AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DirectoryEntry, Discovery, LoginResponse, Me,
-  Member, NodeInfo, OneTimePassword, Platform, ProxmoxConnectionWrite, SwitcherApp, SessionInfo, UpdateDeployment, User,
+  Member, NodeInfo, OidcLogoutResponse, OneTimePassword, Platform, ProxmoxConnectionWrite, SwitcherApp, SessionInfo, UpdateDeployment, User,
 } from '../types/control';
 
 const message = (detail: unknown, fallback: string): string => {
@@ -45,6 +45,12 @@ export const control = {
   login: (username: string, password: string) =>
     call<LoginResponse>('/api/v1/auth/login', { method: 'POST', ...json({ username, password }) }, true),
   logout: () => call<void>('/api/v1/auth/logout', { method: 'POST' }, true),
+  // Keycloak (docs/deployments.md, Sign-in): the browser goes to oidcLoginUrl, Keycloak returns it to
+  // /signin/sso with a one-time code, and oidcSession trades the code for a session. The API must be
+  // on this page's origin (the dev server's proxy, or nginx), since the flow's cookies are the API's.
+  oidcLoginUrl: (returnTo: string) => `${API_BASE_URL}/api/v1/auth/oidc/login?${new URLSearchParams({ return_to: returnTo })}`,
+  oidcSession: (code: string) => call<LoginResponse>('/api/v1/auth/oidc/session', { method: 'POST', ...json({ code }) }, true),
+  oidcLogout: () => call<OidcLogoutResponse>('/api/v1/auth/oidc/logout', { method: 'POST' }, true),
   me: () => call<Me>('/api/v1/me', {}, true),
   changePassword: (current_password: string, new_password: string) =>
     call<void>('/api/v1/auth/password', { method: 'POST', ...json({ current_password, new_password }) }),

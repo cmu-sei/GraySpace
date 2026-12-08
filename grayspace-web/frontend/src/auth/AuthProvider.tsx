@@ -7,13 +7,15 @@
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { control } from '../api/control';
-import { clearToken, getToken, setToken, UNAUTHORIZED_EVENT } from '../services/auth';
+import { browser, clearToken, getToken, setToken, UNAUTHORIZED_EVENT } from '../services/auth';
 import { Deployment, LoginResponse, Me } from '../types/control';
 
 interface Auth {
   me: Me | null;
   loading: boolean;
   signIn: (username: string, password: string) => Promise<LoginResponse>;
+  /** Keycloak sign-in's last step: the one-time code /signin/sso got, for a session. */
+  completeSso: (code: string) => Promise<LoginResponse>;
   signOut: () => Promise<void>;
   refresh: () => Promise<Me | null>;
   can: (permission: string) => boolean;
@@ -60,19 +62,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return response;
   }, [refresh]);
 
+  const completeSso = useCallback(async (code: string) => {
+    const response = await control.oidcSession(code);
+    setToken(response.token);
+    await refresh();
+    return response;
+  }, [refresh]);
+
+  // A Keycloak user signs out of Keycloak too, or the next "Sign in with SSO" would sign them straight back in
   const signOut = useCallback(async () => {
+    let keycloak: string | null = null;
     try {
-      await control.logout();
+      if (me?.user?.source === 'oidc') keycloak = (await control.oidcLogout()).end_session_url;
+      else await control.logout();
     } catch {
       // the session may have ended already
     }
     clearToken();
     setMe(null);
-  }, []);
+    if (keycloak) browser.go(keycloak);
+  }, [me]);
 
   const value = useMemo<Auth>(() => ({
-    me, loading, signIn, signOut, refresh, can: (permission) => Boolean(me?.permissions.includes(permission)),
-  }), [me, loading, signIn, signOut, refresh]);
+    me, loading, signIn, completeSso, signOut, refresh, can: (permission) => Boolean(me?.permissions.includes(permission)),
+  }), [me, loading, signIn, completeSso, signOut, refresh]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

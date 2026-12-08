@@ -48,6 +48,11 @@ export interface LoginResponse {
   must_change_password: boolean;
 }
 
+/** POST /api/v1/auth/oidc/logout: where to send the browser to sign out of Keycloak too. */
+export interface OidcLogoutResponse {
+  end_session_url: string | null;
+}
+
 export interface WorkerStatus {
   state: 'stopped' | 'starting' | 'running' | 'crashed';
   pid?: number | null;

@@ -18,6 +18,8 @@ services:
     # No build here: a build tagged cmusei/grayspace:main would stand in for the published image.
     image: ${GRAYSPACE_IMAGE:-cmusei/grayspace:main}
     restart: unless-stopped
+    # Room for the control plane to stop its workers (docs/install.md, Operate it)
+    stop_grace_period: 60s
     ports:
       # This machine only, since the demo's passwords and token are public. GRAYSPACE_BIND=0.0.0.0
       # opens it to the network.

@@ -31,12 +31,16 @@ prefixed URLs.
 ## Sign-in
 
 Every request through the server needs a bearer token (`Authorization: Bearer <token>`, or
-`?token=` on a websocket): unauthenticated requests get 401, whatever the route. There are two
+`?token=` on a websocket): unauthenticated requests get 401, whatever the route. There are three
 kinds:
 
 - **A session**, for a person. `POST /api/v1/auth/login` with `{"username", "password"}` of a local
-  account returns a token. It lasts `GRAYSPACE_SESSION_TTL` seconds unused (12 hours by default)
-  and ends with `POST /api/v1/auth/logout`. The web UI signs in this way.
+  account returns a token, and so does signing in at Keycloak (see [Keycloak](#keycloak-oidc)). It
+  lasts `GRAYSPACE_SESSION_TTL` seconds unused (12 hours by default) and ends with
+  `POST /api/v1/auth/logout`. The web UI signs in this way.
+- **A Keycloak access token**, where the server trusts a realm (`GRAYSPACE_OIDC_AUTHORITY`): an app,
+  a script or Swagger UI calling as a Keycloak user. It must be the realm's, unexpired, and for the
+  `grayspace` audience (`GRAYSPACE_OIDC_AUDIENCE`).
 - **The service token**, `GRAYSPACE_API_TOKEN`: scripts, `task`, GHOSTS and Scenario Builder. It
   may do everything, as an admin. The server also uses it to call each deployment's worker.
 
@@ -47,8 +51,11 @@ caller's name in `X-Grayspace-User`.
 
 | Route | |
 |---|---|
-| `GET /api/v1/auth/providers` | Sign-in sources (`local`; `oidc` later). No token needed |
+| `GET /api/v1/auth/providers` | Sign-in sources: `local`, `oidc` (Keycloak). No token needed |
 | `POST /api/v1/auth/login` | A session for a local account. Five failures in a row, per account or per address, start a wait that doubles each time (429 with `Retry-After`) |
+| `GET /api/v1/auth/oidc/login?return_to=` | Sign in at Keycloak: the browser opens it, and Keycloak returns it to `/api/v1/auth/oidc/callback`, then the UI's `/signin/sso`. No token needed |
+| `POST /api/v1/auth/oidc/session` | The session a Keycloak sign-in made, for the code in `/signin/sso`'s URL fragment, from the browser that signed in. Each code works once, for a minute. No token needed |
+| `POST /api/v1/auth/oidc/logout` | End this session; answers Keycloak's sign-out address (`end_session_url`) for the browser |
 | `POST /api/v1/auth/logout` | End this session |
 | `POST /api/v1/auth/password` | Change your password (12 characters or more); your other sessions end |
 | `GET /api/v1/auth/sessions`, `DELETE .../{id}` | Your sessions; end one |
@@ -64,9 +71,66 @@ caller's name in `X-Grayspace-User`.
   account on first start. Its one-time password is in the server's log; it must be changed at
   first sign-in, and until it is, only `/me`, `/auth/password` and `/auth/logout` work. More
   accounts: Admin > Users in the UI, or `task user:create NAME=<name> ROLE=admin|builder|user`
-  (`task user:reset-password NAME=<name>` too; in the container, `docker compose exec grayspace task ...`).
+  (`task user:reset-password NAME=<name>` too; in the container, from the image's tree:
+  `docker compose exec -w /opt/grayspace grayspace task ...`).
 - **Disabling** an account, changing its role or resetting its password ends its sessions.
-- **OIDC** (Keycloak, Crucible's identity server) comes later and ends in the same kind of session.
+
+### Keycloak (OIDC)
+
+Crucible's identity server can sign people in. With `GRAYSPACE_OIDC_AUTHORITY` set to the realm
+(its issuer, e.g. `https://keycloak.example/realms/crucible`), the server accepts the realm's
+access tokens for its audience; with `oidc` in `GRAYSPACE_AUTH_PROVIDERS` too, the sign-in page
+offers "Sign in with SSO" (that needs `GRAYSPACE_PUBLIC_URL` too). With only `oidc` there, local
+accounts can't sign in and none can be made (the bootstrap admin and seed users aren't either). A
+source the settings can't support is left out with a warning in the log, and the server won't start
+with none left.
+
+- **Signing in** is the authorization code flow with PKCE, run by the server as a public client
+  (`GRAYSPACE_OIDC_CLIENT_ID`, `grayspace.ui`; `GRAYSPACE_OIDC_CLIENT_SECRET` for a confidential one).
+  Keycloak returns the browser to `<GRAYSPACE_PUBLIC_URL>/api/v1/auth/oidc/callback`, which checks the
+  ID and access tokens and makes an ordinary session, so websockets, the proxy and the workers work
+  as for a local account. The token reaches the page by a one-time code in the URL fragment, never in
+  a URL a server logs. `GRAYSPACE_PUBLIC_URL` is the address people open GraySpace at (scheme, host and
+  port, e.g. `https://grayspace.example`); it is never taken from request headers, which a caller
+  could choose. The API must be on the UI's origin, as it is behind nginx, since the flow keeps its
+  state in the API's cookies.
+- **The account** is made at first sign-in, with `source` `oidc` and no password: its name is the
+  token's `preferred_username` (`GRAYSPACE_OIDC_USERNAME_CLAIM`), lowercased, and must be a valid
+  username. If a local account has the name, sign-in is refused, unless `GRAYSPACE_OIDC_ADOPT_LOCAL`
+  is true: then the local account becomes the Keycloak user's, keeping its deployments and losing its
+  password. (A development server's seed users, `GRAYSPACE_SEED_USERS`, become local again at the
+  next start with local accounts on, so it can switch between the two.) A Keycloak user is bound to their `sub`: another user with the same name is refused until
+  an admin deletes the account.
+- **The role is Keycloak's**, every time: at each sign-in, and for an access token at least once a
+  minute. `GRAYSPACE_OIDC_ROLE_MAP` maps Keycloak roles (`GRAYSPACE_OIDC_ROLES_CLAIM`, by default the
+  realm roles `realm_access.roles`) to GraySpace's, in any case; the highest wins, and with none,
+  `GRAYSPACE_OIDC_DEFAULT_ROLE` (`user`). By default `Administrator` is admin and `Content Developer`
+  builder. A change ends the user's sessions. In Admin > Users their role and password can't be
+  changed. Disabling stays GraySpace's: a disabled Keycloak user is refused. Deleting one only
+  removes them until their next sign-in, without their deployments.
+- **Signing out** of a Keycloak sign-in signs out of Keycloak too, so the next sign-in asks for the
+  password again.
+- **Swagger UI** (`/control/docs`; nginx serves it, `/control/openapi.json` and the OAuth redirect
+  without a token: they describe the control plane's routes, which still need one) signs in at Keycloak as `GRAYSPACE_OIDC_SWAGGER_CLIENT_ID`
+  (`grayspace.api`, a public client with PKCE whose redirect URIs cover the API's own address) and
+  sends the access token.
+- **Reaching Keycloak.** The server fetches the realm's discovery document and signing keys at
+  startup and keeps them. Checking a bearer token never waits for Keycloak: an unknown or old key
+  starts a fetch in the background (at most every 30 seconds), and the token is refused until it's
+  done, so a rotated key works within moments. It trusts the system's certificate store;
+  `GRAYSPACE_OIDC_CA_BUNDLE`, a CA file or a directory of them (`.pem`, `.crt`), adds to it for a
+  Keycloak with a private CA. `GRAYSPACE_OIDC_AUTHORIZATION_URL`, `_TOKEN_URL` and
+  `_END_SESSION_URL` override discovery's when the browser and the server reach Keycloak at
+  different addresses.
+
+The realm needs, for GraySpace at `https://grayspace.example`:
+
+| Keycloak | |
+|---|---|
+| Client `grayspace.ui` | OpenID Connect, public, standard flow, PKCE `S256`; redirect URI and post-logout redirect URI `https://grayspace.example/*`; web origin `https://grayspace.example` |
+| Client `grayspace.api` | The same for Swagger UI: redirect URI `https://grayspace.example/control/docs/*` (or the API's own address) |
+| Client scope `grayspace` | An audience mapper adding `grayspace` to access tokens; a default scope of both clients, and of any other client that calls GraySpace with a user's token |
+| Realm roles | `Administrator` and `Content Developer`, or the roles in `GRAYSPACE_OIDC_ROLE_MAP` |
 
 ## Access
 
@@ -155,13 +219,16 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
 | `POST /api/v1/platform/crucible/{id}/test` | A token from Keycloak for the account, and the Player API accepting it |
 
 - **Kept in** `<deployments root>/platform.json`, and the secrets in `platform-secrets.json` (0600).
-- **On first start** the site file's Proxmox settings become the connection `site` (and its
-  Crucible settings the Crucible connection `site`, when `TF_VAR_configure_crucible` is true).
-  Deployments from before get a placement: one on the site's host keeps `site`, with its node added;
-  one with other storage on the same node, or another cluster, gets a connection of its own. One on
+- **Seeded** from a file on start, optionally: see [Seeding connections](#seeding-connections).
+- **From an older site file.** On the very first start (no `platform.json` yet), a site file with
+  Proxmox settings (`TF_VAR_proxmox_host_addr`, `PROXMOX_VE_*`, `TF_VAR_proxmox_*`, `TF_VAR_mgmt_*`)
+  still makes the connection `site` from them, and its Crucible settings the Crucible connection
+  `site` when `TF_VAR_configure_crucible` is true. This is deprecated: use the seed. Deployments from
+  before connections get a placement: one on the site's host keeps `site`, with its node added; one
+  with other storage on the same node, or another cluster, gets a connection of its own. One on
   another cluster without its own credentials (it used the site's) gets none, and a warning: give
-  the connection credentials. The site file's Proxmox and Crucible lines are then ignored for
-  managed deployments; adopted trees keep their own environment file.
+  the connection credentials. The site file's Proxmox and Crucible lines are ignored for managed
+  deployments; adopted trees keep their own environment file.
 - **Changes.** A connection deployments use can't be deleted, nor a node one uses removed. The host
   and port, and a used node's storage and bridges, change only while those deployments have nothing
   deployed. New credentials reach them at once: their environment files are written again and their
@@ -191,6 +258,55 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
   connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player step then defines the view
   ([The Player view](#the-player-view)). Turning it on is allowed any time; turning it off only once
   the view is gone (409 otherwise: deploy the draft without a Player view first).
+
+### Seeding connections
+
+Admins needn't make every connection by hand. `GRAYSPACE_PLATFORM_SEED` in the server's environment
+names a YAML or JSON file of Proxmox and Crucible connections, the bodies of the two `POST`s above as
+lists, made on start (a fuller one is `examples/platform-seed.yaml`):
+
+```yaml
+default_proxmox: lab            # the connection new deployments get, when the seed makes it
+proxmox:
+  - id: lab
+    host: pve-n1.example.com
+    ssh_username: root
+    nodes: [{name: pve1, blockstore: local-lvm, filestore: local, mgmt_bridge: vmbr0, vm_bridge: vmbr1}]
+    management_sources: [10.0.0.2]
+    ghosts_api: ["192.0.2.20:5000"]
+crucible:
+  - id: crucible
+    token_url: https://crucible.example/keycloak/realms/crucible/protocol/openid-connect/token
+    player_api_url: https://crucible.example/player/api
+    client_id: grayspace-terraform
+    username: grayspace-service
+```
+
+`GRAYSPACE_PLATFORM_SEED_SECRETS`, optionally, names a second file with their passwords and tokens
+by ID (`proxmox: {lab: {api_token, password, ssh_password}}`, `crucible: {crucible: {password}}`), so
+that they can come from a secret store such as a Kubernetes Secret. They may be in the seed too; the
+secrets file wins, and an empty value there leaves the secret unset. Quote `"off"`: YAML reads a bare
+`off` as false (the seed takes `management_firewall: off` as `"off"` anyway).
+
+- **Once each.** A connection is made the first time the server starts with it in the seed, and is
+  the admins' from then on: changing it in the seed changes nothing, and one an admin deletes isn't
+  made again (`platform.json` lists the IDs the seed made, as `seeded`). One that already exists,
+  made in the UI, is left as it is; an ID a connection of the other kind has is refused. Adding a
+  connection to the seed makes it at the next start. `default_proxmox` is set when the seed makes
+  that connection, so an admin's later choice stays.
+- **Checked while there is something to make.** Once every connection the seed lists is made, the
+  seed isn't checked again and its secrets file isn't needed. If the seed file itself is gone, the
+  server logs a warning and starts; a file that is there but can't be read still stops it, since it
+  may list connections to make. A seed that lists no connection, has an unknown key or names a default
+  it doesn't list is always checked, so a misspelled `proxmox:` isn't taken for a used-up seed.
+- **Checked as the API checks.** A new Proxmox connection's management firewall is `enforce` unless
+  the seed says otherwise, so it needs `management_sources`, as when an admin makes one. Unknown keys
+  are refused, so that a misspelled one isn't dropped. A seed that can't be read or used stops the
+  server with the reason in its log, which names the key or line but never quotes a value (quote
+  values that start with `*`, `&`, `!`, `@` or a backtick);
+  connections made before the one refused stay made, and the corrected seed carries on from there.
+- **GHOSTS** is the Proxmox connections' `ghosts_api`: where `ghosts-client` hosts may report.
+- **Not in simulation**, whose connections are made for it.
 
 ## Management isolation
 
@@ -442,12 +558,24 @@ cd deployments/abd/work && task plan
 docker compose -f container/compose.yaml exec -w /data/deployments/abd/work grayspace task plan   # in the container
 ```
 
-### The existing deployment
+### An existing deployment
 
-On first start the control plane **adopts** the existing single-deployment tree as the default
-deployment, under its own `TF_VAR_environment_id`. That tree is the devcontainer checkout, or the
-container's `/data/work`. An adopted tree keeps its own environment file, state and data where
-they were. The control plane never refreshes or deletes it; `DELETE` only forgets it.
+With `GRAYSPACE_ADOPT_PATH` set, the control plane **adopts** that single-deployment tree as the
+default deployment on its first start (no deployments yet), under the tree's own
+`TF_VAR_environment_id`. The Aspire AppHost's deployment mode adopts the checkout this way. An
+adopted tree keeps its own environment file, state and data where they were. The control plane
+never refreshes or deletes it; `DELETE` only forgets it. The tree is then listed in
+`forgotten-trees.json` in the deployments root, and neither the control plane nor the container adopts
+it again while its Terraform state has nothing; once it has resources again (`task apply` there), the
+next start adopts it and drops the entry. The start logs why it skips a listed tree; removing the
+entry adopts it at the next start.
+
+A new installation starts with no deployments, and the first one made becomes the default. The
+container adopts only an earlier installation's `/data/work`, and only when its Terraform state has
+resources and there are no deployments at all. An adopted `/data/work` stays its deployment, and the
+entrypoint still refreshes that tree's code while a record points at it. To bring a checkout's
+deployment into the container, see [Move an existing deployment into the
+container](install.md#move-an-existing-deployment-into-the-container).
 
 ### One job at a time per cluster
 
@@ -457,10 +585,10 @@ instances. A long core deploy in one deployment holds up the other deployments' 
 cluster until it finishes. Deployments on different clusters run their jobs in parallel.
 
 Generated environment files set `GRAYSPACE_LOCK_FILE` to the cluster's lock, so `task apply` in a
-work tree waits too. In the container, so does the entrypoint's `/data/work/.environment`, which
-sources the site's file. An adopted checkout's own `.environment` doesn't set it. Until you add it
-there (see `scripts/environment.template`), `task apply` in that checkout doesn't wait for the API's
-jobs, and `GET /api/v1/deployments` warns about it.
+work tree waits too, as does an earlier container's adopted `/data/work` (its `.environment` is the
+entrypoint's). An adopted checkout's own `.environment` doesn't set it. Until you add
+`export GRAYSPACE_LOCK_FILE=<deployments root>/locks/<proxmox host>.lock` there, `task apply` in that
+checkout doesn't wait for the API's jobs, and `GET /api/v1/deployments` warns about it.
 
 Deployments the control plane runs also set `TF_VAR_write_home_ssh_key=false`, because they share
 a user and would overwrite each other's `~/.ssh/terraform_key`. Each one's key is in its work

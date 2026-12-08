@@ -39,3 +39,10 @@ export const withToken = (url: string): string => {
 export const reportUnauthorized = (): void => {
   window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 };
+
+/** Leave the app for another page (Keycloak's sign-in and sign-out); a function so tests can replace it. */
+export const browser = {
+  go: (url: string): void => {
+    window.location.assign(url);
+  },
+};

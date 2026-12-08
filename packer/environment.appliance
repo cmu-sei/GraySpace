@@ -1,10 +1,8 @@
 #!/bin/bash
 # Proxmox host IP address or hostname
 export TF_VAR_proxmox_host_addr="localhost"
-# Proxmox host port
-export PROXMOX_PORT="8006"
-# Proxmox host IP address or hostname for the Proxmox API endpoint
-export PROXMOX_VE_ENDPOINT="https://${TF_VAR_proxmox_host_addr}:${PROXMOX_PORT}/"
+# The Proxmox API endpoint
+export PROXMOX_VE_ENDPOINT="https://${TF_VAR_proxmox_host_addr}:8006/"
 # Proxmox realm username (use this OR PROXMOX_VE_API_TOKEN, not both)
 export PROXMOX_VE_USERNAME="root@pam"
 # Proxmox realm password (use this OR PROXMOX_VE_API_TOKEN, not both)

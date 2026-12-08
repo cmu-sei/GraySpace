@@ -306,8 +306,35 @@ def adopt_owners(owner: str) -> List[str]:
     return changed
 
 
+FORGOTTEN = "forgotten-trees.json"
+
+
+def forgotten() -> List[str]:
+    """The adopted trees that were removed (forgotten); they aren't adopted again until their Terraform
+    state has resources again."""
+    found = _read(root() / FORGOTTEN)
+    return found if isinstance(found, list) else []
+
+
+def live_state(tree: Path) -> bool:
+    """Whether the tree's core Terraform state has resources (a destroyed one has none)."""
+    state = _read(Path(tree) / "terraform" / "terraform.tfstate")
+    return bool(state.get("resources")) if isinstance(state, dict) else False
+
+
+def still_forgotten(tree: Path) -> bool:
+    """A forgotten tree stays forgotten while its state has nothing; deployed again, it is dropped from the list."""
+    if str(tree) not in forgotten():
+        return False
+    if not live_state(tree):
+        return True
+    _write(root() / FORGOTTEN, [t for t in forgotten() if t != str(tree)])
+    return False
+
+
 def remove(deployment_id: str):
-    """Forget the deployment; a managed one's directory (state, keys, work tree) goes too."""
+    """Forget the deployment; a managed one's directory (state, keys, work tree) goes too. An adopted
+    tree stays where it is, and is listed as forgotten so that a restart doesn't adopt it again."""
     with locked():
         record = get(deployment_id)
         if record is None:
@@ -318,6 +345,9 @@ def remove(deployment_id: str):
         if record["kind"] == "managed":
             shutil.rmtree(path)
         else:
+            tree = record.get("work_dir")
+            if tree and tree not in forgotten():
+                _write(root() / FORGOTTEN, forgotten() + [tree])
             shutil.rmtree(path / "run", ignore_errors=True)
             for name in ("deployment.json", "secrets.json"):
                 (path / name).unlink(missing_ok=True)
@@ -335,7 +365,7 @@ def adopt(tree: Path) -> Optional[Dict]:
 
     record = {"kind": "external", "work_dir": str(tree)}
     path = environment_file(record)
-    if path is None:
+    if path is None or still_forgotten(tree):
         return None
     env_id = envfile.load(path).get("TF_VAR_environment_id", "")
     if not re.match(ID_PATTERN, env_id) or get(env_id) is not None:
