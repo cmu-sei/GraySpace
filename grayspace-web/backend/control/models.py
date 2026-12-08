@@ -335,7 +335,8 @@ class Deployment(BaseModel):
                                                   "existing GraySpace tree it adopted, which it never re-syncs or deletes")
     default: bool
     created: str
-    url: str = Field(..., description="The deployment's base URL: the Terrain API is at {url}/api/v1")
+    url: str = Field(..., description="The deployment's base URL, a path from the server's origin (under its base path when it "
+                                      "has one): the Terrain API is at {url}/api/v1")
     placement: Optional[Placement] = Field(None, description="The Proxmox connection and node; null for an adopted tree that matches none")
     proxmox: ProxmoxSettings = Field(..., description="Where it runs, resolved: the connection's host and the node's settings")
     options: DeploymentOptions

@@ -112,7 +112,8 @@ async def logout(principal: Principal = Depends(auth.current_pending)):
 # The flow's state (state, nonce, PKCE verifier, where to return), then the session handed to the page
 FLOW_COOKIE = "grayspace_oidc"
 HANDOFF_COOKIE = "grayspace_oidc_handoff"
-COOKIE_PATH = "/api/v1/auth/oidc"
+# The routes the cookies go to, as the server sees them; the browser sees them under the base path (cookie_path)
+OIDC_ROUTES = "/api/v1/auth/oidc"
 FLOW_TTL = 600
 HANDOFF_TTL = 60
 # Sessions waiting for their sign-in page: (token, expires) by the hash of the one-time code. The cookie
@@ -130,7 +131,12 @@ def _oidc_on() -> None:
 def public_url(request: Request) -> str:
     """The address people open GraySpace at, GRAYSPACE_PUBLIC_URL, which Keycloak sign-in needs (the
     server's checks drop oidc without it). Never from the request's headers, which a caller chooses."""
-    return (settings.public_url or str(request.base_url)).rstrip("/")
+    return settings.public_address or str(request.base_url).rstrip("/") + settings.base_path
+
+
+def cookie_path() -> str:
+    """Where the browser sends the flow's cookies: the OIDC routes under GRAYSPACE_BASE_PATH, the path it sees them at."""
+    return settings.base_path + OIDC_ROUTES
 
 
 def local_path(value: Optional[str]) -> str:
@@ -141,7 +147,7 @@ def local_path(value: Optional[str]) -> str:
 
 
 def _cookie(response: Response, name: str, value: str, ttl: int, request: Request) -> None:
-    response.set_cookie(name, value, max_age=ttl, path=COOKIE_PATH, httponly=True, samesite="lax",
+    response.set_cookie(name, value, max_age=ttl, path=cookie_path(), httponly=True, samesite="lax",
                         secure=public_url(request).startswith("https:"))
 
 
@@ -154,7 +160,7 @@ async def oidc_login(request: Request, return_to: str = Query("/", description="
     _oidc_on()
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     verifier, challenge = oidc.pkce()
-    redirect_uri = f"{public_url(request)}{COOKIE_PATH}/callback"
+    redirect_uri = f"{public_url(request)}{OIDC_ROUTES}/callback"
     try:
         url = await asyncio.to_thread(oidc.authorize_url, state, nonce, challenge, redirect_uri)
     except oidc.OidcError as e:
@@ -174,7 +180,7 @@ async def oidc_callback(request: Request, code: Optional[str] = None, state: Opt
     def fail(reason: str, detail: str, user: Optional[str] = None) -> RedirectResponse:
         audit.record(user, "GET", path, 401, detail=f"keycloak sign-in failed: {detail}"[:300], ip=ip)
         response = RedirectResponse(f"{base}/signin?{urlencode({'sso_error': reason})}", status_code=302)
-        response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
+        response.delete_cookie(FLOW_COOKIE, path=cookie_path())
         return response
 
     if "oidc" not in settings.provider_list or not settings.oidc_enabled:
@@ -213,7 +219,7 @@ async def oidc_callback(request: Request, code: Optional[str] = None, state: Opt
         del _handoffs[k]
     _handoffs[oidc.code_hash(handoff)] = (token, t + HANDOFF_TTL)
     response = RedirectResponse(f"{base}/signin/sso#{urlencode({'code': handoff, 'return_to': flow['return_to']})}", status_code=302)
-    response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
+    response.delete_cookie(FLOW_COOKIE, path=cookie_path())
     _cookie(response, HANDOFF_COOKIE, oidc.sign({"code": oidc.code_hash(handoff)}, HANDOFF_TTL), HANDOFF_TTL, request)
     return response
 
@@ -236,7 +242,7 @@ async def oidc_session(body: OidcSessionRequest, request: Request, response: Res
         raise HTTPException(400, "That sign-in code is unknown, used or expired; sign in again")
     del _handoffs[digest]
     oidc_throttle.succeeded(keys)
-    response.delete_cookie(HANDOFF_COOKIE, path=COOKIE_PATH)
+    response.delete_cookie(HANDOFF_COOKIE, path=cookie_path())
     token = waiting[0]
     session = users.resolve_session(token)
     if session is None:

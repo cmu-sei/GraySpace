@@ -4,7 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
-    <!-- From the site root: a relative href would resolve under deep routes (/d/...), where the server answers index.html -->
+    <!-- The path GraySpace is served under: the server rewrites it from GRAYSPACE_BASE_PATH (container/entrypoint.sh).
+         The build's URLs are relative to it (package.json homepage "."), so they work under deep routes (/d/...) too -->
+    <base href="/">
     <link rel="icon" type="image/svg+xml" href="%PUBLIC_URL%/favicon.svg?v=3">
     <meta name="description" content="GraySpace Network Management" />
     <title>GraySpace</title>

@@ -90,9 +90,10 @@ with none left.
   Keycloak returns the browser to `<GRAYSPACE_PUBLIC_URL>/api/v1/auth/oidc/callback`, which checks the
   ID and access tokens and makes an ordinary session, so websockets, the proxy and the workers work
   as for a local account. The token reaches the page by a one-time code in the URL fragment, never in
-  a URL a server logs. `GRAYSPACE_PUBLIC_URL` is the address people open GraySpace at (scheme, host and
-  port, e.g. `https://grayspace.example`); it is never taken from request headers, which a caller
-  could choose. The API must be on the UI's origin, as it is behind nginx, since the flow keeps its
+  a URL a server logs. `GRAYSPACE_PUBLIC_URL` is the address people open GraySpace at (scheme, host,
+  port and any base path, e.g. `https://grayspace.example` or `https://crucible.example/grayspace`;
+  with `GRAYSPACE_BASE_PATH` set, one naming only the origin gets the base path, docs/install.md,
+  Serving under a path); it is never taken from request headers, which a caller could choose. The API must be on the UI's origin, as it is behind nginx, since the flow keeps its
   state in the API's cookies.
 - **The account** is made at first sign-in, with `source` `oidc` and no password: its name is the
   token's `preferred_username` (`GRAYSPACE_OIDC_USERNAME_CLAIM`), lowercased, and must be a valid
@@ -123,7 +124,9 @@ with none left.
   `_END_SESSION_URL` override discovery's when the browser and the server reach Keycloak at
   different addresses.
 
-The realm needs, for GraySpace at `https://grayspace.example`:
+The realm needs, for GraySpace at `https://grayspace.example` (under a base path, the same with it:
+`https://crucible.example/grayspace/*` and `https://crucible.example/grayspace/control/docs/*`, with
+the web origin `https://crucible.example`):
 
 | Keycloak | |
 |---|---|
