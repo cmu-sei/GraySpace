@@ -1,12 +1,12 @@
 #!/bin/bash
-# The Proxmox and Crucible settings below seed the web app's first connections (Admin > Platform) on
-# its first start; after that, deployments take them from there. task and adopted trees still read them.
+# A checkout's .environment (task env makes it from this): the deployment task, Terraform and Ansible
+# run in this tree, and the Aspire AppHost's deployment mode. The GraySpace container's settings are
+# another file, container/environment.template; its connections come from GRAYSPACE_PLATFORM_SEED or
+# Admin > Platform, not from the Proxmox and Crucible settings below (docs/deployments.md).
 # Proxmox host IP address or hostname
 export TF_VAR_proxmox_host_addr="pve-n1.example.com"
-# Proxmox host port
-export PROXMOX_PORT="8006"
-# Proxmox host IP address or hostname for the Proxmox API endpoint
-export PROXMOX_VE_ENDPOINT="https://${TF_VAR_proxmox_host_addr}:${PROXMOX_PORT}/"
+# The Proxmox API endpoint: change the port if the API isn't on 8006
+export PROXMOX_VE_ENDPOINT="https://${TF_VAR_proxmox_host_addr}:8006/"
 # Proxmox realm username (use this OR PROXMOX_VE_API_TOKEN, not both)
 export PROXMOX_VE_USERNAME="user@pam"
 # Proxmox realm password (use this OR PROXMOX_VE_API_TOKEN, not both)
@@ -54,19 +54,12 @@ export TF_VAR_router_password=""
 # export TF_VAR_mgmt_sources='["10.0.0.2"]'
 # What guests may reach on management: the proxy by address, the management resolver
 # export TF_VAR_mgmt_allow='[{"dest": "192.0.2.10", "dport": "80"}, {"dest": "10.0.0.1", "dport": "53", "proto": "udp"}, {"dest": "10.0.0.1", "dport": "53"}]'
-# Bearer token for the GraySpace Terrain API and the web UI's write routes ("generate" makes a random one)
+# The service token of the control plane the Aspire AppHost runs from this checkout, and that task and
+# scripts call the API with ("generate": task env makes a random one; the server refuses the word itself)
 export GRAYSPACE_API_TOKEN="generate"
-# The web UI's first admin account, created on first start; its one-time password is in the API's log.
-# More accounts: the UI's Admin > Users, or task user:create NAME=<name> ROLE=admin|builder|user
+# The web UI's first admin account (the Aspire AppHost's), created on first start; its one-time password
+# is in the API's log. More accounts: the UI's Admin > Users, or task user:create NAME=<name> ROLE=admin|builder|user
 export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
-# Sign-in sources (local; oidc later) and how long a session lasts unused, in seconds
-#export GRAYSPACE_AUTH_PROVIDERS="local"
-#export GRAYSPACE_SESSION_TTL=43200
-# The header's app switcher (GET /api/apps), in order; apps without a Url are not shown.
-# Unset: Scenario Builder (http://localhost:4310), GraySpace, Chronicle (http://localhost:4320), GHOSTS
-#export GRAYSPACE_APPS='[{"Id":"scenario-builder","Name":"Scenario Builder","Url":"http://localhost:4310"},{"Id":"grayspace","Name":"GraySpace"},{"Id":"chronicle","Name":"Chronicle","Url":"http://localhost:4320"},{"Id":"ghosts","Name":"GHOSTS"}]'
-# Other browser origins allowed to call the GraySpace API, comma-separated (e.g. the GHOSTS UI)
-export GRAYSPACE_CORS_ORIGINS="http://localhost:3000"
 # Configure Crucible with proxmox consoles in terraform using module flag
 export TF_VAR_configure_crucible=false
 # Crucible service account username for the Terraform provider
@@ -89,15 +82,7 @@ export TF_VAR_crucible_player_api_url="https://crucible.edu/player/api"
 export TF_VAR_crucible_caster_api_url="https://crucible.edu/caster/api"
 # Crucible User ID that will be added automatically to a new Crucible view
 export TF_VAR_crucible_user_id="00000000-0000-0000-0000-000000000000"
-# Bastion host used by sshuttle
+# task tunnel (sshuttle) reaches the management network through this bastion host
 export bastion_host="bastion.example.com"
 # Bastion username
 export bastion_username="administrator"
-# GraySpace runs as a container on a Docker host (docs/install.md): report its address as the
-# GraySpace URL
-#export TF_VAR_grayspace_url="http://docker-host.example:8080"
-# Several deployments on one Proxmox cluster (docs/deployments.md): every checkout that deploys to
-# the cluster must share one lock file, since SDN applies are cluster-wide. The control plane sets
-# both of these in its deployments' environment files; a hand-made second checkout needs them too.
-#export GRAYSPACE_LOCK_FILE="/var/lib/grayspace/locks/proxmox.example.lock"
-#export TF_VAR_write_home_ssh_key=false

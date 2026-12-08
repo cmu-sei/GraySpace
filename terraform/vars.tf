@@ -144,11 +144,6 @@ variable "no_proxy" {
   description = "Any IP blocks or hostnames that should be ignored by the proxy"
   default     = ""
 }
-variable "grayspace_url" {
-  description = "Where the GraySpace container serves the UI and API, reported by the grayspace_web_url output."
-  type        = string
-  default     = ""
-}
 variable "configure_crucible" {
   description = "Create a view in Crucible and add all vms/containers to it"
   type        = bool

@@ -27,6 +27,16 @@ BACKEND = Path(__file__).resolve().parents[1]
 MAX_BACKOFF = 60.0
 
 
+# A stopping worker gets WORKER_REQUEST_SECONDS for its open requests, then interrupts a running
+# Terraform or Ansible job, which Terraform takes to save its state, within
+# runner.SHUTDOWN_GRACE_SECONDS plus a 10-second kill (services/slices/runner.py): 40 seconds, inside
+# WORKER_STOP_SECONDS, after which the worker is killed. With the control plane's own 10 seconds for
+# open requests (container/entrypoint.sh), a container stop takes up to 55 seconds: compose.yaml allows
+# 60, and on Kubernetes terminationGracePeriodSeconds must be 60 or more (its default is 30).
+WORKER_REQUEST_SECONDS = 5
+WORKER_STOP_SECONDS = 45
+
+
 def _die_with_parent():
     """A worker outlives a control plane that's killed outright otherwise, and keeps running jobs
     next to the worker the next control plane starts."""
@@ -146,6 +156,7 @@ class Worker:
                 debug = ["-m", "debugpy", "--listen", f"127.0.0.1:{settings.worker_debug.partition(':')[2]}"]
             self.proc = await asyncio.create_subprocess_exec(
                 settings.worker_python, *debug, "-m", "uvicorn", "main:app", "--uds", str(sock), "--log-level", "info",
+                "--timeout-graceful-shutdown", str(WORKER_REQUEST_SECONDS),
                 cwd=str(BACKEND), env=env, stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_parent)
         (run / "worker.pid").write_text(f"{self.proc.pid}\n")
         self.started = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -169,8 +180,9 @@ class Worker:
         with contextlib.suppress(ProcessLookupError):
             proc.terminate()
         try:
-            await asyncio.wait_for(proc.wait(), 15)
+            await asyncio.wait_for(proc.wait(), WORKER_STOP_SECONDS)
         except asyncio.TimeoutError:
+            logger.warning("Worker %s didn't stop within %s seconds; killing it", self.id, WORKER_STOP_SECONDS)
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
             await proc.wait()

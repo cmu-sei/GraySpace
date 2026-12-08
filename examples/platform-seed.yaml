@@ -1,0 +1,48 @@
+# Connections GraySpace makes on start (GRAYSPACE_PLATFORM_SEED; docs/deployments.md, Seeding
+# connections): the bodies of POST /api/v1/platform/proxmox and /crucible, as lists. Each is made once,
+# by its ID; after that it is the admins' to change or delete in Admin > Platform, and the seed leaves
+# it alone. Unknown keys are refused. Passwords and tokens can be here too, but belong in the secrets
+# file (GRAYSPACE_PLATFORM_SEED_SECRETS, examples/platform-seed-secrets.yaml), which wins.
+
+# The connection new deployments get, when the seed makes it; else the first
+default_proxmox: lab
+
+proxmox:
+  - id: lab                      # 1-32 lowercase letters, digits and hyphens, starting with a letter
+    name: Lab cluster
+    host: pve-n1.example.com
+    port: 8006
+    auth: token                  # token: api_token; password: username and password
+    ssh_username: root           # the provider uploads the VMs' cloud-init snippets over SSH
+    nodes:
+      - name: pve1
+        blockstore: local-lvm    # disks
+        filestore: local         # templates and cloud-init snippets
+        mgmt_bridge: vmbr0       # management: DHCP, used by Ansible and the exporters
+        vm_bridge: vmbr1         # VLAN-tagged traffic out of Proxmox
+    default_node: pve1
+    # Management isolation: enforce unless set (management_firewall: "off" or audit); enforce and audit
+    # need management_sources, the addresses GraySpace reaches the guests from, as they see it
+    management_sources: [10.0.0.2]
+    # What guests may reach on management while GraySpace configures them: the proxy, the resolver
+    management_allow: ["192.0.2.10:3128", "10.0.0.1:53/udp", "10.0.0.1:53"]
+    # Where ghosts-client hosts may report: the GHOSTS API
+    ghosts_api: ["192.0.2.20:5000"]
+    # The guests' proxy: site (the site file's TF_VAR_proxy, the default), none, or custom with proxy and no_proxy
+    # proxy_mode: custom
+    # proxy: http://proxy.corp.com:80
+    # no_proxy: localhost,127.0.0.1,.corp.com
+
+crucible:
+  - id: crucible
+    name: Crucible
+    auth_url: https://crucible.example/keycloak/realms/crucible/protocol/openid-connect/auth
+    token_url: https://crucible.example/keycloak/realms/crucible/protocol/openid-connect/token
+    client_id: grayspace-terraform
+    client_scopes: [vm-api, player-api]
+    username: grayspace-service
+    vm_api_url: https://crucible.example/vm/api
+    player_api_url: https://crucible.example/player/api
+    caster_api_url: https://crucible.example/caster/api
+    # The Player user made admin of every view
+    service_user_id: 00000000-0000-0000-0000-000000000000

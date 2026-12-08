@@ -9,15 +9,21 @@ options.player, a Crucible connection too. Its environment file (registry.write_
 sources the site's file for everything else, unsets the site's Proxmox and Crucible settings, and
 exports the connections': no site credential reaches another cluster.
 
-On first start the site file's Proxmox and Crucible settings become the connections named "site",
-and existing deployments get a placement (import_site, migrate_records).
+Admins can be spared making the connections in the UI: GRAYSPACE_PLATFORM_SEED names a file of them,
+made on start (seed_connections). The site file's Proxmox and Crucible settings, the older way,
+still become the connections named "site" on first start (import_site, deprecated), and existing
+deployments get a placement (migrate_records).
 """
 import contextlib
 import ipaddress
 import json
 import logging
 import re
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+import yaml
+from pydantic import ValidationError
 
 from control import envfile
 from control.settings import settings
@@ -50,7 +56,8 @@ CRUCIBLE_PUBLIC = ("name", "auth_url", "token_url", "client_id", "client_scopes"
 CRUCIBLE_VARS = {"username": "username", "password": "password", "auth_url": "auth_url", "token_url": "token_url", "client_id": "client_id",
                  "client_scopes": "client_scopes", "vm_api_url": "vm_api_url", "player_api_url": "player_api_url",
                  "caster_api_url": "caster_api_url", "user_id": "service_user_id", "player_url": "player_url"}
-# What a connection decides: unset after the site's file is sourced, so only the connection's apply
+# What a connection decides: unset after the site's file is sourced, so only the connection's apply.
+# PROXMOX_PORT isn't exported any more (PROXMOX_VE_ENDPOINT has the port); an older site file's is unset
 MANAGED_VARS = (["TF_VAR_proxmox_host_addr", "PROXMOX_PORT", "PROXMOX_VE_ENDPOINT", "PROXMOX_VE_API_TOKEN", "PROXMOX_VE_USERNAME",
                  "PROXMOX_VE_PASSWORD", "PROXMOX_VE_SSH_USERNAME", "PROXMOX_VE_SSH_PASSWORD", "TF_VAR_configure_crucible", "GRAYSPACE_PLAYER"]
                 + list(NODE_VARS.values()) + list(PARALLELISM_VARS.values()) + list(MGMT_VARS.values())
@@ -68,7 +75,8 @@ class PlatformError(Exception):
 def data() -> Dict:
     """A copy: changing it changes nothing until _save."""
     found = json.loads(json.dumps(_platform.read()))
-    return {"version": 1, "proxmox": {}, "crucible": {}, "default_proxmox": None, "imported_from": None, **found}
+    # seeded: "<kind>/<id>" of each connection the seed has made, so one an admin deletes stays deleted
+    return {"version": 1, "proxmox": {}, "crucible": {}, "default_proxmox": None, "imported_from": None, "seeded": [], **found}
 
 
 def secrets() -> Dict:
@@ -384,8 +392,7 @@ def exports(record: Dict) -> Optional[Tuple[Dict[str, str], List[str]]]:
     if conn is None:
         raise PlatformError(409, f"Deployment '{record['id']}' runs on '{placement.get('connection')}', which no longer exists")
     chosen = node(conn, placement.get("node")) or {"name": placement.get("node")}
-    out = {"TF_VAR_proxmox_host_addr": conn["host"], "PROXMOX_PORT": str(conn.get("port") or 8006),
-           "PROXMOX_VE_ENDPOINT": f"https://{conn['host']}:{conn.get('port') or 8006}/"}
+    out = {"TF_VAR_proxmox_host_addr": conn["host"], "PROXMOX_VE_ENDPOINT": f"https://{conn['host']}:{conn.get('port') or 8006}/"}
     for key, var in NODE_VARS.items():
         if chosen.get(key):
             out[var] = chosen[key]
@@ -512,8 +519,158 @@ def import_site(log=logger.info) -> None:
         s["crucible"]["site"] = {"password": env.get("TF_VAR_crucible_password", "")}
         log(f"Imported the Crucible connection 'site' ({env['TF_VAR_crucible_player_api_url']}) from {site}")
     if site is not None and (d["proxmox"] or d["crucible"]):
-        log(f"Managed deployments now take Proxmox and Crucible settings from Admin > Platform; those lines in {site} are ignored for them")
+        log(f"Managed deployments now take Proxmox and Crucible settings from Admin > Platform; those lines in {site} are ignored for them. "
+            "Seeding connections from the site file is deprecated: use GRAYSPACE_PLATFORM_SEED (docs/deployments.md, Seeding connections)")
     _save(d, s)
+
+
+class SeedMissing(RuntimeError):
+    """The seed file isn't there (as when a dropped ConfigMap takes it)."""
+
+
+def _read_seed_file(variable: str, path: str) -> Dict:
+    """A seed file as a mapping. Errors say where, never what: the file may hold secrets, and the
+    message goes to the log. PyYAML's own text quotes the line, and its problem can quote a value
+    (an unquoted *secret is an undefined alias), so only the position is given."""
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        raise SeedMissing(f"{variable} is {path}, which doesn't exist") from None
+    except (OSError, UnicodeDecodeError) as e:  # a directory, permissions, encoding
+        raise RuntimeError(f"{variable} ({path}) can't be read: {type(e).__name__}") from None
+    try:
+        found = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise RuntimeError(f"{variable} ({path}) isn't YAML or JSON{where}: quote values that start with * & ! @ ` or "
+                           "contain ': '") from None
+    if found is None:
+        return {}
+    if not isinstance(found, dict):
+        raise RuntimeError(f"{variable} ({path}) isn't a mapping (proxmox:, crucible:)")
+    return found
+
+
+def _invalid(variable: str, path: str, e: ValidationError) -> RuntimeError:
+    """A validation error as where and why, without the values (Pydantic's own text quotes them)."""
+    problems = "; ".join(f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
+                         for err in e.errors(include_url=False, include_input=False, include_context=False))
+    return RuntimeError(f"{variable} ({path}): {problems}")
+
+
+def _coerce_yaml_booleans(raw: Dict) -> None:
+    """YAML 1.1 reads an unquoted off as false: management_firewall: off means "off"."""
+    for conn in raw.get("proxmox") or []:
+        if isinstance(conn, dict) and conn.get("management_firewall") is False:
+            conn["management_firewall"] = "off"
+
+
+def _used_up(raw: Dict) -> bool:
+    """Whether the seed is plainly one whose connections were all made: it lists at least one, every
+    one is in platform.json's seeded, and nothing else in it would fail the check. Anything less
+    plain (no connections, an unknown key, another shape) is checked as a whole."""
+    if set(raw) - {"proxmox", "crucible", "default_proxmox"}:
+        return False
+    seeded, listed = set(data()["seeded"]), {}
+    for kind in ("proxmox", "crucible"):
+        entries = raw.get(kind, [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in entries):
+            return False
+        listed[kind] = {e["id"] for e in entries}
+    if not any(listed.values()) or raw.get("default_proxmox") not in (None, *listed["proxmox"]):
+        return False
+    return all(f"{kind}/{i}" in seeded for kind, ids in listed.items() for i in ids)
+
+
+def _load_seed(raw: Dict):
+    """The seed and its secrets, checked as a whole before anything is made."""
+    from control.models import SeedPlatform, SeedSecrets
+
+    _coerce_yaml_booleans(raw)
+    try:
+        seed = SeedPlatform.model_validate(raw)
+    except ValidationError as e:
+        raise _invalid("GRAYSPACE_PLATFORM_SEED", settings.platform_seed, e) from None
+    try:
+        secret = SeedSecrets.model_validate(_read_seed_file("GRAYSPACE_PLATFORM_SEED_SECRETS", settings.platform_seed_secrets)
+                                            if settings.platform_seed_secrets else {})
+    except ValidationError as e:
+        raise _invalid("GRAYSPACE_PLATFORM_SEED_SECRETS", settings.platform_seed_secrets, e) from None
+    ids = [c.id for c in seed.proxmox] + [c.id for c in seed.crucible]
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    if twice:
+        raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED lists {', '.join(twice)} more than once: a connection ID is unique across both kinds")
+    for kind, connections in (("proxmox", seed.proxmox), ("crucible", seed.crucible)):
+        unknown = sorted(set(getattr(secret, kind)) - {c.id for c in connections})
+        if unknown:
+            raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED_SECRETS has {kind} secrets for {', '.join(unknown)}, "
+                               f"which GRAYSPACE_PLATFORM_SEED doesn't list")
+    if seed.default_proxmox and seed.default_proxmox not in {c.id for c in seed.proxmox}:
+        raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED's default_proxmox '{seed.default_proxmox}' isn't one of its Proxmox connections")
+    return seed, secret
+
+
+def _mark_seeded(key: str) -> None:
+    with _platform.locked():
+        d, s = data(), secrets()
+        if key not in d["seeded"]:
+            d["seeded"].append(key)
+            _save(d, s)
+
+
+def seed_connections(log=logger.info) -> None:
+    """GRAYSPACE_PLATFORM_SEED: a YAML or JSON file of Proxmox and Crucible connections (the bodies of
+    POST /api/v1/platform/proxmox and /crucible, as lists), made on start so admins needn't make them
+    in Admin > Platform; GRAYSPACE_PLATFORM_SEED_SECRETS, optionally, their write-only settings by ID,
+    which win over any in the seed (an empty one clears it). Each connection is made once, by its ID:
+    one that already exists is left as it is (it is the admins' from then on), and one an admin
+    deleted isn't made again (platform.json's seeded). The seed's default_proxmox is set when the seed
+    makes that connection. A seed with a connection still to make that can't be read, or that the API
+    would refuse, stops the server; once all are made, the seed is no longer checked, nor its secrets
+    file needed. Not in simulation, whose connections are seed_simulated's."""
+    if not settings.platform_seed or settings.simulate:
+        return
+    try:
+        raw = _read_seed_file("GRAYSPACE_PLATFORM_SEED", settings.platform_seed)
+    except SeedMissing as e:
+        if not data()["seeded"]:
+            raise
+        # A seed that made its connections before and has since gone (a broken one still stops the
+        # start: it may list connections to make, and whoever edited it is there to fix it)
+        logger.warning("%s; the seed made connections before, so the server starts without it. Any it "
+                       "would add aren't made", e)
+        return
+    if _used_up(raw):
+        return
+    seed, secret = _load_seed(raw)
+    for kind, connections, put in (("proxmox", seed.proxmox, put_proxmox), ("crucible", seed.crucible, put_crucible)):
+        other = "crucible" if kind == "proxmox" else "proxmox"
+        for conn in connections:
+            key = f"{kind}/{conn.id}"
+            d = data()
+            if key in d["seeded"]:
+                continue
+            if conn.id in d[kind]:
+                log(f"The seed's {kind} connection '{conn.id}' already exists; left as it is")
+                _mark_seeded(key)
+                continue
+            if conn.id in d[other]:
+                raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': only a {other} connection has that ID")
+            fields = conn.model_dump(exclude={"id"})
+            kept_apart = getattr(secret, kind).get(conn.id)
+            if kept_apart is not None:
+                # Set ones only, empty included: the API clears a secret sent empty
+                fields.update(kept_apart.model_dump(exclude_unset=True, exclude_none=True))
+            try:
+                put(conn.id, fields, True)
+            except PlatformError as e:
+                raise RuntimeError(f"GRAYSPACE_PLATFORM_SEED: the {kind} connection '{conn.id}': {e.detail}") from None
+            if kind == "proxmox" and conn.id == seed.default_proxmox:
+                # Before it counts as made: a start that stops after this keeps the seed's default
+                set_default(conn.id)
+            _mark_seeded(key)
+            log(f"Made the {kind} connection '{conn.id}' from {settings.platform_seed}")
 
 
 def seed_simulated() -> None:

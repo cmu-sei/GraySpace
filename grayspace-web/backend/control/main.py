@@ -9,15 +9,19 @@
     /health                           the control plane itself, with each deployment's worker state
     /health/live                      the same without the deployments, for the container's public /health
 """
+import asyncio
+import copy
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import Depends, FastAPI, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
+from fastapi.responses import FileResponse, HTMLResponse
 
-from control import accounts, api, audit, auth, platform, platform_api, proxy, registry, users
+from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
 from control.settings import SwitcherApp, settings
 from control.supervisor import supervisor
@@ -29,15 +33,20 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 
 def prepare():
-    """First start: the site file's connections, then adopt the existing single-deployment tree;
-    deployments from before connections get a placement; then the bootstrap deployments."""
+    """First start: the site file's connections (deprecated), then the seed's new ones, then adopt the
+    existing single-deployment tree (GRAYSPACE_ADOPT_PATH, a checkout's); deployments from before
+    connections get a placement; then the bootstrap deployments."""
     settings.root.mkdir(parents=True, exist_ok=True)
     platform.import_site(logger.info)
+    platform.seed_connections(logger.info)
     platform.seed_simulated()
     if not registry.all_records() and settings.adopt_path:
         record = registry.adopt(Path(settings.adopt_path))
         if record:
             logger.info("Adopted %s as deployment '%s' (the default)", settings.adopt_path, record["id"])
+        elif str(Path(settings.adopt_path)) in registry.forgotten():
+            logger.info("Not adopting %s: it was removed, and is listed in %s until its Terraform state has resources "
+                        "again (remove the entry there to adopt it now)", settings.adopt_path, registry.root() / registry.FORGOTTEN)
     platform.migrate_records(logger.info)
     users.prepare(logger.info)
     owner = settings.bootstrap_admin or next((name for name, role in settings.seed_user_list if role == "admin"), None)
@@ -50,8 +59,48 @@ def prepare():
             logger.info("Deployment '%s' had no owner; it is now %s's", deployment_id, owner)
 
 
+def check_sign_in():
+    """The sign-in sources the settings make possible. One that can't work is left out with a warning (an
+    older environment file may list oidc from before it was supported); none at all stops the server, as
+    does a role map naming a role GraySpace doesn't have. Swagger UI signs in at Keycloak when the realm is set."""
+    for name in settings.configured_providers:
+        if name not in settings.provider_list:
+            reason = ("needs GRAYSPACE_OIDC_AUTHORITY (the Keycloak realm) and GRAYSPACE_PUBLIC_URL" if name == "oidc"
+                      else "isn't a sign-in source (local, oidc)")
+            logger.warning("GRAYSPACE_AUTH_PROVIDERS lists %s, which %s; left out", name, reason)
+    if not settings.provider_list:
+        raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS is '{settings.auth_providers}', which leaves nobody a way to sign in: "
+                           "local, or oidc with GRAYSPACE_OIDC_AUTHORITY and GRAYSPACE_PUBLIC_URL")
+    roles = [*settings.oidc_role_mapping.values(), settings.oidc_default_role]
+    bad = sorted({r for r in roles if r not in users.ROLES})
+    if settings.oidc_enabled and bad:
+        raise RuntimeError(f"GRAYSPACE_OIDC_ROLE_MAP or GRAYSPACE_OIDC_DEFAULT_ROLE names {', '.join(bad)}: "
+                           f"the roles are {', '.join(users.ROLES)}")
+    oidc.reset()
+    app.swagger_ui_init_oauth = ({"clientId": settings.oidc_swagger_client_id, "usePkceWithAuthorizationCodeGrant": True,
+                                  "scopes": "openid profile"} if settings.oidc_enabled else None)
+    if settings.oidc_enabled:
+        logger.info("Keycloak tokens accepted from %s for audience %s; sign-in there %s", settings.oidc_issuer, settings.oidc_audience,
+                    "on" if "oidc" in settings.provider_list else "off")
+
+
+# scripts/environment.template's value, which task env replaces with a random token. A file copied by
+# hand (a container's, a Helm values file) would otherwise make it everyone's token
+TOKEN_PLACEHOLDER = "generate"
+
+
+def check_token():
+    if (settings.api_token or "").strip().lower() == TOKEN_PLACEHOLDER:
+        raise RuntimeError(f"GRAYSPACE_API_TOKEN is '{TOKEN_PLACEHOLDER}', the template's placeholder that task env replaces with a "
+                           "random token: set a token of your own (e.g. openssl rand -hex 32)")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_token()
+    check_sign_in()
+    if settings.oidc_enabled:
+        asyncio.get_running_loop().run_in_executor(None, oidc.warm)
     prepare()
     supervisor.listeners.append(api.worker_changed)
     supervisor.start_all()
@@ -62,7 +111,70 @@ async def lifespan(app: FastAPI):
     await proxy.close_clients()
 
 
-app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url="/control/docs", openapi_url="/control/openapi.json")
+app = FastAPI(title="GraySpace control plane", lifespan=lifespan, docs_url=None, openapi_url="/control/openapi.json")
+_openapi = app.openapi
+
+DOCS_URL = "/control/docs"
+DOCS_REDIRECT_URL = "/control/docs/oauth2-redirect"
+DOCS_ASSETS_URL = "/control/docs/assets"
+SWAGGER_CDN = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5"
+
+
+def _swagger_assets() -> Optional[Path]:
+    path = Path(settings.swagger_ui_path) if settings.swagger_ui_path else None
+    return path if path and (path / "swagger-ui-bundle.js").is_file() else None
+
+
+@app.get(DOCS_ASSETS_URL + "/{name}", include_in_schema=False)
+async def swagger_ui_asset(name: str):
+    """One of Swagger UI's files, from the same SWAGGER_UI_PATH the page reads; a name, never a path."""
+    assets = _swagger_assets()
+    path = assets / name if assets and not any(c in name for c in "/\\\x00") and not name.startswith(".") else None
+    try:
+        found = path is not None and path.resolve().parent == assets.resolve() and path.is_file()
+    except (OSError, ValueError):
+        found = False
+    if not found:
+        raise HTTPException(404, "Not found")
+    return FileResponse(path)
+
+
+@app.get(DOCS_URL, include_in_schema=False)
+async def swagger_ui() -> HTMLResponse:
+    """The control plane's Swagger UI, with Swagger UI's files from the image when it ships them (as the
+    contract's /api/docs, routers/api_docs.py) and Keycloak sign-in when the realm is set."""
+    base = DOCS_ASSETS_URL if _swagger_assets() else SWAGGER_CDN
+    return get_swagger_ui_html(openapi_url=app.openapi_url, title=f"{app.title} - Swagger UI", oauth2_redirect_url=DOCS_REDIRECT_URL,
+                               init_oauth=app.swagger_ui_init_oauth, swagger_js_url=f"{base}/swagger-ui-bundle.js",
+                               swagger_css_url=f"{base}/swagger-ui.css", swagger_favicon_url=f"{base}/favicon-32x32.png")
+
+
+@app.get(DOCS_REDIRECT_URL, include_in_schema=False)
+async def swagger_ui_redirect() -> HTMLResponse:
+    return get_swagger_ui_oauth2_redirect_html()
+
+
+def openapi_with_keycloak():
+    """With Keycloak on, Swagger UI may sign in there too: every route taking the bearer token takes a
+    Keycloak access token. Only the live app's: the contract (contract.py) is the same everywhere."""
+    spec = _openapi()
+    if not settings.oidc_enabled:
+        return spec
+    spec = copy.deepcopy(spec)
+    realm = settings.oidc_issuer
+    flow = {"authorizationUrl": settings.oidc_authorization_url or f"{realm}/protocol/openid-connect/auth",
+            "tokenUrl": settings.oidc_token_url or f"{realm}/protocol/openid-connect/token",
+            "scopes": {"openid": "Sign in", "profile": "Your name"}}
+    spec.setdefault("components", {}).setdefault("securitySchemes", {})["Keycloak"] = {
+        "type": "oauth2", "description": f"Sign in at Keycloak ({settings.oidc_swagger_client_id})", "flows": {"authorizationCode": flow}}
+    for item in spec.get("paths", {}).values():
+        for op in item.values():
+            if isinstance(op, dict) and {"GrayspaceToken": []} in op.get("security", []):
+                op["security"] = [*op["security"], {"Keycloak": []}]
+    return spec
+
+
+app.openapi = openapi_with_keycloak
 # Audit is added first so CORS wraps it: preflights aren't writes, and 401s still carry CORS headers
 app.add_middleware(audit.AuditMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"],
