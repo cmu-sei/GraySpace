@@ -236,7 +236,8 @@ NetExec and the rest), Burp Suite and Wireshark, on the same desktop as `grayspa
 files, with Kali's Firefox ESR) and with the same credential. Its OS family is `kali`, which only
 `ghosts-client` supports: the server roles stay off it. Proxmox sets it up as a Debian container.
 The tools' services (PostgreSQL for Metasploit, INetSim) are off until the user starts them. The
-image is large (about 6.5 GB installed): it asks for a 24 GB disk and 4 GB of memory.
+image is large (about 7 GB installed, without documentation or translations beyond English): it
+asks for a 24 GB disk and 4 GB of memory.
 
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
 the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:

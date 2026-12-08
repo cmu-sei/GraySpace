@@ -24,6 +24,17 @@ sed -i 's#http://http\.kali\.org/kali#http://kali.download/kali#' /etc/apt/sourc
 grep -rq 'kali.download' /etc/apt/sources.list.d/ /etc/apt/sources.list 2>/dev/null
 echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
 
+# GitHub release assets must be under 2 GiB (the post-processor checks): no documentation beyond
+# copyrights, and no translations but English, here and in what the user installs later. Man pages stay
+cat > /etc/dpkg/dpkg.cfg.d/90-grayspace <<'EOF'
+# Written by GraySpace (packer/kali-desktop-lxc): keeps the image under GitHub's 2 GiB asset limit
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/locale.alias
+EOF
+
 apt-get update
 apt-get -y dist-upgrade
 # A bootable container, as Proxmox sets it up: systemd as init, sshd for root with Terraform's key,
@@ -110,5 +121,7 @@ rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id
 rm -f /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/80-retries
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/files /tmp/kali /tmp/* /var/tmp/* /root/.cache /root/.bash_history
+# Python's bytecode (325 MB): Python compiles what it runs, in memory where it can't write
+find / -xdev -type d -name __pycache__ -prune -exec rm -rf {} +
 # -c: no O_CREAT, which fs.protected_regular refuses even to root in a sticky directory (/var/log/postgresql)
 find /var/log -type f -exec truncate -c -s 0 {} +
