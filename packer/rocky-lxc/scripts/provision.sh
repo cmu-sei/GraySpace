@@ -34,4 +34,4 @@ printf 'name=grayspace-rocky-lxc\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspac
 # take what this asked for (iputils)
 dnf clean all
 rm -rf /var/cache/dnf/* /tmp/* /var/tmp/* /root/.cache /root/.bash_history
-find /var/log -type f -exec truncate -s 0 {} +
+find /var/log -type f -exec truncate -c -s 0 {} +

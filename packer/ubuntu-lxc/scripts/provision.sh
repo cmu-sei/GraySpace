@@ -47,4 +47,4 @@ rm -f /usr/sbin/policy-rc.d
 apt-get -y autoremove --purge
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.cache /root/.bash_history
-find /var/log -type f -exec truncate -s 0 {} +
+find /var/log -type f -exec truncate -c -s 0 {} +

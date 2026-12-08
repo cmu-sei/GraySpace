@@ -63,10 +63,12 @@ locals {
 }
 
 source "docker" "kali" {
-  image       = var.base_image
+  image = var.base_image
+  # Kali's image is multi-arch: an arm64 builder would otherwise build an arm64 template
+  platform    = "linux/amd64"
   pull        = true
   export_path = "${local.output}.tar"
-  run_command = ["-d", "-i", "-t", "--network=${var.network}", "--entrypoint=/bin/sh", "--", "{{.Image}}"]
+  run_command = ["-d", "-i", "-t", "--platform=linux/amd64", "--network=${var.network}", "--entrypoint=/bin/sh", "--", "{{.Image}}"]
 }
 
 build {

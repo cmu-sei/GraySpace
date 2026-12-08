@@ -110,4 +110,5 @@ rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id
 rm -f /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/80-retries
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/files /tmp/kali /tmp/* /var/tmp/* /root/.cache /root/.bash_history
-find /var/log -type f -exec truncate -s 0 {} +
+# -c: no O_CREAT, which fs.protected_regular refuses even to root in a sticky directory (/var/log/postgresql)
+find /var/log -type f -exec truncate -c -s 0 {} +
