@@ -10,7 +10,7 @@ class Image(BaseModel):
 
     name: str = Field(..., pattern=r"^[a-z0-9][a-z0-9._-]{0,62}$")
     type: Literal["lxc", "vm", "oci"]
-    os_family: str = Field("oci", description="alpine, ubuntu, debian, rocky, windows, or oci for application containers")
+    os_family: str = Field("oci", description="alpine, ubuntu, debian, rocky, kali, windows, or oci for application containers")
     source: str = Field(
         ...,
         description="Download URL, OCI reference, template:<vmid> (a Proxmox VM template to clone) "

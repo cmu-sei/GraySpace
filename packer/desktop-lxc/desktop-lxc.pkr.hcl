@@ -80,12 +80,12 @@ build {
     environment_vars = local.proxy_env
   }
 
-  # Docker leaves /.dockerenv in the export; zstd decompresses fastest, inside the create slot
+  # Docker leaves /.dockerenv in the export: strip-dockerenv.py drops it (tar --delete corrupted a
+  # large export) and checks every header on the way; zstd decompresses fastest, inside the create slot
   post-processor "shell-local" {
     inline = [
       "set -e",
-      "tar --delete -f '${local.output}.tar' .dockerenv",
-      "docker run --rm -i --network=${var.network} ${join(" ", [for e in local.proxy_env : "-e '${e}'"])} alpine:3.24 sh -c 'apk add -q zstd >/dev/null && zstd -19 -T0 -c' < '${local.output}.tar' > '${local.output}.tar.zst'",
+      "docker run --rm -i --network=${var.network} ${join(" ", [for e in local.proxy_env : "-e '${e}'"])} -v '${abspath("${path.root}/../scripts")}:/scripts:ro' alpine:3.24 sh -c 'set -o pipefail; apk add -q zstd python3 >/dev/null && python3 -I /scripts/strip-dockerenv.py | zstd -19 -T0 -c' < '${local.output}.tar' > '${local.output}.tar.zst'",
       "rm '${local.output}.tar'",
       "cd '${path.root}/output' && sha256sum 'grayspace-desktop-${var.image_version}.tar.zst' > 'grayspace-desktop-${var.image_version}.tar.zst.sha256'",
     ]

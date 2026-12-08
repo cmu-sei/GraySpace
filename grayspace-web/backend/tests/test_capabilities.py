@@ -46,7 +46,7 @@ class GetCapabilities(Api):
         self.assertEqual(body["base"], {"name": SHIPPED, "csv_sha256": SHA, "scope": "full"})
         self.assertEqual({i["name"] for i in body["images"]}, {"grayspace-alpine", "grayspace-desktop", "grayspace-ubuntu-vm", "grayspace-ubuntu-lxc",
                                                                   "grayspace-debian-lxc", "grayspace-debian-vm",
-                                                                  "grayspace-rocky-lxc", "grayspace-rocky-vm", "ghosts-pandora"})
+                                                                  "grayspace-rocky-lxc", "grayspace-rocky-vm", "grayspace-kali-desktop", "ghosts-pandora"})
         self.assertEqual(len(body["dns"]["tlds"]), 16)
         self.assertIn("com", body["dns"]["tlds"])
         self.assertNotIn(".", body["dns"]["tlds"])

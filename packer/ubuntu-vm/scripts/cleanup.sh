@@ -19,7 +19,7 @@ rm -rf /var/lib/grayspace /tmp/* /var/tmp/* /root/.cache /root/.bash_history
 journalctl --rotate > /dev/null 2>&1 || true
 journalctl --vacuum-time=1s > /dev/null 2>&1 || true
 find /var/log -type f \( -name '*.gz' -o -name '*.[0-9]' \) -delete
-find /var/log -type f -exec truncate -s 0 {} +
+find /var/log -type f -exec truncate -c -s 0 {} +
 
 # Freed blocks reach the qcow2 (disk_discard), so the compressed image stays small
 fstrim -av || true
