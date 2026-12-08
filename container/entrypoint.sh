@@ -131,6 +131,26 @@ if [ -n "$ADOPT" ]; then
     export GRAYSPACE_ADOPT_PATH="$WORK"
 fi
 
+# GRAYSPACE_BASE_PATH (docs/install.md, Serving under a path): nginx strips it from requests, so the
+# routes stay where they are, and gives the UI its <base href>. Checked as the server checks it
+# (base_path.py), since it goes into nginx's configuration; empty at the root of the host
+BASE_PATH=$(cd "$SRC/grayspace-web/backend" \
+    && /opt/venv-web/bin/python -c 'import os, base_path; print(base_path.normalize(os.environ.get("GRAYSPACE_BASE_PATH", "")))') \
+    || { echo "grayspace: GRAYSPACE_BASE_PATH in $ENV_FILE is not a path such as /grayspace" >&2; exit 1; }
+export GRAYSPACE_BASE_PATH="$BASE_PATH"
+if [ -n "$BASE_PATH" ]; then
+    pattern=${BASE_PATH//./\\.}
+    cat > /etc/nginx/grayspace/base-path.conf <<EOF
+# Written by the container entrypoint from GRAYSPACE_BASE_PATH on every start
+location = $BASE_PATH { return 301 $BASE_PATH/\$is_args\$args; }
+rewrite ^$pattern(/.*)\$ \$1 last;
+sub_filter '<base href="/">' '<base href="$BASE_PATH/">';
+EOF
+    echo "grayspace: serving under $BASE_PATH/" >&2
+else
+    : > /etc/nginx/grayspace/base-path.conf
+fi
+
 nginx -g 'daemon off;' &
 NGINX=$!
 # The image's code; each deployment's worker gets its work tree's paths (control/worker_env.py)

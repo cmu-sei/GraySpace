@@ -9,9 +9,12 @@
 # The service token: scripts, GHOSTS and the control plane's calls to its workers. Required, and your
 # own: a random one, e.g. openssl rand -hex 32 (the server refuses the word "generate")
 export GRAYSPACE_API_TOKEN=""
-# The address people open GraySpace at (scheme, host and port), e.g. https://grayspace.example.
-# Keycloak sign-in needs it
+# The address people open GraySpace at (scheme, host, port and any base path), e.g.
+# https://grayspace.example or https://crucible.example/grayspace. Keycloak sign-in needs it
 #export GRAYSPACE_PUBLIC_URL=""
+# The path GraySpace is served under, for a host it shares with other apps (docs/install.md, Serving
+# under a path), e.g. /grayspace. Unset: the root of its host
+#export GRAYSPACE_BASE_PATH=""
 # Other browser origins allowed to call the API, comma-separated (e.g. the GHOSTS UI)
 #export GRAYSPACE_CORS_ORIGINS=""
 # The header's app switcher (GET /api/apps), in order; apps without a Url are not shown.

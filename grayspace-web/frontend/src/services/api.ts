@@ -72,15 +72,19 @@ const describe = (detail: unknown, fallback: string): string => {
   return fallback;
 };
 
-// Use empty string for relative URLs (same origin) or set REACT_APP_API_URL for different host
-export const API_BASE_URL = process.env.REACT_APP_API_URL !== undefined ? process.env.REACT_APP_API_URL : '';
+/** The path GraySpace is served under (GRAYSPACE_BASE_PATH, docs/install.md), from the <base href> the
+ * server gives index.html: '' at the root of the host, else e.g. /grayspace. */
+export const BASE_PATH = (document.querySelector('base')?.getAttribute('href') ?? '/').replace(/\/+$/, '');
 
-/** The server's websocket origin: the API's host, or this page's. The development server claims
- * /ws for its own hot reload, so in development REACT_APP_WS_URL points at the backend directly. */
+// The API's address: under the base path on this origin, or REACT_APP_API_URL for another host
+export const API_BASE_URL = process.env.REACT_APP_API_URL !== undefined ? process.env.REACT_APP_API_URL : BASE_PATH;
+
+/** Where the server's websockets are: the API's host, or this page's, and the base path. The development
+ * server claims /ws for its own hot reload, so in development REACT_APP_WS_URL points at the backend directly. */
 export const websocketOrigin = (): string => {
   if (process.env.REACT_APP_WS_URL) return process.env.REACT_APP_WS_URL.replace(/\/$/, '');
-  if (API_BASE_URL) return API_BASE_URL.replace(/^http/, 'ws');
-  return `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`;
+  if (/^https?:/.test(API_BASE_URL)) return API_BASE_URL.replace(/^http/, 'ws');
+  return `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${API_BASE_URL}`;
 };
 
 /** The open deployment's base path: /deployments/{id} (docs/deployments.md). */

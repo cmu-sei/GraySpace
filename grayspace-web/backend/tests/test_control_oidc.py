@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from control import accounts, main, oidc, registry, users
@@ -466,6 +467,74 @@ class SignInFlow(Keycloak):
         import contract
 
         self.assertNotIn("Keycloak", contract.contract_app().openapi()["components"]["securitySchemes"])
+
+
+def behind_nginx(app, prefix):
+    """The app as the container's nginx serves it under GRAYSPACE_BASE_PATH: the prefix stripped from each request."""
+    async def asgi(scope, receive, send):
+        if scope["type"] in ("http", "websocket") and scope["path"].startswith(prefix + "/"):
+            scope = {**scope, "path": scope["path"][len(prefix):], "raw_path": scope["raw_path"][len(prefix):]}
+        await app(scope, receive, send)
+    return asgi
+
+
+class UnderABasePath(Keycloak):
+    """GRAYSPACE_BASE_PATH: the routes stay where they are and nginx strips the prefix, but everything the browser
+    is sent (Keycloak's redirect URI, redirects, the cookies' path, Swagger UI's URLs) is under it."""
+    public = UI
+
+    def setUp(self):
+        super().setUp()
+        for p in (patch.object(settings, "base_path", "/grayspace"), patch.object(settings, "public_url", self.public)):
+            p.start()
+            self.addCleanup(p.stop)
+        # Not entered: the app already started with the client Base made
+        self.client = TestClient(behind_nginx(main.app, "/grayspace"))
+
+    def start(self, return_to="/d/dev"):
+        r = self.client.get("/grayspace/api/v1/auth/oidc/login", params={"return_to": return_to}, follow_redirects=False)
+        self.assertEqual(r.status_code, 302, r.text)
+        self.assertIn("Path=/grayspace/api/v1/auth/oidc;", r.headers["set-cookie"])
+        return {k: v[0] for k, v in parse_qs(urlparse(r.headers["location"]).query).items()}
+
+    issue = SignInFlow.issue
+
+    def test_signing_in_returns_under_the_base_path(self):
+        query = self.start()
+        self.assertEqual(query["redirect_uri"], f"{UI}/grayspace/api/v1/auth/oidc/callback")
+        self.issue(query)
+        # The browser sends the flow's cookie only under its path, where Keycloak returns it
+        r = self.client.get("/grayspace/api/v1/auth/oidc/callback", params={"code": "the-code", "state": query["state"]},
+                            follow_redirects=False)
+        self.assertEqual(r.status_code, 302, r.text)
+        landing = urlparse(r.headers["location"])
+        self.assertEqual(f"{landing.scheme}://{landing.netloc}{landing.path}", f"{UI}/grayspace/signin/sso")
+        fragment = {k: v[0] for k, v in parse_qs(landing.fragment).items()}
+        self.assertEqual(fragment["return_to"], "/d/dev")
+        self.assertEqual(self.keycloak.token_requests[-1]["redirect_uri"], [f"{UI}/grayspace/api/v1/auth/oidc/callback"])
+        r = self.client.post("/grayspace/api/v1/auth/oidc/session", json={"code": fragment["code"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["token"].startswith("gss_"))
+        failed = self.client.get("/grayspace/api/v1/auth/oidc/callback", params={"error": "access_denied"}, follow_redirects=False)
+        self.assertTrue(failed.headers["location"].startswith(f"{UI}/grayspace/signin?sso_error="))
+
+    def test_signing_out_returns_under_the_base_path(self):
+        r = self.client.post("/grayspace/api/v1/auth/oidc/logout", headers=bearer(token("kate")))
+        query = parse_qs(urlparse(r.json()["end_session_url"]).query)
+        self.assertEqual(query["post_logout_redirect_uri"], [f"{UI}/grayspace/signin?signed_out=1"])
+
+    def test_swagger_is_under_the_base_path(self):
+        docs = self.client.get("/grayspace/control/docs").text
+        self.assertIn("'/grayspace/control/openapi.json'", docs)
+        self.assertIn("/grayspace/control/docs/oauth2-redirect", docs)
+        spec = self.client.get("/grayspace/control/openapi.json").json()
+        self.assertEqual(spec["servers"], [{"url": "/grayspace", "description": "The GraySpace server"}])
+        self.assertIn("Keycloak", spec["components"]["securitySchemes"])
+
+
+class UnderABasePathItNames(UnderABasePath):
+    """GRAYSPACE_PUBLIC_URL may name the base path itself; it isn't added twice."""
+    public = f"{UI}/grayspace/"
 
 
 class BothProviders(Keycloak):
