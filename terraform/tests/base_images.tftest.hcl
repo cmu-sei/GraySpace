@@ -28,7 +28,7 @@ run "download_by_default" {
     error_message = "Downloaded by the node by default"
   }
   assert {
-    condition     = proxmox_download_file.ubuntu_lxc_image[0].file_name == "abc-base-grayspace-ubuntu-lxc-24.04-1.tar.zst"
+    condition     = proxmox_download_file.ubuntu_lxc_image[0].file_name == "abc-base-grayspace-ubuntu-lxc-24.04-2.tar.zst"
     error_message = "Named after the URL's file name"
   }
   assert {
@@ -43,7 +43,7 @@ run "upload_mode" {
     alpine_image_transfer = "upload"
   }
   assert {
-    condition     = length(proxmox_virtual_environment_file.ubuntu_lxc_image) == 1 && proxmox_virtual_environment_file.ubuntu_lxc_image[0].source_file[0].file_name == "abc-base-up-grayspace-ubuntu-lxc-24.04-1.tar.zst"
+    condition     = length(proxmox_virtual_environment_file.ubuntu_lxc_image) == 1 && proxmox_virtual_environment_file.ubuntu_lxc_image[0].source_file[0].file_name == "abc-base-up-grayspace-ubuntu-lxc-24.04-2.tar.zst"
     error_message = "Uploaded by the Terraform host, under the upload name"
   }
 }
