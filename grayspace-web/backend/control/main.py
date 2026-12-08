@@ -72,12 +72,14 @@ def check_sign_in():
     if not settings.provider_list:
         raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS is '{settings.auth_providers}', which leaves nobody a way to sign in: "
                            "local, or oidc with GRAYSPACE_OIDC_AUTHORITY and GRAYSPACE_PUBLIC_URL")
-    if settings.public_url:
-        # Keycloak returns the browser under PUBLIC_URL's path, and the flow's cookies are under the base path
-        path = urlsplit(settings.public_address).path
-        if path != settings.base_path:
-            raise RuntimeError(f"GRAYSPACE_PUBLIC_URL is '{settings.public_url}', whose path ({path or '/'}) isn't GRAYSPACE_BASE_PATH "
-                               f"({settings.base_path or 'unset, the root'}): give the origin alone, or the base path's address")
+    if settings.public_url and urlsplit(settings.public_address).path != settings.base_path:
+        # Keycloak returns the browser under PUBLIC_URL's path, and the flow's cookies are under the base path:
+        # Keycloak sign-in can't work, which only matters when it's on
+        problem = (f"GRAYSPACE_PUBLIC_URL is '{settings.public_url}', whose path ({urlsplit(settings.public_address).path}) isn't "
+                   f"GRAYSPACE_BASE_PATH ({settings.base_path or 'unset, the root'}): give the origin alone, or the base path's address")
+        if "oidc" in settings.provider_list:
+            raise RuntimeError(problem)
+        logger.warning("%s; Keycloak sign-in would fail", problem)
     roles = [*settings.oidc_role_mapping.values(), settings.oidc_default_role]
     bad = sorted({r for r in roles if r not in users.ROLES})
     if settings.oidc_enabled and bad:

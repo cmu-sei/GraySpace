@@ -6822,7 +6822,7 @@
           "url": {
             "type": "string",
             "title": "Url",
-            "description": "The deployment's base URL: the Terrain API is at {url}/api/v1"
+            "description": "The deployment's base URL, a path from the server's origin (under its base path when it has one): the Terrain API is at {url}/api/v1"
           },
           "placement": {
             "anyOf": [
@@ -6973,7 +6973,7 @@
           "url": {
             "type": "string",
             "title": "Url",
-            "description": "The deployment's base URL: the Terrain API is at {url}/api/v1"
+            "description": "The deployment's base URL, a path from the server's origin (under its base path when it has one): the Terrain API is at {url}/api/v1"
           },
           "placement": {
             "anyOf": [

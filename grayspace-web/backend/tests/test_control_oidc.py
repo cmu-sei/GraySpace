@@ -567,6 +567,10 @@ class KeycloakOff(Base):
 
     def test_a_public_address_outside_the_base_path_doesnt_start(self):
         # Keycloak would return the browser where the flow's cookies (under the base path) aren't sent
+        keycloak = (patch.object(settings, "auth_providers", "local,oidc"), patch.object(settings, "oidc_authority", REALM))
+        for p in keycloak:
+            p.start()
+            self.addCleanup(p.stop)  # A no-op once stopped below
         for public, base in ((f"{UI}/grayspace", ""), (f"{UI}/other", "/grayspace"), (f"{UI}/grayspace/x", "/grayspace")):
             with self.subTest(public=public, base=base), patch.object(settings, "public_url", public), \
                     patch.object(settings, "base_path", base), self.assertRaisesRegex(RuntimeError, "GRAYSPACE_BASE_PATH"):
@@ -575,6 +579,13 @@ class KeycloakOff(Base):
             with self.subTest(public=public, base=base), patch.object(settings, "public_url", public), \
                     patch.object(settings, "base_path", base):
                 main.check_sign_in()
+        for p in keycloak:
+            p.stop()
+        # Without Keycloak sign-in nothing reads it: a warning, and the server starts
+        with patch.object(settings, "public_url", f"{UI}/grayspace"), patch.object(settings, "auth_providers", "local"), \
+                self.assertLogs("control", "WARNING") as logs:
+            main.check_sign_in()
+        self.assertIn("GRAYSPACE_BASE_PATH", "\n".join(logs.output))
 
     def test_an_older_environment_listing_oidc_still_starts_with_local(self):
         with patch.object(settings, "auth_providers", "local,oidc"), patch.object(settings, "oidc_authority", None), \
