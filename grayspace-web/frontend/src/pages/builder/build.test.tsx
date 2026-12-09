@@ -224,6 +224,38 @@ describe('the builder', () => {
     expect(screen.getByText(/Nothing is deployed on ex1 yet/)).toBeInTheDocument();
   });
 
+  it('sets the router password, then checks again', async () => {
+    const calls = serve((url, init) => (init?.method === 'PATCH' && url.endsWith('/api/v1/deployments/ex1')
+      ? { body: deployment('ex1', { secrets: ['router_password'] }) } : undefined));
+    wizard('base');
+    expect(await screen.findByText('not set')).toBeInTheDocument();
+    const set = screen.getByRole('button', { name: 'Set' });
+    fireEvent.change(screen.getByLabelText('Router password'), { target: { value: 'abc' } });
+    expect(screen.getByText('At least 5 characters')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Router password'), { target: { value: 's3cret;)(*&' } });
+    fireEvent.change(screen.getByLabelText('Confirm router password'), { target: { value: 's3cret;)(*' } });
+    expect(screen.getByText("The passwords don't match")).toBeInTheDocument();
+    expect(set).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Confirm router password'), { target: { value: 's3cret;)(*&' } });
+    const checked = calls.filter((c) => c.url.includes('/core/preflight')).length;
+    await act(async () => fireEvent.click(set));
+    const patch = calls.find((c) => c.init?.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init!.body))).toEqual({ router_password: 's3cret;)(*&' });
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.url.includes('/core/preflight')).length).toBeGreaterThan(checked));
+  });
+
+  it("locks the router password once the core is deployed, and without build access", async () => {
+    serve();
+    const { unmount } = wizard('base', deployment('ex1', { secrets: ['router_password'], core: { status: 'healthy' } }));
+    expect(await screen.findByText('set')).toBeInTheDocument();
+    expect(screen.getByLabelText('Router password')).toBeDisabled();
+    expect(screen.getByText(/destroy it to change the password/)).toBeInTheDocument();
+    unmount();
+    wizard('base', deployment('ex1', { my_access: ['read', 'operate'] }));
+    expect(await screen.findByLabelText('Router password')).toBeDisabled();
+  });
+
   it('previews a version: its map, and its ISPs with their routers', async () => {
     const router = (id: string, isp: string, location: string) => ({ type: 'Feature', id, geometry: { type: 'Point', coordinates: [0, 0] }, properties: { id, kind: 'router', isp, asn: 1, location } });
     serve((url) => (url.includes('/api/v1/core/preview?version=grayspace%2F2026.11&scope=full')

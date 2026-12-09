@@ -83,7 +83,7 @@ export const BuildWizard: React.FC<{ deployment: Deployment; step?: string }> = 
       </nav>
       {b.loading ? <div className="gs-empty">Loading the draft…</div> : (
         <>
-          {current === 'base' && <BaseStep b={b} readOnly={readOnly} />}
+          {current === 'base' && <BaseStep b={b} deployment={deployment} readOnly={readOnly} />}
           {current === 'enclaves' && <EnclavesStep b={b} readOnly={readOnly} />}
           {current === 'dns' && <DnsStep b={b} readOnly={readOnly} />}
           {current === 'certificates' && <CertificatesStep b={b} readOnly={readOnly} live={live} />}

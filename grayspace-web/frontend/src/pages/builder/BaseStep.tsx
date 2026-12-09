@@ -1,16 +1,18 @@
-/** Step 1: which shipped base version (GET /base/versions), its scope and preset, and whether this site can deploy it (GET /base/preflight). */
+/** Step 1: which shipped base version (GET /base/versions), its scope and preset, the core's router password, and whether this site can deploy it (GET /base/preflight). */
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { apiService } from '../../services/api';
 import { PresetSummary } from '../../types';
 import { Preflight } from '../../types/build';
+import { Deployment } from '../../types/control';
 import { Tip } from '../../components/Tip';
 import { ReadinessChecks } from './ReadinessChecks';
+import { RouterPassword } from './RouterPassword';
 import { Builder } from './useBuilder';
 
 // Leaflet loads only when a preview opens
 const BasePreview = lazy(() => import('./BasePreview'));
 
-export const BaseStep: React.FC<{ b: Builder; readOnly: boolean }> = ({ b, readOnly }) => {
+export const BaseStep: React.FC<{ b: Builder; deployment: Deployment; readOnly: boolean }> = ({ b, deployment, readOnly }) => {
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +101,7 @@ export const BaseStep: React.FC<{ b: Builder; readOnly: boolean }> = ({ b, readO
               </select>
             </div>
           )}
+          <RouterPassword deployment={deployment} readOnly={readOnly} onSaved={check} />
         </div>
       </div>
       <div className="gs-box">

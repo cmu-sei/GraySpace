@@ -289,4 +289,6 @@ export interface UpdateDeployment {
   default?: boolean;
   placement?: Placement;
   options?: DeploymentOptions;
+  /** Write-only; empty clears it. Build access may send it alone, while nothing is deployed. */
+  router_password?: string;
 }

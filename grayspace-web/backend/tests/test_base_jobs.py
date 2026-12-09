@@ -557,6 +557,12 @@ class RealPreflight(unittest.TestCase):
         _, checks = self.checks()
         self.assertEqual(checks["environment"].status, "error")
         self.assertIn("TF_VAR_proxmox_node", checks["environment"].message)
+        self.assertEqual(checks["router_password"].status, "error")
+        self.assertIn("Core step", checks["router_password"].message)
+
+    def test_router_password_is_its_own_check(self):
+        _, checks = self.checks()
+        self.assertEqual((checks["environment"].status, checks["router_password"].status), ("ok", "ok"))
 
 
 if __name__ == "__main__":

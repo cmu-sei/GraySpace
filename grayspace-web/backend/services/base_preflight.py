@@ -29,7 +29,6 @@ REQUIRED = [
     "TF_VAR_proxmox_mgmt_bridge",
     "TF_VAR_proxmox_vm_bridge",
     "TF_VAR_environment_id",
-    "TF_VAR_router_password",
 ]
 # The Crucible provider's settings (terraform/providers.tf), needed when TF_VAR_configure_crucible is true
 CRUCIBLE = ["username", "password", "auth_url", "token_url", "client_id", "client_scopes", "vm_api_url",
@@ -130,6 +129,11 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
         checks.append(_check("environment", "error", f"TF_VAR_environment_id '{env_id}' is longer than 4 characters; Proxmox vnet IDs would exceed 8 (V1)"))
     else:
         checks.append(_check("environment", "ok", "Every required setting is present"))
+    if env.get("TF_VAR_router_password"):
+        checks.append(_check("router_password", "ok", "The core's root password is set"))
+    else:
+        checks.append(_check("router_password", "error", "No root password for the core's containers: set the router password "
+                             "in the Core step's options (or TF_VAR_router_password in the site's environment file)"))
 
     tfvars = None
     if not version:

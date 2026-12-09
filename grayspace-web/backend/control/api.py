@@ -220,8 +220,10 @@ async def get_deployment(deployment_id: str, principal: Principal = Depends(auth
 async def update_deployment(deployment_id: str, body: UpdateDeployment, principal: Principal = Depends(auth.current)):
     """name and description change any time; placement (a connection and node), options and
     router_password only while nothing is deployed, and the worker restarts with them (owners and
-    admins). default: admins. proxmox and credentials are the connection's: refused."""
-    record = _get(deployment_id, principal, "members:manage")
+    admins; router_password on its own, members with build access too). default: admins. proxmox
+    and credentials are the connection's: refused."""
+    only_password = body.model_fields_set == {"router_password"}
+    record = _get(deployment_id, principal, "build" if only_password else "members:manage")
     if body.default is not None and not principal.can("deployments:all"):
         raise HTTPException(403, "Only admins choose the default deployment")
     _call(registry.refuse_legacy, body)
@@ -231,7 +233,7 @@ async def update_deployment(deployment_id: str, body: UpdateDeployment, principa
     if options.get("player") is False and (record.get("options") or {}).get("player"):
         await _no_player_view(record)
     if settings_change and not only_player:
-        await _nothing_deployed(record, "change where it runs")
+        await _nothing_deployed(record, "change the router password" if only_password else "change where it runs")
     record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change,
                                      platform.restricted(principal.can("platform:manage")))
     if settings_change:
