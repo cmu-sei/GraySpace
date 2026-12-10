@@ -68,6 +68,15 @@ describe('the readiness checks', () => {
     fireEvent.click(screen.getByText('Proxmox'));
     expect(screen.getByText("Node 'pve' answers")).toBeInTheDocument();
   });
+
+  it('gives a check its detail as a tooltip, on its group while closed', () => {
+    const ssh = { name: 'ssh', status: 'warning', message: 'SSH to pve:22 is closed', detail: 'Only uploads need SSH' } as const;
+    render(<ReadinessChecks preflight={{ ready: true, version: 'grayspace/2026.11', scope: 'full', checks: [checks[0], ssh] }} />);
+    expect(screen.getByText('SSH to pve:22 is closed')).toBeInTheDocument();
+    expect(screen.getByRole('note', { name: 'Only uploads need SSH' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Proxmox'));
+    expect(screen.getAllByRole('note', { name: 'Only uploads need SSH' })).toHaveLength(1);
+  });
 });
 
 describe('the DNS step', () => {

@@ -432,14 +432,22 @@ class RealPreflight(unittest.TestCase):
         self.assertFalse(result.ready)
         self.assertEqual(checks["version"].status, "error")
 
-    def test_storage_without_snippets_and_a_missing_bridge_are_errors(self):
-        self.storages[1]["content"] = "iso,vztmpl"
+    def test_storage_without_templates_and_a_missing_bridge_are_errors(self):
+        self.storages[1]["content"] = "iso,snippets"
         self.networks.pop()
         result, _ = self.checks()
         errors = " ".join(c.message for c in result.checks if c.status == "error")
         self.assertFalse(result.ready)
-        self.assertIn("snippets", errors)
+        self.assertIn("vztmpl", errors)
         self.assertIn("vmbr1", errors)
+
+    def test_no_snippets_and_no_ssh_are_ready(self):
+        self.storages[1]["content"] = "iso,vztmpl"
+        with patch.object(base_preflight, "_ssh_port", AsyncMock(return_value=False)):
+            result, checks = self.checks()
+        self.assertTrue(result.ready, [c for c in result.checks if c.status == "error"])
+        self.assertEqual(checks["ssh"].status, "warning")
+        self.assertIn("alpine_image_transfer", checks["ssh"].detail)
 
     def test_a_bridge_may_be_an_sdn_vnet(self):
         self.networks = [{"iface": "vmbr1"}]

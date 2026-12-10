@@ -13,6 +13,8 @@ export interface PreflightCheck {
   name: string;
   status: 'ok' | 'warning' | 'error' | 'unchecked';
   message: string;
+  /** Why it matters or when it applies: a tooltip */
+  detail?: string | null;
 }
 
 export interface Preflight {

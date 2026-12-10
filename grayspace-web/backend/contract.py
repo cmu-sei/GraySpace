@@ -173,6 +173,8 @@ with only that field), while nothing is deployed; the password needs at least 5 
 and an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from
 the other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer
 (it was `unknown`, which also means a deployed core whose health can't be read).
+A core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:
+GraySpace uploads no snippets, so the file storage needs only `vztmpl` content.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
