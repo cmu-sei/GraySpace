@@ -432,14 +432,22 @@ class RealPreflight(unittest.TestCase):
         self.assertFalse(result.ready)
         self.assertEqual(checks["version"].status, "error")
 
-    def test_storage_without_snippets_and_a_missing_bridge_are_errors(self):
-        self.storages[1]["content"] = "iso,vztmpl"
+    def test_storage_without_templates_and_a_missing_bridge_are_errors(self):
+        self.storages[1]["content"] = "iso,snippets"
         self.networks.pop()
         result, _ = self.checks()
         errors = " ".join(c.message for c in result.checks if c.status == "error")
         self.assertFalse(result.ready)
-        self.assertIn("snippets", errors)
+        self.assertIn("vztmpl", errors)
         self.assertIn("vmbr1", errors)
+
+    def test_no_snippets_and_no_ssh_are_ready(self):
+        self.storages[1]["content"] = "iso,vztmpl"
+        with patch.object(base_preflight, "_ssh_port", AsyncMock(return_value=False)):
+            result, checks = self.checks()
+        self.assertTrue(result.ready, [c for c in result.checks if c.status == "error"])
+        self.assertEqual(checks["ssh"].status, "warning")
+        self.assertIn("alpine_image_transfer", checks["ssh"].detail)
 
     def test_a_bridge_may_be_an_sdn_vnet(self):
         self.networks = [{"iface": "vmbr1"}]
@@ -467,9 +475,22 @@ class RealPreflight(unittest.TestCase):
     def test_proxmox_down_is_an_error(self):
         from services.proxmox_client import proxmox_client
 
-        with patch.object(proxmox_client, "get_node_status", MagicMock(return_value=None)):
+        with patch.object(proxmox_client, "get_node_status", MagicMock(return_value=None)), \
+                patch.object(proxmox_client, "last_error", "Connection to 127.0.0.1 timed out"), patch.object(settings, "proxmox_api_port", 443):
             _, checks = self.checks()
         self.assertEqual(checks["proxmox"].status, "error")
+        # Where it went and why, not only the host
+        self.assertIn("https://127.0.0.1:443", checks["proxmox"].message)
+        self.assertIn("timed out", checks["proxmox"].message)
+
+    def test_the_proxmox_client_connects_on_the_configured_port(self):
+        from services import proxmox_client as module
+
+        client = module.ProxmoxClient()
+        with patch.object(module, "ProxmoxAPI") as api, patch.object(settings, "proxmox_api_port", 443), \
+                patch.object(settings, "proxmox_api_token", "u@pve!t=1"), patch.object(module.dev_simulation, "enabled", return_value=False):
+            client._connect()
+        self.assertEqual(api.call_args.kwargs["port"], 443)
 
     def test_too_little_memory_is_a_warning(self):
         self.memory = 1024 ** 3
@@ -557,6 +578,12 @@ class RealPreflight(unittest.TestCase):
         _, checks = self.checks()
         self.assertEqual(checks["environment"].status, "error")
         self.assertIn("TF_VAR_proxmox_node", checks["environment"].message)
+        self.assertEqual(checks["router_password"].status, "error")
+        self.assertIn("Core step", checks["router_password"].message)
+
+    def test_router_password_is_its_own_check(self):
+        _, checks = self.checks()
+        self.assertEqual((checks["environment"].status, checks["router_password"].status), ("ok", "ok"))
 
 
 if __name__ == "__main__":

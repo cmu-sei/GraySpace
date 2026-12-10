@@ -2,8 +2,8 @@
 
 GET /api/v1/core/preflight runs these checks, and so does a deploy job's first stage. Each check
 is ok, warning, error or unchecked; a deploy is refused while any is an error. They cover what has
-made first deploys fail: missing settings, the Proxmox API, storages that don't take snippets or
-templates, missing bridges, SDN, SSH to the host, and capacity.
+made first deploys fail: missing settings, the Proxmox API, storages that don't take container
+disks or templates, missing bridges, SDN, SSH to the host (a warning), and capacity.
 """
 import asyncio
 import json
@@ -29,7 +29,6 @@ REQUIRED = [
     "TF_VAR_proxmox_mgmt_bridge",
     "TF_VAR_proxmox_vm_bridge",
     "TF_VAR_environment_id",
-    "TF_VAR_router_password",
 ]
 # The Crucible provider's settings (terraform/providers.tf), needed when TF_VAR_configure_crucible is true
 CRUCIBLE = ["username", "password", "auth_url", "token_url", "client_id", "client_scopes", "vm_api_url",
@@ -40,8 +39,15 @@ MANAGEMENT = {"prometheus": (4096, 16)}
 GIB = 1024 ** 3
 
 
-def _check(name: str, status: str, message: str) -> PreflightCheck:
-    return PreflightCheck(name=name, status=status, message=message)
+def _check(name: str, status: str, message: str, detail: Optional[str] = None) -> PreflightCheck:
+    return PreflightCheck(name=name, status=status, message=message, detail=detail)
+
+
+# GraySpace uploads no snippets any more (VMs use Proxmox's cloud-init drive, over the API), so the
+# file storage needn't take them and a closed port 22 doesn't stop a deploy
+SSH_DETAIL = ("Nothing GraySpace deploys by default needs SSH to the node: images are downloaded by the node and VMs use "
+              "Proxmox's cloud-init drive. The Terraform provider may still use SSH to upload VM images when "
+              "TF_VAR_alpine_image_transfer is upload.")
 
 
 def _true(value: Optional[str]) -> bool:
@@ -130,6 +136,11 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
         checks.append(_check("environment", "error", f"TF_VAR_environment_id '{env_id}' is longer than 4 characters; Proxmox vnet IDs would exceed 8 (V1)"))
     else:
         checks.append(_check("environment", "ok", "Every required setting is present"))
+    if env.get("TF_VAR_router_password"):
+        checks.append(_check("router_password", "ok", "The core's root password is set"))
+    else:
+        checks.append(_check("router_password", "error", "No root password for the core's containers: set the router password "
+                             "in the Core step's options (or TF_VAR_router_password in the site's environment file)"))
 
     tfvars = None
     if not version:
@@ -151,8 +162,9 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
 
     node = await asyncio.to_thread(proxmox_client.get_node_status)
     if node is None:
-        checks.append(_check("proxmox", "error", f"The Proxmox API at {env.get('TF_VAR_proxmox_host_addr') or '?'} or node "
-                             f"'{env.get('TF_VAR_proxmox_node') or '?'}' didn't answer"))
+        why = f": {proxmox_client.last_error[:300]}" if proxmox_client.last_error else ""
+        checks.append(_check("proxmox", "error", f"The Proxmox API at https://{env.get('TF_VAR_proxmox_host_addr') or '?'}:"
+                             f"{settings.proxmox_api_port} or node '{env.get('TF_VAR_proxmox_node') or '?'}' didn't answer{why}"))
     else:
         checks.append(_check("proxmox", "ok", f"Node '{env.get('TF_VAR_proxmox_node')}' answers"))
         checks.extend(await _node_checks(env))
@@ -162,8 +174,8 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
     host = env.get("TF_VAR_proxmox_host_addr")
     if host:
         ok = await _ssh_port(host)
-        checks.append(_check("ssh", "ok" if ok else "error", f"SSH to {host} is open" if ok else
-                             f"SSH to {host}:22 is closed; the provider uploads snippets (VM cloud-init) over SSH"))
+        checks.append(_check("ssh", "ok" if ok else "warning", f"SSH to {host} is open" if ok else f"SSH to {host}:22 is closed",
+                             SSH_DETAIL))
 
     if crucible_enabled(env):
         checks.extend(await _crucible_checks(env))
@@ -209,7 +221,7 @@ async def _node_checks(env: Dict[str, str]) -> List[PreflightCheck]:
     checks = []
     storages = await asyncio.to_thread(proxmox_client.get_node_storages) or []
     by_name = {s.get("storage"): s for s in storages}
-    for setting, content in (("TF_VAR_proxmox_blockstore", ["rootdir"]), ("TF_VAR_proxmox_filestore", ["snippets", "vztmpl"])):
+    for setting, content in (("TF_VAR_proxmox_blockstore", ["rootdir"]), ("TF_VAR_proxmox_filestore", ["vztmpl"])):
         name = env.get(setting)
         if not name:
             continue

@@ -237,7 +237,7 @@ export interface DeploymentEvent {
 }
 
 /** What the switcher and the home page say about a deployment. */
-export type DeploymentState = 'none' | 'draft' | 'deploying' | 'live' | 'degraded' | 'failed' | 'down';
+export type DeploymentState = 'none' | 'draft' | 'deploying' | 'live' | 'degraded' | 'failed' | 'down' | 'unreachable';
 
 export interface DirectoryEntry {
   username: string;
@@ -289,4 +289,6 @@ export interface UpdateDeployment {
   default?: boolean;
   placement?: Placement;
   options?: DeploymentOptions;
+  /** Write-only; empty clears it. Build access may send it alone, while nothing is deployed. */
+  router_password?: string;
 }

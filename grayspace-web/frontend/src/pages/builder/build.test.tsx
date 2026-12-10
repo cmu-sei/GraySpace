@@ -68,6 +68,15 @@ describe('the readiness checks', () => {
     fireEvent.click(screen.getByText('Proxmox'));
     expect(screen.getByText("Node 'pve' answers")).toBeInTheDocument();
   });
+
+  it('gives a check its detail as a tooltip, on its group while closed', () => {
+    const ssh = { name: 'ssh', status: 'warning', message: 'SSH to pve:22 is closed', detail: 'Only uploads need SSH' } as const;
+    render(<ReadinessChecks preflight={{ ready: true, version: 'grayspace/2026.11', scope: 'full', checks: [checks[0], ssh] }} />);
+    expect(screen.getByText('SSH to pve:22 is closed')).toBeInTheDocument();
+    expect(screen.getByRole('note', { name: 'Only uploads need SSH' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Proxmox'));
+    expect(screen.getAllByRole('note', { name: 'Only uploads need SSH' })).toHaveLength(1);
+  });
 });
 
 describe('the DNS step', () => {
@@ -222,6 +231,42 @@ describe('the builder', () => {
     expect(screen.getByText('134 routers')).toBeInTheDocument();
     expect(await screen.findByText('Ready to deploy')).toBeInTheDocument();
     expect(screen.getByText(/Nothing is deployed on ex1 yet/)).toBeInTheDocument();
+  });
+
+  it('sets the router password, then checks again', async () => {
+    const calls = serve((url, init) => (init?.method === 'PATCH' && url.endsWith('/api/v1/deployments/ex1')
+      ? { body: deployment('ex1', { secrets: ['router_password'] }) } : undefined));
+    wizard('base');
+    expect(await screen.findByText('not set')).toBeInTheDocument();
+    const set = screen.getByRole('button', { name: 'Set' });
+    fireEvent.change(screen.getByLabelText('Router password'), { target: { value: 'abc' } });
+    expect(screen.getByText('At least 5 characters')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Router password'), { target: { value: 's3cret;)(*&' } });
+    fireEvent.change(screen.getByLabelText('Confirm router password'), { target: { value: 's3cret;)(*' } });
+    expect(screen.getByText("The passwords don't match")).toBeInTheDocument();
+    expect(set).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Confirm router password'), { target: { value: 's3cret;)(*&' } });
+    const checked = calls.filter((c) => c.url.includes('/core/preflight')).length;
+    await act(async () => fireEvent.click(set));
+    const patch = calls.find((c) => c.init?.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init!.body))).toEqual({ router_password: 's3cret;)(*&' });
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.url.includes('/core/preflight')).length).toBeGreaterThan(checked));
+  });
+
+  it("locks the router password once the core is deployed, while that can't be told, and without build access", async () => {
+    serve();
+    const { unmount } = wizard('base', deployment('ex1', { secrets: ['router_password'], core: { status: 'healthy' } }));
+    expect(await screen.findByText('set')).toBeInTheDocument();
+    expect(screen.getByLabelText('Router password')).toBeDisabled();
+    expect(screen.getByText(/destroy it to change the password/)).toBeInTheDocument();
+    unmount();
+    const { unmount: unmount2 } = wizard('base', deployment('ex1', { my_access: ['read', 'operate'] }));
+    expect(await screen.findByLabelText('Router password')).toBeDisabled();
+    unmount2();
+    wizard('base', deployment('ex1', { core: { status: 'unreachable' }, summary: null }));
+    expect(await screen.findByLabelText('Router password')).toBeDisabled();
+    expect(screen.getAllByText(/backend isn't answering/).length).toBe(2);
   });
 
   it('previews a version: its map, and its ISPs with their routers', async () => {

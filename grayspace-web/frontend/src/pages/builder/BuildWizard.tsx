@@ -35,6 +35,7 @@ const Banner: React.FC<{ deployment: Deployment; canBuild: boolean }> = ({ deplo
   const id = deployment.id;
   return (
     <>
+      {state === 'unreachable' && <div className="gs-banner warn">{id}'s backend isn't answering, so whether its core is deployed can't be told. Check the server's storage and logs; this page follows when it answers.</div>}
       {state === 'none' && <div className="gs-banner warn">Nothing is deployed on {id} yet. Choose a core and enclaves, then deploy from Review.</div>}
       {state === 'deploying' && job && <div className="gs-banner info">⟳ {job.kind}{job.stage ? `: ${job.stage}` : ''}{job.attempt ? ` (${job.attempt})` : ''}. <Link to={`/d/${id}/jobs/${job.id}`}>Follow it</Link></div>}
       {state === 'failed' && <div className="gs-banner bad">The last core job failed. <Link to={`/d/${id}/jobs/${deployment.summary?.last_core_job?.id}`}>See why</Link>, or retry it from Jobs.</div>}
@@ -83,7 +84,7 @@ export const BuildWizard: React.FC<{ deployment: Deployment; step?: string }> = 
       </nav>
       {b.loading ? <div className="gs-empty">Loading the draft…</div> : (
         <>
-          {current === 'base' && <BaseStep b={b} readOnly={readOnly} />}
+          {current === 'base' && <BaseStep b={b} deployment={deployment} readOnly={readOnly} />}
           {current === 'enclaves' && <EnclavesStep b={b} readOnly={readOnly} />}
           {current === 'dns' && <DnsStep b={b} readOnly={readOnly} />}
           {current === 'certificates' && <CertificatesStep b={b} readOnly={readOnly} live={live} />}

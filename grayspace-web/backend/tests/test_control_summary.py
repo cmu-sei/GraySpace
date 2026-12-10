@@ -5,6 +5,8 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+
 from control import api
 
 
@@ -54,6 +56,14 @@ class StaleWhileRefreshing(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(self.get.await_count, 2)
         self.publish.assert_not_called()
+
+    async def test_a_worker_that_doesnt_answer_is_unreachable_not_unknown(self):
+        self.get.side_effect = httpx.ReadTimeout("slow")
+        self.assertEqual((await api.summary("d1"))[0].status, "unreachable")
+        api._summary_cache.clear()
+        self.get.side_effect = None
+        self.get.return_value = worker("unknown")
+        self.assertEqual((await api.summary("d1"))[0].status, "unknown")
 
     async def test_fresh_waits_for_the_worker(self):
         await api.summary("d1")

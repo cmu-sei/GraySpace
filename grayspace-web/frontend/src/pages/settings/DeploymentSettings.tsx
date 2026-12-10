@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { control } from '../../api/control';
 import { apiService } from '../../services/api';
 import { canIn } from '../../auth/AuthProvider';
-import { deploymentState, isLive } from '../../shell/deployments';
+import { mayHaveDeployed } from '../../shell/deployments';
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { PlacementPicker } from '../../components/PlacementPicker';
 import { Tip } from '../../components/Tip';
@@ -26,7 +26,7 @@ export const DeploymentSettings: React.FC<{ deployment: Deployment }> = ({ deplo
   const [adding, setAdding] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const deployed = isLive(deployment) || deploymentState(deployment) === 'deploying' || Boolean(deployment.summary?.instances_live);
+  const deployed = mayHaveDeployed(deployment);
   const id = deployment.id;
 
   useEffect(() => {

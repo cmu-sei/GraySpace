@@ -72,9 +72,11 @@ async def _fetch(deployment_id: str) -> Tuple[BaseSummary, Optional[DeploymentSu
                             routers=base.get("routers"))
         rest = DeploymentSummary(**{k: v for k, v in body.items() if k in DeploymentSummary.model_fields})
     except httpx.HTTPStatusError as e:
-        found = await _base_only(deployment_id) if e.response.status_code == 404 else BaseSummary(status="unknown")
+        found = await _base_only(deployment_id) if e.response.status_code == 404 else BaseSummary(status="unreachable")
     except (httpx.HTTPError, OSError, ValueError):
-        found = BaseSummary(status="unknown")
+        # Not the worker's unknown (a core it can't see the health of): whether anything is deployed
+        # can't be told, and the UI says so instead of guessing
+        found = BaseSummary(status="unreachable")
     _summary_cache[deployment_id] = (time.monotonic(), found, rest)
     return found, rest
 
@@ -85,7 +87,7 @@ async def _base_only(deployment_id: str) -> BaseSummary:
         body = await worker_get(deployment_id, "/api/v1/base")
         return BaseSummary(status=body.get("status") or "unknown", version=body.get("version"))
     except (httpx.HTTPError, OSError, ValueError):
-        return BaseSummary(status="unknown")
+        return BaseSummary(status="unreachable")
 
 
 async def base_summary(deployment_id: str, fresh: bool = False) -> Optional[BaseSummary]:
@@ -220,8 +222,10 @@ async def get_deployment(deployment_id: str, principal: Principal = Depends(auth
 async def update_deployment(deployment_id: str, body: UpdateDeployment, principal: Principal = Depends(auth.current)):
     """name and description change any time; placement (a connection and node), options and
     router_password only while nothing is deployed, and the worker restarts with them (owners and
-    admins). default: admins. proxmox and credentials are the connection's: refused."""
-    record = _get(deployment_id, principal, "members:manage")
+    admins; router_password on its own, members with build access too). default: admins. proxmox
+    and credentials are the connection's: refused."""
+    only_password = body.model_fields_set == {"router_password"}
+    record = _get(deployment_id, principal, "build" if only_password else "members:manage")
     if body.default is not None and not principal.can("deployments:all"):
         raise HTTPException(403, "Only admins choose the default deployment")
     _call(registry.refuse_legacy, body)
@@ -231,7 +235,7 @@ async def update_deployment(deployment_id: str, body: UpdateDeployment, principa
     if options.get("player") is False and (record.get("options") or {}).get("player"):
         await _no_player_view(record)
     if settings_change and not only_player:
-        await _nothing_deployed(record, "change where it runs")
+        await _nothing_deployed(record, "change the router password" if only_password else "change where it runs")
     record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change,
                                      platform.restricted(principal.can("platform:manage")))
     if settings_change:

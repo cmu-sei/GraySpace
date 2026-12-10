@@ -8,7 +8,7 @@ import React, { Suspense, useLayoutEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { apiService } from '../services/api';
 import { useTopologyStore } from '../stores/topologyStore';
-import { isLive } from './deployments';
+import { isLive, isUnreachable } from './deployments';
 import { useDeployments } from './DeploymentsProvider';
 import { isOperateSection, landing, Section, SECTIONS } from './sections';
 import { lazyNamed } from '../utils/lazy';
@@ -42,6 +42,13 @@ export const DeploymentShell: React.FC = () => {
   }
   const live = isLive(deployment);
   if (!section || !SECTIONS.includes(section as Section)) return <Navigate to={`/d/${deployment.id}/${landing(live)}`} replace />;
+  if (isOperateSection(section) && isUnreachable(deployment)) {
+    return (
+      <div className="gs-page"><div className="gs-banner warn">
+        {deployment.id}'s backend isn't answering, so whether its core is deployed can't be told. This page follows when it answers.
+      </div></div>
+    );
+  }
   if (isOperateSection(section) && !live) return <Navigate to={`/d/${deployment.id}/build`} replace />;
   if (section === 'settings' && !deployment.my_access.includes('members:manage')) return <Navigate to={`/d/${deployment.id}/${landing(live)}`} replace />;
   if (deployment.worker.state !== 'running') {

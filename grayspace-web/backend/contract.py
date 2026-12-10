@@ -171,6 +171,13 @@ workstation with its command line tools, Burp Suite and Wireshark, which the `gh
 Since 1.33 an image has an `os_version`, the OS release (e.g. `24.04`; none for application containers), and the
 shipped images' descriptions say what an image adds without repeating its OS release or the roles it supports: a
 role's `os_families` and `image_types` say which images it runs on.
+Since 1.34 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`
+with only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,
+and an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from
+the other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer
+(it was `unknown`, which also means a deployed core whose health can't be read).
+A core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:
+GraySpace uploads no snippets, so the file storage needs only `vztmpl` content.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -203,7 +210,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.33.0",
+        version="1.34.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

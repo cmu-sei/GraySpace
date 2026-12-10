@@ -200,7 +200,12 @@ curl -H "$H" -X POST https://grayspace.example/deployments/abd/api/v1/core/deplo
   - `options`: `player` (a Crucible Player view) with `player_connection`
     when there is more than one Crucible connection. `use_custom_image` is accepted and ignored
     (contract 1.12): every Alpine guest uses the GraySpace image
-  - `router_password`, write-only: only whether it is set is returned
+  - `router_password`, write-only: only whether it is set is returned. The root password of the
+    core's containers, set by Terraform when it creates them, so it changes only while nothing is
+    deployed. Builders set it in the Core step's options: a member with build access may send it
+    on its own (contract 1.34). At least 5 characters (Proxmox's minimum); empty clears it, and
+    the site's `TF_VAR_router_password` applies. The core preflight's `router_password` check is
+    an error while neither is set
 
   `proxmox` and `credentials` from before connections are refused (422). The response's `proxmox`
   is where the deployment runs, resolved from its placement.

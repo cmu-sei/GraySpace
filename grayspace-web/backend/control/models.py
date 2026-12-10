@@ -1,7 +1,7 @@
 """The deployments resource (/api/v1/deployments)."""
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 ID_PATTERN = r"^[a-z][a-z0-9]{0,3}$"
 CONNECTION_ID = r"^[a-z][a-z0-9-]{0,31}$"
@@ -247,6 +247,22 @@ class DeploymentOptions(BaseModel):
     player_connection: Optional[str] = Field(None, description="The Crucible connection; the only one when unset")
 
 
+ROUTER_PASSWORD = ("Root password of the core's containers: routers, core DNS and CAs, Prometheus (TF_VAR_router_password). "
+                   "Write-only. Set when they are created, so it changes only while nothing is deployed")
+
+
+def _check_router_password(value: Optional[str], clear: bool = False) -> Optional[str]:
+    """Proxmox refuses a container password under 5 characters; control characters would break the
+    environment file's lines and the tfvars."""
+    if value is None or (clear and value == ""):
+        return value
+    if len(value) < 5:
+        raise ValueError("The router password needs at least 5 characters (Proxmox's minimum)")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("The router password can't have control characters")
+    return value
+
+
 class CreateDeployment(BaseModel):
     id: str = Field(..., pattern=ID_PATTERN, description="The deployment's environment_id: 1-4 lowercase letters and digits, "
                     "starting with a letter. It prefixes every Proxmox resource the deployment creates")
@@ -257,8 +273,13 @@ class CreateDeployment(BaseModel):
                                      description="Deprecated: give placement. Refused when set")
     credentials: Optional[ProxmoxCredentials] = Field(None, deprecated=True, description="Deprecated: the connection's. Refused when set")
     options: DeploymentOptions = Field(default_factory=DeploymentOptions)
-    router_password: Optional[str] = Field(None, description="Root password of the routers (TF_VAR_router_password). Write-only")
+    router_password: Optional[str] = Field(None, description=ROUTER_PASSWORD)
     default: bool = Field(False, description="Make it the default deployment, which the un-prefixed /api routes reach")
+
+    @field_validator("router_password")
+    @classmethod
+    def _router_password(cls, value: Optional[str]) -> Optional[str]:
+        return _check_router_password(value)
 
 
 class UpdateDeployment(BaseModel):
@@ -270,7 +291,13 @@ class UpdateDeployment(BaseModel):
     proxmox: Optional[ProxmoxSettings] = Field(None, deprecated=True, description="Deprecated: give placement. Refused when set")
     credentials: Optional[ProxmoxCredentials] = Field(None, deprecated=True, description="Deprecated: the connection's. Refused when set")
     options: Optional[DeploymentOptions] = None
-    router_password: Optional[str] = None
+    router_password: Optional[str] = Field(None, description=ROUTER_PASSWORD + ". Members with build access may set it on its "
+                                           "own; empty clears it, and the site's TF_VAR_router_password applies")
+
+    @field_validator("router_password")
+    @classmethod
+    def _router_password(cls, value: Optional[str]) -> Optional[str]:
+        return _check_router_password(value, clear=True)
 
 
 class WorkerStatus(BaseModel):
@@ -282,8 +309,9 @@ class WorkerStatus(BaseModel):
 
 
 class BaseSummary(BaseModel):
-    status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core), or unknown when the worker "
-                        "doesn't answer")
+    status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, "
+                        "degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't "
+                        "answer, so whether anything is deployed can't be told (since 1.34; unknown before)")
     version: Optional[Any] = None
     scope: Optional[str] = Field(None, description="full or tier1, when deployed")
     routers: Optional[int] = Field(None, description="Routers in the deployed core")

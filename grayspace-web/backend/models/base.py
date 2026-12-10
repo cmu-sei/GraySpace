@@ -251,6 +251,7 @@ class PreflightCheck(BaseModel):
     name: str = Field(..., description="e.g. proxmox-api, storage, bridges")
     status: Literal["ok", "warning", "error", "unchecked"]
     message: str
+    detail: Optional[str] = Field(None, description="Why the check matters or when it applies, for a tooltip (since 1.34)")
 
 
 class Preflight(BaseModel):

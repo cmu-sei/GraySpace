@@ -86,7 +86,7 @@ async def startup_event():
     logger.info(f"Environment ID: {settings.environment_id}")
     logger.info(f"Tfvars Path: {settings.tfvars_path}")
     logger.info(f"Prometheus URL: {settings.prometheus_url}")
-    logger.info(f"Proxmox Host: {settings.proxmox_api_host}")
+    logger.info(f"Proxmox Host: {settings.proxmox_api_host}:{settings.proxmox_api_port}")
     logger.info(f"Proxmox Node: {settings.proxmox_node}")
     if not settings.api_token:
         logger.warning("GRAYSPACE_API_TOKEN is not set: the Terrain API and every write route will refuse requests")

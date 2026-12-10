@@ -243,8 +243,10 @@ def update(deployment_id: str, body, settings_change: bool, restricted: bool = F
                 wanted = body.placement.model_dump(exclude_none=True) if body.placement is not None else record.get("placement")
                 record["placement"] = _placement(wanted, record["options"], restricted)
             secret = secrets(deployment_id)
-            if body.router_password is not None:
+            if body.router_password:
                 secret["router_password"] = body.router_password
+            elif body.router_password == "":
+                secret.pop("router_password", None)
             _write(directory(deployment_id) / "secrets.json", secret, 0o600)
         _write(directory(deployment_id) / "deployment.json", record)
         if settings_change:

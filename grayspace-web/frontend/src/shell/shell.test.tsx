@@ -8,7 +8,7 @@ import { ROUTER_FUTURE } from './router';
 import { apiService, websocketBase } from '../services/api';
 import { clearToken, setToken } from '../services/auth';
 import { deployment, fakeServer, me, SilentWebSocket } from '../testing';
-import { deploymentState, isLive } from './deployments';
+import { deploymentState, isLive, mayHaveDeployed } from './deployments';
 import { DeploymentsProvider } from './DeploymentsProvider';
 import { Header } from './Header';
 import { SignInPage } from '../auth/SignInPage';
@@ -35,6 +35,9 @@ describe('deployment state', () => {
     expect(deploymentState(deployment('a', { core: { status: 'degraded' } }))).toBe('degraded');
     expect(deploymentState(deployment('a', { worker: { state: 'crashed', restarts: 3 } }))).toBe('down');
     expect(isLive(deployment('a', { core: { status: 'unknown' } }))).toBe(true);
+    const unreachable = deployment('a', { core: { status: 'unreachable' }, summary: null });
+    expect([deploymentState(unreachable), isLive(unreachable), mayHaveDeployed(unreachable)]).toEqual(['unreachable', false, true]);
+    expect(mayHaveDeployed(deployment('a'))).toBe(false);
   });
 });
 
@@ -115,6 +118,12 @@ describe('the header', () => {
     expect(screen.queryByRole('link', { name: 'Map' })).not.toBeInTheDocument();
   });
 
+  it("shows only Build while the backend isn't answering", async () => {
+    header('/d/ex1/build', deployment('ex1', { core: { status: 'unreachable' }, summary: null }));
+    expect(await screen.findByRole('link', { name: 'Build' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Map' })).not.toBeInTheDocument();
+  });
+
   it('shows the operate tabs and Configuration once it is', async () => {
     header('/d/ex1/map', deployment('ex1', LIVE));
     expect(await screen.findByRole('link', { name: 'Configuration' })).toBeInTheDocument();
@@ -140,6 +149,12 @@ describe('the deployments home', () => {
     renderAt('/d/lab/map', [deployment('lab')]);
     expect(await screen.findByText('workspace lab build')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Build' })).toHaveClass('active');
+  });
+
+  it("doesn't send a deployment whose backend isn't answering away from its map", async () => {
+    renderAt('/d/ex1/map', [deployment('ex1', { core: { status: 'unreachable' }, summary: null })]);
+    expect(await screen.findByText(/backend isn't answering/)).toBeInTheDocument();
+    expect(screen.queryByText('workspace ex1 build')).not.toBeInTheDocument();
   });
 
   it('opens a live deployment on its overview', async () => {

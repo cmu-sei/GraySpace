@@ -297,6 +297,24 @@ class Access(Base):
         self.assertEqual(self.client.patch("/api/v1/deployments/d3", json={"name": "Mine"}, headers=bob).status_code, 200)
         self.assertEqual(self.client.patch("/api/v1/deployments/d1", json={"name": "No"}, headers=self.login("carol")).status_code, 403)
 
+    def test_build_access_sets_the_router_password_alone(self):
+        nothing = patch.object(api, "_nothing_deployed", AsyncMock())
+        nothing.start()
+        self.addCleanup(nothing.stop)
+        carol, uma = self.login("carol"), self.login("uma")
+        change = lambda body, h: self.client.patch("/api/v1/deployments/d1", json=body, headers=h)
+        self.assertEqual(change({"router_password": "s3cret;)(*&"}, uma).status_code, 403)
+        self.assertEqual(change({"router_password": "s3cret", "name": "No"}, carol).status_code, 403)
+        self.assertEqual(change({"router_password": "abc"}, carol).status_code, 422)
+        self.assertEqual(change({"router_password": "bad\npassword"}, carol).status_code, 422)
+        r = change({"router_password": "s3cret;)(*&"}, carol)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("router_password", r.json()["secrets"])
+        self.assertEqual(registry.secrets("d1")["router_password"], "s3cret;)(*&")
+        r = change({"router_password": ""}, carol)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("router_password", r.json()["secrets"])
+
     def test_events_go_to_those_who_can_see_the_deployment(self):
         import asyncio
 

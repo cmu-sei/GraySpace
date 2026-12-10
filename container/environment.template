@@ -63,6 +63,10 @@ export GRAYSPACE_BOOTSTRAP_ADMIN="admin"
 #export GRAYSPACE_PLATFORM_SEED_SECRETS="/config/platform-seed-secrets.yaml"
 
 # ── Defaults for every deployment ───────────────────────────────────────────────────────────────
+# The root password of the core's containers (routers, core DNS and CAs, Prometheus) for deployments
+# that don't set their own (the Core step's Router password, or router_password in the API). At least
+# 5 characters. Unset, a deployment without its own fails the router_password readiness check
+#export TF_VAR_router_password=""
 # The proxy guests install packages through (Ansible), for connections whose proxy is the site's (the
 # default), and the container's own. Unset, guests use the container's own http_proxy and no_proxy, if
 # any; set empty (""), no proxy at all

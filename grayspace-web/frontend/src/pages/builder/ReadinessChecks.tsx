@@ -1,10 +1,11 @@
 /**
  * The base's readiness checks (GET /base/preflight), one line per group: the worst status and, when
  * something isn't right, what. A line opens to its checks. The server's own checks show only when
- * one isn't ok; whoever can't change the platform is told to ask an admin.
+ * one isn't ok; whoever can't change the platform is told to ask an admin. A check's detail is a tooltip.
  */
 import React, { useState } from 'react';
 import { useOptionalAuth } from '../../auth/AuthProvider';
+import { Tip } from '../../components/Tip';
 import { Preflight, PreflightCheck } from '../../types/build';
 
 const DOT: Record<string, string> = { ok: 'ok', warning: 'warn', error: 'bad', unchecked: '' };
@@ -50,15 +51,19 @@ export const ReadinessChecks: React.FC<{ preflight: Preflight }> = ({ preflight 
         const expanded = open.has(g.key);
         return (
           <div key={g.key} style={{ padding: '3px 0' }}>
-            <button className="gs-row gs-plain" aria-expanded={expanded} onClick={() => toggle(g.key)} style={{ alignItems: 'flex-start', width: '100%', textAlign: 'left' }}>
-              <span className="gs-muted" style={{ width: 10 }}>{expanded ? '▾' : '▸'}</span>
-              <span className={`gs-dot ${DOT[status]}`} style={{ marginTop: 4 }} />
-              <span><b>{g.label}</b> <span className="gs-muted">{first ? first.message : 'Ready'}</span></span>
-            </button>
+            <div className="gs-row" style={{ alignItems: 'flex-start' }}>
+              <button className="gs-row gs-plain" aria-expanded={expanded} onClick={() => toggle(g.key)} style={{ alignItems: 'flex-start', flex: 1, textAlign: 'left' }}>
+                <span className="gs-muted" style={{ width: 10 }}>{expanded ? '▾' : '▸'}</span>
+                <span className={`gs-dot ${DOT[status]}`} style={{ marginTop: 4 }} />
+                <span><b>{g.label}</b> <span className="gs-muted">{first ? first.message : 'Ready'}</span></span>
+              </button>
+              {!expanded && first?.detail && <Tip text={first.detail} />}
+            </div>
             {expanded && checks.map((c) => (
               <div key={c.name} className="gs-row" style={{ alignItems: 'flex-start', padding: '2px 0 2px 26px' }}>
                 <span className={`gs-dot ${DOT[c.status]}`} style={{ marginTop: 4 }} />
                 <span>{c.message}</span>
+                {c.detail && <Tip text={c.detail} />}
               </div>
             ))}
             {g.platform && status === 'error' && !admin && <div className="gs-muted" style={{ paddingLeft: 26, fontSize: 11 }}>Contact your administrator.</div>}
