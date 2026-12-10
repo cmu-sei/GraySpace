@@ -589,6 +589,52 @@ class Routes(Base):
         site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
         self.assertEqual((site["proxy_mode"], site["proxy"]), ("site", "http://px.test:3128"))
 
+    def test_a_clusters_management_proxy_reaches_its_deployments(self):
+        """management_proxy: the worker's connections to guests (GRAYSPACE_MGMT_PROXY) and Ansible's
+        (ANSIBLE_SSH_ARGS, through OpenBSD netcat), in its deployments' environment files and workers."""
+        from control import worker_env
+
+        alice = self.login("alice")
+        self.client.post("/api/v1/deployments", json={"id": "d1"}, headers=AUTH)
+        site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
+        self.assertIsNone(site["management_proxy"])
+        env = registry.effective_env(registry.get("d1"))
+        self.assertNotIn("GRAYSPACE_MGMT_PROXY", env)
+        self.assertNotIn("ANSIBLE_SSH_ARGS", env)
+        for bad in ("http://127.0.0.1:1080", "socks5://127.0.0.1", "socks5://u:p@127.0.0.1:1080", "127.0.0.1:1080"):
+            r = self.client.patch("/api/v1/platform/proxmox/site", json={"management_proxy": bad}, headers=alice)
+            self.assertEqual(r.status_code, 422, bad)
+        r = self.client.patch("/api/v1/platform/proxmox/site", json={"management_proxy": " socks5://127.0.0.1:1080/ "}, headers=alice)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.nothing_deployed.assert_not_awaited()  # changes any time, as the guests' proxy does
+        site = self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]
+        self.assertEqual(site["management_proxy"], "socks5://127.0.0.1:1080")
+        record = registry.get("d1")
+        env = registry.effective_env(record)
+        self.assertEqual(env["GRAYSPACE_MGMT_PROXY"], "socks5://127.0.0.1:1080")
+        self.assertEqual(env["ANSIBLE_SSH_ARGS"],
+                         '-o ControlMaster=auto -o ControlPersist=30m -o ProxyCommand="nc -X 5 -x 127.0.0.1:1080 %h %p"')
+        with patch.dict(os.environ, {"GRAYSPACE_MGMT_PROXY": "socks5://leak:1"}):
+            self.assertEqual(worker_env.build(record, env)["GRAYSPACE_MGMT_PROXY"], "socks5://127.0.0.1:1080")
+        # Empty clears it; the control plane's own never reaches a worker
+        r = self.client.patch("/api/v1/platform/proxmox/site", json={"management_proxy": ""}, headers=alice)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(self.client.get("/api/v1/platform", headers=alice).json()["proxmox"][0]["management_proxy"])
+        record = registry.get("d1")
+        env = registry.effective_env(record)
+        self.assertNotIn("GRAYSPACE_MGMT_PROXY", env)
+        with patch.dict(os.environ, {"GRAYSPACE_MGMT_PROXY": "socks5://leak:1"}):
+            self.assertNotIn("GRAYSPACE_MGMT_PROXY", worker_env.build(record, env))
+
+    def test_ansible_ssh_args_keep_ansible_cfgs(self):
+        """ANSIBLE_SSH_ARGS replaces ansible.cfg's ssh_args: the proxy's must start with them."""
+        import configparser
+
+        cfg = configparser.ConfigParser()
+        cfg.read(Path(__file__).resolve().parents[3] / "ansible" / "ansible.cfg")
+        self.assertEqual(platform.ANSIBLE_SSH_ARGS, cfg["ssh_connection"]["ssh_args"].strip())
+        self.assertTrue(platform.ansible_ssh_args("socks5://127.0.0.1:1080").startswith(platform.ANSIBLE_SSH_ARGS + " "))
+
     def test_a_clusters_management_firewall_reaches_its_deployments(self):
         alice = self.login("alice")
         self.client.post("/api/v1/deployments", json={"id": "d1"}, headers=AUTH)
@@ -773,6 +819,22 @@ class Probes(unittest.TestCase):
         checks, seen = self.run_probe({**conn, "management_firewall": "off"}, routes)
         self.assertNotIn("datacenter firewall", {n for n, _, _ in checks})
         self.assertNotIn("/api2/json/cluster/firewall/options", [p for p, _ in seen])
+
+    def test_the_management_proxy_answers_socks5(self):
+        from services import mgmt_net
+
+        conn = {"host": "pve.test", "auth": "token", "api_token": "a@pve!t=1", "nodes": [], "management_proxy": "socks5://127.0.0.1:1080"}
+        routes = {"/api2/json/version": {"version": "9.1"}, "/api2/json/nodes": []}
+        with patch.object(mgmt_net, "check_proxy", AsyncMock(return_value=(True, "The management proxy 127.0.0.1:1080 answers SOCKS5"))) as check:
+            checks, _ = self.run_probe(conn, routes)
+        check.assert_awaited_once_with("socks5://127.0.0.1:1080")
+        self.assertEqual(checks[-1], ("management proxy", "ok", "The management proxy 127.0.0.1:1080 answers SOCKS5"))
+        with patch.object(mgmt_net, "check_proxy", AsyncMock(return_value=(False, "The management proxy 127.0.0.1:1080: Connection refused"))):
+            checks, _ = self.run_probe(conn, routes)
+        self.assertEqual(checks[-1][:2], ("management proxy", "error"))
+        self.assertIn("couldn't reach the guests", checks[-1][2])
+        checks, _ = self.run_probe({k: v for k, v in conn.items() if k != "management_proxy"}, routes)
+        self.assertNotIn("management proxy", [n for n, _, _ in checks])
 
     def test_no_credentials(self):
         checks, seen = self.run_probe({"host": "pve.test", "auth": "token", "nodes": []}, {})

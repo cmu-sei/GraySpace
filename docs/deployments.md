@@ -219,9 +219,9 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
 |---|---|
 | `GET /api/v1/platform` | Both lists, with the deployments using each. Secrets are named, never returned |
 | `PUT /api/v1/platform/defaults` | `{"default_proxmox": "<id>"}`: the connection new deployments get |
-| `POST /api/v1/platform/proxmox` | `{"id", "name", "host", "port", "auth": "token"\|"password", "api_token" or "username"/"password", "ssh_username", "ssh_password", "nodes": [{"name", "blockstore", "filestore", "mgmt_bridge", "vm_bridge"}], "default_node", "apply_parallelism", "plan_parallelism", "proxy_mode": "site"\|"none"\|"custom", "proxy", "no_proxy", "management_firewall": "off"\|"audit"\|"enforce", "management_sources", "management_allow"}` |
+| `POST /api/v1/platform/proxmox` | `{"id", "name", "host", "port", "auth": "token"\|"password", "api_token" or "username"/"password", "ssh_username", "ssh_password", "nodes": [{"name", "blockstore", "filestore", "mgmt_bridge", "vm_bridge"}], "default_node", "apply_parallelism", "plan_parallelism", "proxy_mode": "site"\|"none"\|"custom", "proxy", "no_proxy", "management_firewall": "off"\|"audit"\|"enforce", "management_sources", "management_allow", "ghosts_api", "management_proxy"}` |
 | `PATCH, DELETE /api/v1/platform/proxmox/{id}` | Fields left out stay; a secret sent empty is cleared |
-| `POST /api/v1/platform/proxmox/{id}/test` | The API and the credentials, each node's storage and bridges, SSH |
+| `POST /api/v1/platform/proxmox/{id}/test` | The API and the credentials, each node's storage and bridges, SSH, the management proxy |
 | `GET /api/v1/platform/proxmox/{id}/discover` | The cluster's nodes, storage, bridges and SDN vnets, to fill the node form |
 | `POST, PATCH, DELETE /api/v1/platform/crucible[/{id}]` | `{"id", "token_url", "auth_url", "client_id", "client_scopes", "username", "password", "player_api_url", "vm_api_url", "caster_api_url", "service_user_id", "player_url"}`; `player_url` is Player's UI, for the views' links, when it isn't `player_api_url` without `/api` |
 | `POST /api/v1/platform/crucible/{id}/test` | A token from Keycloak for the account, and the Player API accepting it |
@@ -262,6 +262,9 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
   configure uses it.
 - **Management isolation.** `management_firewall` puts the Proxmox firewall on every guest's
   management NIC; see [Management isolation](#management-isolation).
+- **The management network through a proxy.** `management_proxy` (`socks5://host:port`) is how the
+  server reaches the guests where it reaches the cluster only over HTTPS; see
+  [Reaching management through a tunnel](#reaching-management-through-a-tunnel).
 - **A Player view.** With `options.player`, the deployment's environment file carries the Crucible
   connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player step then defines the view
   ([The Player view](#the-player-view)). Turning it on is allowed any time; turning it off only once
@@ -315,6 +318,77 @@ secrets file wins, and an empty value there leaves the secret unset. Quote `"off
   connections made before the one refused stay made, and the corrected seed carries on from there.
 - **GHOSTS** is the Proxmox connections' `ghosts_api`: where `ghosts-client` hosts may report.
 - **Not in simulation**, whose connections are made for it.
+
+### Reaching management through a tunnel
+
+GraySpace reaches the Proxmox API, and also every guest on the management network: Ansible and the
+server's own SSH (consoles, runtime actions, checks) on port 22, Prometheus on 9090 and enclave
+desktops on 6080. Where the server runs on another network, with only HTTPS through to the cluster
+(a Kubernetes cluster elsewhere, say), the API works and the rest doesn't. A Proxmox connection's
+`management_proxy` names a SOCKS5 proxy, `socks5://host:port`, that the server reaches the
+guests through instead, such as a tunnel's client beside it.
+
+- **What goes through it.** The deployment's environment file exports `GRAYSPACE_MGMT_PROXY`, which
+  the worker's SSH, Prometheus, desktop and port checks use (`services/mgmt_net.py`), and
+  `ANSIBLE_SSH_ARGS` with `ansible.cfg`'s `ssh_args` and `-o ProxyCommand="nc -X 5 -x host:port %h %p"`
+  (OpenBSD netcat, in the image), so jobs and `task configure` in a shell both reach the guests
+  through it. The Proxmox API, Terraform and the guests' own traffic (their package proxy) are
+  unchanged. It changes any time: the deployments' environment files are written again and their
+  workers restart.
+- **The proxy.** SOCKS5 without authentication (netcat sends none), so it belongs on an address only
+  the server reaches, such as `127.0.0.1` in the server's pod. The connection's test checks that it
+  answers. Through it, a closed or disallowed destination fails at once when the proxy only replies
+  once it has connected, as wstunnel does.
+- **Management isolation** sees the traffic come from the far end of the tunnel, so put that
+  address in `management_sources`.
+- **A deployment without a connection** (an adopted tree) takes both variables from its own
+  environment file: set `GRAYSPACE_MGMT_PROXY` and `ANSIBLE_SSH_ARGS` there.
+
+One tunnel that fits is [wstunnel](https://github.com/erebe/wstunnel), over the HTTPS front end the
+cluster's API already has, such as nginx on a node:
+
+1. **The server side.** A small container on the management network runs
+   `wstunnel server ws://<address>:8080 --restrict-config restrictions.yaml`. Give it a static
+   management address outside the DHCP range, and a second NIC on a host-only bridge of the node
+   (`bridge-ports none`), so that the node reaches it without an address on management itself and
+   it listens only there. An unprivileged Debian container needs `features: nesting=1`. Its
+   restrictions allow only a secret path and GraySpace's ports on management:
+
+    ```yaml
+    restrictions:
+      - name: grayspace-mgmt
+        match:
+          - !PathPrefix "^<secret>$"    # openssl rand -hex 24
+        allow:
+          - !Tunnel
+            protocol: [Tcp]
+            port: [22, 9090, 6080]
+            cidr: [10.0.0.0/16]
+    ```
+
+2. **The front end.** One more location in the node's nginx, before `location /`:
+
+    ```nginx
+    location ^~ /<secret>/ {
+        proxy_pass http://<the server's host-only address>:8080;   # no trailing slash
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        access_log off;                       # the path is the tunnel's password
+    }
+    ```
+
+    `curl -sk https://127.0.0.1/<secret>/` on the node answers `Invalid protocol request` from
+    wstunnel once it works; Proxmox's page means the location doesn't match.
+
+3. **The client** runs beside the server, sharing its network: in Kubernetes the GraySpace Helm
+   chart's `mgmtTunnel` (a second container in the pod), with Docker
+   `docker run --network container:grayspace ghcr.io/erebe/wstunnel:<version> /home/app/wstunnel client
+   -L socks5://127.0.0.1:1080 --http-upgrade-path-prefix <secret> wss://<node>:443`. Keep its version
+   the server's. Then set the connection's `management_proxy` to `socks5://127.0.0.1:1080`.
 
 ## Management isolation
 

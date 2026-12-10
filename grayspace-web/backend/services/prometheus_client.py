@@ -3,6 +3,7 @@ import asyncio
 from typing import List, Dict, Any, Optional
 import httpx
 from config import settings
+from services import mgmt_net
 import logging
 
 logger = logging.getLogger(__name__)
@@ -13,7 +14,8 @@ class PrometheusClient:
 
     def __init__(self):
         self.base_url = settings.prometheus_url.rstrip("/")
-        self.client = httpx.AsyncClient(timeout=10.0, trust_env=False)
+        # Prometheus is a guest on the management network: through the proxy when there is one
+        self.client = httpx.AsyncClient(timeout=10.0, trust_env=False, proxy=mgmt_net.httpx_proxy())
 
     async def close(self):
         """Close HTTP client."""

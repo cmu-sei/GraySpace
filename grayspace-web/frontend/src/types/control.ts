@@ -136,6 +136,8 @@ export interface ProxmoxConnection {
   management_allow?: string[];
   /** Where ghosts-client hosts may report (the GHOSTS API), as address[/prefix][:port]: an enclave's GHOSTS API gets a rule only when it is one of these (1.29) */
   ghosts_api?: string[];
+  /** The SOCKS5 proxy (socks5://host:port) GraySpace reaches the guests on management through; unset: directly (1.35) */
+  management_proxy?: string | null;
   secrets: string[];
   deployments: string[];
 }

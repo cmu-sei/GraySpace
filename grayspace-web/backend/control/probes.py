@@ -7,6 +7,8 @@ from typing import Dict, List, Optional, Set, Tuple
 
 import httpx
 
+from services import mgmt_net
+
 Check = Tuple[str, str, str]  # (name, status ok|warning|error, message)
 
 
@@ -102,8 +104,8 @@ async def _management_checks(api: "ProxmoxAPI", mode: str) -> List[Check]:
 
 async def check_proxmox(conn: Dict) -> List[Check]:
     """The API answers and accepts the credentials, each node exists and has its storage and
-    bridges, the management firewall can apply (when it is on), and SSH answers (Terraform uploads
-    snippets over it)."""
+    bridges, the management firewall can apply (when it is on), SSH answers (Terraform uploads
+    snippets over it), and the management proxy answers (when there is one)."""
     checks: List[Check] = []
     try:
         async with ProxmoxAPI(conn) as api:
@@ -150,6 +152,11 @@ async def check_proxmox(conn: Dict) -> List[Check]:
         checks.append(("ssh", "ok", f"SSH answers on {conn['host']}"))
     else:
         checks.append(("ssh", "warning", f"SSH doesn't answer on {conn['host']}:22; Terraform uploads snippets over it"))
+    if conn.get("management_proxy"):
+        # Only that it answers SOCKS5: which guests it reaches depends on what the deployments make
+        ok, message = await mgmt_net.check_proxy(conn["management_proxy"])
+        checks.append(("management proxy", "ok" if ok else "error",
+                       message if ok else f"{message}: GraySpace couldn't reach the guests of this cluster's deployments"))
     return checks
 
 

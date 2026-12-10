@@ -178,6 +178,10 @@ the other settings, as `router_password`. A deployment's `core.status` is `unrea
 (it was `unknown`, which also means a deployed core whose health can't be read).
 A core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:
 GraySpace uploads no snippets, so the file storage needs only `vztmpl` content.
+Since 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach the guests on the management network
+through (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime
+actions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose
+client runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -210,7 +214,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.34.0",
+        version="1.35.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )
