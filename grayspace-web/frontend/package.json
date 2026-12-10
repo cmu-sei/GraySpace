@@ -2,6 +2,7 @@
   "name": "grayspace-web-frontend",
   "version": "1.0.0",
   "private": true,
+  "homepage": ".",
   "dependencies": {
     "@types/jest": "^27.5.2",
     "@types/leaflet": "^1.9.8",

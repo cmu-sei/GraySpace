@@ -2,8 +2,10 @@
 from pathlib import Path
 from typing import List, Optional
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
+
+import base_path
 
 
 class Settings(BaseSettings):
@@ -55,6 +57,8 @@ class Settings(BaseSettings):
     swagger_ui_path: Optional[str] = None
     # Browser origins allowed to call the API, comma-separated. Empty allows same-origin only.
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
+    # The path the server is served under (base_path.py), for the URLs /api/docs sends the browser
+    base_path: str = Field("", validation_alias="GRAYSPACE_BASE_PATH")
 
     # Slices, instances, jobs and local images. Defaults to grayspace-data/ next to
     # the tfvars.
@@ -112,6 +116,11 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
+
+    @field_validator("base_path", mode="before")
+    @classmethod
+    def _base_path(cls, value) -> str:
+        return base_path.normalize(value or "")
 
     @property
     def cors_origin_list(self) -> List[str]:

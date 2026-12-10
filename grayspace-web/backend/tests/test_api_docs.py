@@ -49,6 +49,23 @@ class ApiDocs(unittest.TestCase):
                 self.assertIn("/api/docs/assets/swagger-ui-bundle.js", html)
                 self.assertEqual(c.get("/api/docs/assets/swagger-ui-bundle.js").text, "// bundle")
 
+    def test_under_a_base_path_the_browsers_urls_are_under_it(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(settings, "base_path", "/grayspace"), \
+                patch.object(settings, "swagger_ui_path", tmp):
+            (Path(tmp) / "swagger-ui-bundle.js").write_text("// bundle")
+            c = client()
+            html = c.get("/api/docs").text
+            served = c.get("/api/openapi.json").json()
+        self.assertIn("'/grayspace/api/openapi.json'", html)
+        self.assertIn("/grayspace/api/docs/assets/swagger-ui-bundle.js", html)
+        self.assertEqual([s["url"] for s in served["servers"]], ["/grayspace/deployments/{deployment}", "/grayspace"])
+        rooted = [item["servers"] for item in served["paths"].values() if "servers" in item]
+        self.assertTrue(rooted)
+        self.assertTrue(all(s == [{"url": "/grayspace", "description": "The GraySpace server"}] for s in rooted))
+        # The contract itself, and the spec at the root, are unchanged
+        self.assertEqual(contract.contract_app().openapi()["servers"][0]["url"], "/deployments/{deployment}")
+        self.assertEqual(client().get("/api/openapi.json").json(), contract.contract_app().openapi())
+
     def test_the_page_is_not_in_any_spec(self):
         self.assertNotIn("/api/docs", contract.contract_app().openapi()["paths"])
 

@@ -57,6 +57,8 @@ COPY . /opt/grayspace/
 COPY --from=ui /ui/build /opt/grayspace-ui/
 COPY --from=ui /swagger-ui /opt/swagger-ui/
 COPY container/nginx.conf /etc/nginx/conf.d/grayspace.conf
+# GRAYSPACE_BASE_PATH's rewrite, which the entrypoint writes at every start; empty at the root
+RUN mkdir -p /etc/nginx/grayspace && : > /etc/nginx/grayspace/base-path.conf
 COPY container/entrypoint.sh /usr/local/bin/grayspace-entrypoint
 
 VOLUME /data

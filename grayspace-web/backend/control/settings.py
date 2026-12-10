@@ -2,9 +2,12 @@
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+import base_path
 
 # grayspace-web/backend/control/settings.py -> the GraySpace tree
 CHECKOUT = Path(__file__).resolve().parents[3]
@@ -84,9 +87,12 @@ class ControlSettings(BaseSettings):
     oidc_authorization_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_AUTHORIZATION_URL")
     oidc_token_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_TOKEN_URL")
     oidc_end_session_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_OIDC_END_SESSION_URL")
-    # The address people open GraySpace at, e.g. https://grayspace.example: Keycloak returns them there.
-    # Keycloak sign-in needs it (oidc is left out without it); never taken from request headers
+    # The address people open GraySpace at, e.g. https://grayspace.example or https://example/grayspace:
+    # Keycloak returns them there. Keycloak sign-in needs it (oidc is left out without it); never taken
+    # from request headers. One naming only the origin gets base_path (public_address)
     public_url: Optional[str] = Field(None, validation_alias="GRAYSPACE_PUBLIC_URL")
+    # The path GraySpace is served under (base_path.py): "" at the root of its host, else e.g. /grayspace
+    base_path: str = Field("", validation_alias="GRAYSPACE_BASE_PATH")
     # Swagger UI's files, which the container ships (sites without internet access); unset, the CDN's
     swagger_ui_path: Optional[str] = Field(None, validation_alias="SWAGGER_UI_PATH")
 
@@ -122,6 +128,21 @@ class ControlSettings(BaseSettings):
             if path.is_file():
                 return path
         return None
+
+    @field_validator("base_path", mode="before")
+    @classmethod
+    def _base_path(cls, value) -> str:
+        return base_path.normalize(value or "")
+
+    @property
+    def public_address(self) -> Optional[str]:
+        """GRAYSPACE_PUBLIC_URL without a trailing slash, with base_path added when it names only the origin."""
+        if not self.public_url:
+            return None
+        url = self.public_url.strip().rstrip("/")
+        if self.base_path and urlsplit(url).path in ("", "/"):
+            url += self.base_path
+        return url
 
     @property
     def cors_origin_list(self) -> List[str]:

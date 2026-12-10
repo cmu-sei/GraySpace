@@ -10,6 +10,7 @@ deploy, destroy and every other write, but one click shouldn't destroy the base.
 come from settings.swagger_ui_path when set (the container ships them, for sites without internet
 access), otherwise from the CDN FastAPI uses by default.
 """
+import copy
 from functools import lru_cache
 from pathlib import Path
 
@@ -46,14 +47,32 @@ def mount_assets(app):
         app.mount(ASSETS_URL, StaticFiles(directory=str(path)), name="swagger-ui")
 
 
+def served_spec() -> dict:
+    """The contract with its servers under the base path, where the browser reaches them (nginx strips it)."""
+    if not settings.base_path:
+        return spec()
+    served = copy.deepcopy(spec())
+
+    def prefixed(servers):
+        return [{**s, "url": settings.base_path + s["url"].rstrip("/")} if s["url"].startswith("/") else s for s in servers]
+
+    served["servers"] = prefixed(served.get("servers", []))
+    for item in served.get("paths", {}).values():
+        if "servers" in item:
+            item["servers"] = prefixed(item["servers"])
+    return served
+
+
 @router.get(SPEC_URL)
 async def openapi_spec():
-    return JSONResponse(spec())
+    return JSONResponse(served_spec())
 
 
 @router.get("/api/docs")
 async def swagger_ui() -> HTMLResponse:
-    base = ASSETS_URL if assets_dir() else CDN
+    # The browser's URLs are under the base path
+    prefix = settings.base_path
+    base = prefix + ASSETS_URL if assets_dir() else CDN
     parameters = {
         "persistAuthorization": True,
         "displayRequestDuration": True,
@@ -63,7 +82,7 @@ async def swagger_ui() -> HTMLResponse:
     if not settings.api_docs_writes:
         parameters["supportedSubmitMethods"] = ["get"]
     return get_swagger_ui_html(
-        openapi_url=SPEC_URL,
+        openapi_url=prefix + SPEC_URL,
         title=f"{spec()['info']['title']} {spec()['info']['version']}",
         swagger_js_url=f"{base}/swagger-ui-bundle.js",
         swagger_css_url=f"{base}/swagger-ui.css",

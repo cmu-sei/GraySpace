@@ -41,6 +41,7 @@ def shipped_images() -> List[Image]:
                 features=[x for x in (row.get("features") or "").split(";") if x],
                 description=row.get("description") or "",
                 entrypoint=row.get("entrypoint") or None,
+                os_version=row.get("os_version") or None,
                 origin="shipped",
             )
             for row in csv.DictReader(f)

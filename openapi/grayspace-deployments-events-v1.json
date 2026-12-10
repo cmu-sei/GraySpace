@@ -6,7 +6,7 @@
     "BaseSummary": {
       "properties": {
         "status": {
-          "description": "The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't answer, so whether anything is deployed can't be told (since 1.33; unknown before)",
+          "description": "The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't answer, so whether anything is deployed can't be told (since 1.34; unknown before)",
           "title": "Status",
           "type": "string"
         },
@@ -86,7 +86,7 @@
           "type": "string"
         },
         "url": {
-          "description": "The deployment's base URL: the Terrain API is at {url}/api/v1",
+          "description": "The deployment's base URL, a path from the server's origin (under its base path when it has one): the Terrain API is at {url}/api/v1",
           "title": "Url",
           "type": "string"
         },

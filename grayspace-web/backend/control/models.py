@@ -311,7 +311,7 @@ class WorkerStatus(BaseModel):
 class BaseSummary(BaseModel):
     status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, "
                         "degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't "
-                        "answer, so whether anything is deployed can't be told (since 1.33; unknown before)")
+                        "answer, so whether anything is deployed can't be told (since 1.34; unknown before)")
     version: Optional[Any] = None
     scope: Optional[str] = Field(None, description="full or tier1, when deployed")
     routers: Optional[int] = Field(None, description="Routers in the deployed core")
@@ -363,7 +363,8 @@ class Deployment(BaseModel):
                                                   "existing GraySpace tree it adopted, which it never re-syncs or deletes")
     default: bool
     created: str
-    url: str = Field(..., description="The deployment's base URL: the Terrain API is at {url}/api/v1")
+    url: str = Field(..., description="The deployment's base URL, a path from the server's origin (under its base path when it "
+                                      "has one): the Terrain API is at {url}/api/v1")
     placement: Optional[Placement] = Field(None, description="The Proxmox connection and node; null for an adopted tree that matches none")
     proxmox: ProxmoxSettings = Field(..., description="Where it runs, resolved: the connection's host and the node's settings")
     options: DeploymentOptions

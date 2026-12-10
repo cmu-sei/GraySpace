@@ -1,7 +1,7 @@
 /** What the switcher and the home page say about a deployment, from its record and summary. */
 import { Deployment, DeploymentState } from '../types/control';
 
-/** The deployment's backend didn't answer, so whether its core is deployed can't be told (contract 1.33). */
+/** The deployment's backend didn't answer, so whether its core is deployed can't be told (contract 1.34). */
 export const isUnreachable = (d: Deployment | null | undefined): boolean => d?.core?.status === 'unreachable';
 
 /** Live: a core is deployed (healthy, degraded, or unknown: deployed, its health unread). The operate views need one. */

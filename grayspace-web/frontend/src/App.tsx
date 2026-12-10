@@ -14,6 +14,7 @@ import { DeploymentsHome } from './pages/home/DeploymentsHome';
 import { AppShell, BareShell } from './shell/AppShell';
 import { DeploymentShell } from './shell/DeploymentShell';
 import { DeploymentsProvider } from './shell/DeploymentsProvider';
+import { BASE_PATH } from './services/api';
 import { ROUTER_FUTURE } from './shell/router';
 import { lazyNamed } from './utils/lazy';
 import './theme.css';
@@ -41,7 +42,7 @@ export const AppRoutes: React.FC = () => (
 );
 
 const App: React.FC = () => (
-  <BrowserRouter future={ROUTER_FUTURE}>
+  <BrowserRouter basename={BASE_PATH || '/'} future={ROUTER_FUTURE}>
     <AuthProvider>
       <AppRoutes />
     </AuthProvider>

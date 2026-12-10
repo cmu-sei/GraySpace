@@ -15,6 +15,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
@@ -71,6 +72,14 @@ def check_sign_in():
     if not settings.provider_list:
         raise RuntimeError(f"GRAYSPACE_AUTH_PROVIDERS is '{settings.auth_providers}', which leaves nobody a way to sign in: "
                            "local, or oidc with GRAYSPACE_OIDC_AUTHORITY and GRAYSPACE_PUBLIC_URL")
+    if settings.public_url and urlsplit(settings.public_address).path != settings.base_path:
+        # Keycloak returns the browser under PUBLIC_URL's path, and the flow's cookies are under the base path:
+        # Keycloak sign-in can't work, which only matters when it's on
+        problem = (f"GRAYSPACE_PUBLIC_URL is '{settings.public_url}', whose path ({urlsplit(settings.public_address).path}) isn't "
+                   f"GRAYSPACE_BASE_PATH ({settings.base_path or 'unset, the root'}): give the origin alone, or the base path's address")
+        if "oidc" in settings.provider_list:
+            raise RuntimeError(problem)
+        logger.warning("%s; Keycloak sign-in would fail", problem)
     roles = [*settings.oidc_role_mapping.values(), settings.oidc_default_role]
     bad = sorted({r for r in roles if r not in users.ROLES})
     if settings.oidc_enabled and bad:
@@ -143,8 +152,10 @@ async def swagger_ui_asset(name: str):
 async def swagger_ui() -> HTMLResponse:
     """The control plane's Swagger UI, with Swagger UI's files from the image when it ships them (as the
     contract's /api/docs, routers/api_docs.py) and Keycloak sign-in when the realm is set."""
-    base = DOCS_ASSETS_URL if _swagger_assets() else SWAGGER_CDN
-    return get_swagger_ui_html(openapi_url=app.openapi_url, title=f"{app.title} - Swagger UI", oauth2_redirect_url=DOCS_REDIRECT_URL,
+    prefix = settings.base_path  # The browser's URLs are under the base path, nginx strips it
+    base = prefix + DOCS_ASSETS_URL if _swagger_assets() else SWAGGER_CDN
+    return get_swagger_ui_html(openapi_url=prefix + app.openapi_url, title=f"{app.title} - Swagger UI",
+                               oauth2_redirect_url=prefix + DOCS_REDIRECT_URL,
                                init_oauth=app.swagger_ui_init_oauth, swagger_js_url=f"{base}/swagger-ui-bundle.js",
                                swagger_css_url=f"{base}/swagger-ui.css", swagger_favicon_url=f"{base}/favicon-32x32.png")
 
@@ -156,11 +167,17 @@ async def swagger_ui_redirect() -> HTMLResponse:
 
 def openapi_with_keycloak():
     """With Keycloak on, Swagger UI may sign in there too: every route taking the bearer token takes a
-    Keycloak access token. Only the live app's: the contract (contract.py) is the same everywhere."""
+    Keycloak access token. Only the live app's: the contract (contract.py) is the same everywhere. Under a
+    base path, the server is there."""
     spec = _openapi()
-    if not settings.oidc_enabled:
+    if not settings.oidc_enabled and not settings.base_path:
         return spec
     spec = copy.deepcopy(spec)
+    if settings.base_path:
+        # Try it out calls the routes where the browser reaches them
+        spec["servers"] = [{"url": settings.base_path, "description": "The GraySpace server"}]
+    if not settings.oidc_enabled:
+        return spec
     realm = settings.oidc_issuer
     flow = {"authorizationUrl": settings.oidc_authorization_url or f"{realm}/protocol/openid-connect/auth",
             "tokenUrl": settings.oidc_token_url or f"{realm}/protocol/openid-connect/token",
