@@ -4,6 +4,7 @@ import logging
 from typing import Optional, Tuple, AsyncGenerator
 import paramiko
 from config import settings
+from services import mgmt_net
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,8 @@ class SSHClient:
                     pkey=key,
                     timeout=timeout,
                     look_for_keys=False,
-                    allow_agent=False
+                    allow_agent=False,
+                    sock=mgmt_net.connect(hostname, 22, timeout),
                 )
 
                 stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
@@ -102,7 +104,8 @@ class SSHClient:
                 pkey=key,
                 timeout=timeout,
                 look_for_keys=False,
-                allow_agent=False
+                allow_agent=False,
+                sock=mgmt_net.connect(hostname, 22, timeout),
             )
             return client
 
@@ -172,7 +175,8 @@ class InteractiveSSHSession:
                 pkey=self.key,
                 timeout=30,
                 look_for_keys=False,
-                allow_agent=False
+                allow_agent=False,
+                sock=mgmt_net.connect(self.hostname, 22, 30),
             )
             self.channel = self.client.invoke_shell(
                 term='xterm-256color',

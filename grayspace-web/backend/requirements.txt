@@ -1,6 +1,8 @@
 fastapi==0.109.0
 uvicorn[standard]==0.27.0
 httpx==0.26.0
+# httpx's SOCKS5 support, for Prometheus through a Proxmox connection's management_proxy (services/mgmt_net.py)
+socksio==1.0.0
 requests==2.31.0
 proxmoxer==2.0.1
 paramiko==3.4.0

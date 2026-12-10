@@ -56,6 +56,11 @@ class ProxmoxConnectionFields(BaseModel):
         "Where ghosts-client hosts may report over the management network, as address[/prefix][:port], e.g. the GHOSTS API "
         "192.0.2.20:5000 (GRAYSPACE_GHOSTS_API). With the management firewall on, an enclave's ghosts-client hosts get a rule to "
         "their spec's api_url (or api_host) only when it is one of these; otherwise none, and validation says so. Empty clears it"))
+    management_proxy: Optional[str] = Field(None, description=(
+        "A SOCKS5 proxy, socks5://host:port, that GraySpace reaches the guests on this cluster's management network through: "
+        "Ansible's SSH, the server's own SSH, Prometheus and desktops (GRAYSPACE_MGMT_PROXY). For a server that reaches the "
+        "cluster only over HTTPS, e.g. a tunnel's client beside it (docs/deployments.md, Reaching management through a tunnel). "
+        "No credentials in the URL. The Proxmox API is reached directly as before. Empty clears it (since 1.35)"))
     api_token: Optional[str] = Field(None, description="user@realm!name=secret (PROXMOX_VE_API_TOKEN). Write-only; empty clears it")
     password: Optional[str] = Field(None, description="PROXMOX_VE_PASSWORD. Write-only; empty clears it")
     ssh_password: Optional[str] = Field(None, description="PROXMOX_VE_SSH_PASSWORD. Write-only; empty clears it")
@@ -88,6 +93,7 @@ class ProxmoxConnection(BaseModel):
     management_sources: List[str] = Field(default_factory=list)
     management_allow: List[str] = Field(default_factory=list)
     ghosts_api: List[str] = Field(default_factory=list)
+    management_proxy: Optional[str] = Field(None, description="Unset: guests are reached directly")
     secrets: List[str] = Field(default_factory=list, description="Which write-only settings are set")
     deployments: List[str] = Field(default_factory=list, description="The deployments that run on it")
 

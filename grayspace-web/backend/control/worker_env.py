@@ -13,7 +13,7 @@ from control.settings import settings
 NOT_INHERITED = re.compile(r"^(TF_VAR_|PROXMOX_|DEV_SIMULAT)|^(ENVIRONMENT_ID|TFVARS_PATH|DATA_PATH|CODEBASE_PATH|BASES_PATH|"
                            r"SCRIPTS_PATH|SSH_KEY_PATH|ENVIRONMENT_FILE|PRESETS_PATH|PROMETHEUS_URL|PROMETHEUS_FROM_INVENTORY|GRAYSPACE_LOCK_FILE|"
                            # A deployment's, from its Proxmox connection; the server's are TERRAFORM_*_PARALLELISM
-                           r"GRAYSPACE_APPLY_PARALLELISM|GRAYSPACE_PLAN_PARALLELISM|"
+                           r"GRAYSPACE_APPLY_PARALLELISM|GRAYSPACE_PLAN_PARALLELISM|GRAYSPACE_MGMT_PROXY|"
                            # The control plane answers CORS; a worker answering too would double the headers
                            r"GRAYSPACE_CORS_ORIGINS)$")
 
@@ -90,6 +90,9 @@ def build(record: Dict, env: Dict[str, str]) -> Dict[str, str]:
         out["PROMETHEUS_URL"] = prometheus_from_inventory(work) or "http://prometheus.invalid:9090"
         # Base jobs read it again from the inventory after each deploy
         out["PROMETHEUS_FROM_INVENTORY"] = "true"
+    # How the worker reaches guests on management (services/mgmt_net.py): the connection's proxy, or directly
+    if env.get("GRAYSPACE_MGMT_PROXY"):
+        out["GRAYSPACE_MGMT_PROXY"] = env["GRAYSPACE_MGMT_PROXY"]
     if env.get("TF_VAR_proxy"):
         out.update(http_proxy=env["TF_VAR_proxy"], https_proxy=env["TF_VAR_proxy"], no_proxy=env.get("TF_VAR_no_proxy", ""))
     if settings.simulate:

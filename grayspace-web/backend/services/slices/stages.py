@@ -27,7 +27,7 @@ from models.instances import (
 from models.slices import SliceSpec
 from services import events
 from services.base_service import version_ref
-from services import mgmt_firewall
+from services import mgmt_firewall, mgmt_net
 from services.slices import catalog, desktop, environment, manifest, plan, render, service, store
 from services.slices.runner import FAILURE_HOOKS, KINDS, JobContext, StageError
 
@@ -520,12 +520,7 @@ def managed_hostnames(record: InstanceRecord) -> List[str]:
 
 
 async def _port_open(ip: str, port: int = 22, timeout: float = 5) -> bool:
-    try:
-        _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
-        writer.close()
-        return True
-    except (OSError, asyncio.TimeoutError):
-        return False
+    return await mgmt_net.answers(ip, port, timeout)
 
 
 async def stage_wait(ctx: JobContext, record: InstanceRecord):

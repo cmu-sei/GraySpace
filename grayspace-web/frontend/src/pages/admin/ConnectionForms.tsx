@@ -28,7 +28,7 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
     name: existing.name, host: existing.host, port: existing.port, verify_ssl: existing.verify_ssl, auth: existing.auth,
     username: existing.username ?? '', ssh_username: existing.ssh_username ?? '', default_node: existing.default_node,
     proxy_mode: existing.proxy_mode ?? 'site', proxy: existing.proxy ?? '', no_proxy: existing.no_proxy ?? '',
-    management_firewall: existing.management_firewall ?? 'off',
+    management_firewall: existing.management_firewall ?? 'off', management_proxy: existing.management_proxy ?? '',
     // A new cluster isolates management unless the admin says otherwise (contract 1.29)
   } : { port: 8006, auth: 'token', ssh_username: 'root', proxy_mode: 'site', management_firewall: 'enforce' });
   // Comma- or space-separated in the form, lists in the API
@@ -49,8 +49,10 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
   const proxyValid = form.proxy_mode !== 'custom' || /^https?:\/\/\S+$/.test(form.proxy ?? '');
   const list = (v: string) => v.split(/[\s,]+/).filter(Boolean);
   const mgmtValid = form.management_firewall === 'off' || list(mgmtSources).length > 0;
+  // Empty, or socks5://host:port without credentials (services/mgmt_net.py)
+  const mgmtProxyValid = !(form.management_proxy ?? '').trim() || /^socks5:\/\/[^\s/@:]+:\d{1,5}\/?$/.test((form.management_proxy ?? '').trim());
   const valid = (existing || ID.test(id)) && form.host && nodes.length > 0 && nodes.every((n) => n.name)
-    && parallelismValid(applyParallelism) && parallelismValid(planParallelism) && proxyValid && mgmtValid;
+    && parallelismValid(applyParallelism) && parallelismValid(planParallelism) && proxyValid && mgmtValid && mgmtProxyValid;
   // A value: that; emptied: 0, which clears a saved one back to the server's default; never set: left out
   const parallelism = (v: string, saved?: number | null) => (v !== '' ? Number(v) : saved ? 0 : undefined);
 
@@ -177,6 +179,15 @@ export const ProxmoxConnectionForm: React.FC<{ existing?: ProxmoxConnection; onC
             <div className="gs-hint">Where enclaves' GHOSTS clients may report, always: address[/prefix][:port]. An enclave naming another GHOSTS API gets no rule to it</div>
           </div>
         </div>}
+        <div className="gs-grid2">
+          <div className="gs-field">
+            <label htmlFor="px-mgmt-proxy">Management network through</label>
+            <input id="px-mgmt-proxy" className="gs-mono" value={form.management_proxy ?? ''} onChange={(e) => set({ management_proxy: e.target.value })} placeholder="directly" />
+            <div className="gs-hint">{mgmtProxyValid
+              ? 'A SOCKS5 proxy, socks5://host:port, for a server that reaches this cluster only over HTTPS: SSH, Ansible, Prometheus and desktops go through it, such as a tunnel beside GraySpace at socks5://127.0.0.1:1080. Empty: directly'
+              : 'socks5://host:port, without credentials'}</div>
+          </div>
+        </div>
         <div className="gs-grid2">
           {form.auth === 'token' ? (
             <Secret id="px-token" label="API token (user@realm!name=secret)" set={secretSet('api_token')} value={form.api_token} onChange={(v) => set({ api_token: v })} />

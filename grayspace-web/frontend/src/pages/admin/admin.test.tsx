@@ -204,6 +204,24 @@ describe('the platform', () => {
       .toEqual(['enforce', ['10.0.0.2'], ['192.0.2.10:3128', '10.0.0.1:53/udp'], ['192.0.2.20:5000']]);
   });
 
+  it("reaches a cluster's management network through a SOCKS5 proxy", async () => {
+    const patched = (u: string, i?: RequestInit) => (u.endsWith('/api/v1/platform/proxmox/site') && i?.method === 'PATCH' ? { body: { restart_pending: [] } }
+      : undefined);
+    const calls = app('/admin/platform', me('admin'), undefined, patched);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);
+    const field = screen.getByLabelText('Management network through');
+    expect(field).toHaveValue('');
+    fireEvent.change(field, { target: { value: 'http://127.0.0.1:1080' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByText('socks5://host:port, without credentials')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'socks5://user:pw@127.0.0.1:1080' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'socks5://127.0.0.1:1080' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    const patch = calls.find((c) => c.url.endsWith('/api/v1/platform/proxmox/site') && c.init?.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init?.body)).management_proxy).toBe('socks5://127.0.0.1:1080');
+  });
+
   it('never shows a secret, only whether it is set', async () => {
     app('/admin/platform', me('admin'));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);

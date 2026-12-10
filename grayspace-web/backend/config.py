@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # SSH connection
     ssh_key_path: str = "/root/.ssh/terraform_key"
     ssh_username: str = "root"
+    # The SOCKS5 proxy (socks5://host:port) the server reaches guests on the management network
+    # through, from the Proxmox connection's management_proxy (services/mgmt_net.py); unset: directly
+    mgmt_proxy: Optional[str] = Field(None, validation_alias="GRAYSPACE_MGMT_PROXY")
 
     # Codebase path (parent of terraform/ and ansible/ directories)
     codebase_path: str = "/workspaces"

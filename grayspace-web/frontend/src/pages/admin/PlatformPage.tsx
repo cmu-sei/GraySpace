@@ -111,6 +111,7 @@ export const PlatformPage: React.FC = () => {
                 {c.proxy_mode === 'none' ? ' · no proxy' : c.proxy_mode === 'custom' ? <> · proxy <span className="gs-mono">{c.proxy}</span></> : null}
                 {c.management_firewall === 'audit' && <> · management firewall audit</>}
                 {c.management_firewall === 'enforce' && <> · management isolated</>}
+                {c.management_proxy && <> · management through {c.management_proxy}</>}
                 {(!c.management_firewall || c.management_firewall === 'off') && <span className="gs-pill warn" style={{ marginLeft: 6 }}
                   title="Users of the simulation can reach the management network from any guest: Edit, Management firewall">management open</span>}
                 {(c.auth === 'token' ? !c.secrets.includes('api_token') : !c.secrets.includes('password')) && <span className="gs-pill warn" style={{ marginLeft: 6 }}>no credentials</span>}

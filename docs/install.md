@@ -204,7 +204,7 @@ Choosing the Docker host is up to you, and it has to be able to reach:
 
 - the Proxmox API of every node it deploys to, on the connection's port (8006 by default; 443, say, behind a reverse proxy);
 - the Proxmox host over SSH, only with `TF_VAR_alpine_image_transfer=upload` (the provider may upload VM images that way);
-- the management network (`TF_VAR_proxmox_mgmt_bridge`), for Ansible, consoles and Prometheus.
+- the management network (`TF_VAR_proxmox_mgmt_bridge`), for Ansible, consoles, Prometheus and desktops. Where only HTTPS gets through to the cluster, reach it through a tunnel instead: a Proxmox connection's `management_proxy` ([Deployments](deployments.md#reaching-management-through-a-tunnel)).
 
 ### Start it
 

@@ -28,6 +28,7 @@ from pydantic import ValidationError
 from control import envfile
 from control.settings import settings
 from control.store import Store
+from services import mgmt_net
 
 logger = logging.getLogger("control")
 
@@ -37,7 +38,7 @@ _secrets = Store("platform-secrets.json")
 PROXMOX_SECRETS = ("api_token", "password", "ssh_password")
 PROXMOX_PUBLIC = ("name", "host", "port", "verify_ssl", "auth", "username", "ssh_username", "default_node", "apply_parallelism",
                   "plan_parallelism", "proxy_mode", "proxy", "no_proxy", "management_firewall", "management_sources", "management_allow",
-                  "ghosts_api")
+                  "ghosts_api", "management_proxy")
 # Terraform's -parallelism, read by the jobs (services/slices/environment.parallelism) and task apply
 PARALLELISM_VARS = {"apply_parallelism": "GRAYSPACE_APPLY_PARALLELISM", "plan_parallelism": "GRAYSPACE_PLAN_PARALLELISM"}
 # The guests' proxy (ansible/inventory/proxy.ini). Not in MANAGED_VARS: with proxy_mode site (the
@@ -46,6 +47,11 @@ PROXY_VARS = {"proxy": "TF_VAR_proxy", "no_proxy": "TF_VAR_no_proxy"}
 # Management isolation (terraform/mgmt_firewall.tf): exported when the mode isn't off
 MGMT_VARS = {"management_firewall": "TF_VAR_mgmt_firewall", "management_sources": "TF_VAR_mgmt_sources", "management_allow": "TF_VAR_mgmt_allow",
              "ghosts_api": "GRAYSPACE_GHOSTS_API"}
+# The management proxy (services/mgmt_net.py): the worker's own connections, and Ansible's. ANSIBLE_SSH_ARGS
+# replaces ansible.cfg's ssh_args, so it repeats them (tests/test_control_platform.py checks); OpenBSD
+# netcat's -X 5 is the image's SOCKS5 client for ssh's ProxyCommand
+MGMT_PROXY_VAR = "GRAYSPACE_MGMT_PROXY"
+ANSIBLE_SSH_ARGS = "-o ControlMaster=auto -o ControlPersist=30m"
 ALLOW_ENTRY = re.compile(r"^(?P<dest>\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?::(?P<dport>\d{1,5}(?:[-:]\d{1,5})?))?(?:/(?P<proto>tcp|udp))?$")
 NODE_VARS = {"name": "TF_VAR_proxmox_node", "blockstore": "TF_VAR_proxmox_blockstore", "filestore": "TF_VAR_proxmox_filestore",
              "mgmt_bridge": "TF_VAR_proxmox_mgmt_bridge", "vm_bridge": "TF_VAR_proxmox_vm_bridge"}
@@ -60,7 +66,7 @@ CRUCIBLE_VARS = {"username": "username", "password": "password", "auth_url": "au
 # PROXMOX_PORT isn't exported any more (PROXMOX_VE_ENDPOINT has the port); an older site file's is unset
 MANAGED_VARS = (["TF_VAR_proxmox_host_addr", "PROXMOX_PORT", "PROXMOX_VE_ENDPOINT", "PROXMOX_VE_API_TOKEN", "PROXMOX_VE_USERNAME",
                  "PROXMOX_VE_PASSWORD", "PROXMOX_VE_SSH_USERNAME", "PROXMOX_VE_SSH_PASSWORD", "TF_VAR_configure_crucible", "GRAYSPACE_PLAYER"]
-                + list(NODE_VARS.values()) + list(PARALLELISM_VARS.values()) + list(MGMT_VARS.values())
+                + list(NODE_VARS.values()) + list(PARALLELISM_VARS.values()) + list(MGMT_VARS.values()) + [MGMT_PROXY_VAR]
                 + [f"TF_VAR_crucible_{k}" for k in CRUCIBLE_VARS])
 
 
@@ -236,6 +242,25 @@ def _check_management(conn: Dict) -> None:
                                  "there is one), or GraySpace couldn't reach its own guests. Set them, or management_firewall off")
 
 
+def _check_management_proxy(conn: Dict) -> None:
+    """Normalize management_proxy: "" clears it; otherwise socks5://host:port."""
+    value = (conn.get("management_proxy") or "").strip()
+    if not value:
+        conn.pop("management_proxy", None)
+        return
+    try:
+        host, port = mgmt_net.parse(value)
+    except ValueError as e:
+        raise PlatformError(422, f"management_proxy: {e}")
+    conn["management_proxy"] = f"socks5://{host}:{port}"
+
+
+def ansible_ssh_args(proxy_url: str) -> str:
+    """ANSIBLE_SSH_ARGS for a management proxy: ansible.cfg's, and ssh's connections through the proxy."""
+    host, port = mgmt_net.parse(proxy_url)
+    return f'{ANSIBLE_SSH_ARGS} -o ProxyCommand="nc -X 5 -x {host}:{port} %h %p"'
+
+
 def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
     """Create or change a connection. body: the request's fields (None: unchanged; secrets "": cleared)."""
     with _platform.locked():
@@ -262,6 +287,7 @@ def put_proxmox(connection_id: str, body: Dict, create: bool) -> Dict:
                 del conn[key]
         if conn.get("proxy_mode") == "custom" and not conn.get("proxy"):
             raise PlatformError(422, "proxy_mode custom needs a proxy (http://host:port)")
+        _check_management_proxy(conn)
         _check_management(conn)
         _check_nodes(conn)
         d["proxmox"][connection_id] = conn
@@ -406,6 +432,11 @@ def exports(record: Dict) -> Optional[Tuple[Dict[str, str], List[str]]]:
         # Where ghosts-client hosts may report: an enclave spec names its GHOSTS API, and gets a rule
         # only to one of these (services/mgmt_firewall.ghosts_rule)
         out["GRAYSPACE_GHOSTS_API"] = json.dumps([mgmt_allow_rule(e) for e in conn.get("ghosts_api", [])])
+    if conn.get("management_proxy"):
+        # The worker's connections to guests (services/mgmt_net.py), and Ansible's. ANSIBLE_SSH_ARGS isn't
+        # managed: a site file's own stays where the connection has no proxy
+        out[MGMT_PROXY_VAR] = conn["management_proxy"]
+        out["ANSIBLE_SSH_ARGS"] = ansible_ssh_args(conn["management_proxy"])
     if conn.get("proxy_mode") in ("none", "custom"):
         custom = conn["proxy_mode"] == "custom"
         for key, var in PROXY_VARS.items():

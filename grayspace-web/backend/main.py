@@ -92,6 +92,11 @@ async def startup_event():
     logger.info(f"Tfvars: {settings.tfvars_path} ({'present: a core version is deployed or parsed' if Path(settings.tfvars_path).is_file() else 'absent: nothing deployed'})")
     logger.info(f"Data: {settings.data_path}; environment file: {settings.environment_file or '(none)'}")
     logger.info(f"Prometheus URL: {settings.prometheus_url}")
+    from services import mgmt_net
+    try:
+        logger.info(f"Guests on the management network are reached {mgmt_net.describe()}")
+    except ValueError as e:
+        logger.error(f"GRAYSPACE_MGMT_PROXY: {e}; connections to guests will fail")
     if not settings.api_token:
         logger.warning("GRAYSPACE_API_TOKEN is not set: the Terrain API and every write route will refuse requests")
     logger.info("=" * 80)

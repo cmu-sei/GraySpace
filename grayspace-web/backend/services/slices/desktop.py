@@ -78,8 +78,11 @@ async def probe(ip: str, header: Optional[str], port: int = 6080) -> Optional[in
     when nothing answers."""
     import websockets
 
+    from services import mgmt_net
+
     try:
-        async with websockets.connect(f"ws://{ip}:{port}", subprotocols=["binary"], open_timeout=10,
+        sock = await mgmt_net.connect_async(ip, port, 10)
+        async with websockets.connect(f"ws://{ip}:{port}", subprotocols=["binary"], open_timeout=10, sock=sock,
                                       extra_headers={"Authorization": header} if header else {}):
             return 101
     except websockets.InvalidStatusCode as e:

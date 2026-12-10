@@ -30,7 +30,7 @@ ARG TASK_VERSION=3.49.1
 COPY .devcontainer/certs /usr/local/share/ca-certificates/custom/
 RUN find /usr/local/share/ca-certificates/custom -type f ! -name '*.crt' -delete \
     && apt-get update && apt-get install -y --no-install-recommends \
-       ca-certificates curl unzip nginx openssh-client sshpass rsync \
+       ca-certificates curl unzip nginx openssh-client sshpass rsync netcat-openbsd \
     && update-ca-certificates \
     && curl -LfsS "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip" -o /tmp/terraform.zip \
     && unzip /tmp/terraform.zip terraform -d /usr/local/bin && rm /tmp/terraform.zip \

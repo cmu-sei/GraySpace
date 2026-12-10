@@ -3,6 +3,7 @@ import asyncio
 import logging
 import websockets
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from services import mgmt_net
 from services.proxmox_client import proxmox_client
 from services.slices import desktop
 
@@ -44,8 +45,11 @@ async def desktop_websocket(websocket: WebSocket, hostname: str):
     instance_id = await asyncio.to_thread(desktop.instance_of, hostname)
     headers = {"Authorization": desktop.authorization(instance_id, hostname)} if instance_id else {}
     try:
+        # Through the management proxy when the connection has one (services/mgmt_net.py)
+        sock = await mgmt_net.connect_async(mgmt_ip, WEBSOCKIFY_PORT, 10)
         vnc_ws = await websockets.connect(
             vnc_ws_url,
+            sock=sock,
             subprotocols=["binary"],
             max_size=2**22,
             open_timeout=10,
