@@ -244,6 +244,27 @@ An earlier installation whose container adopted `/data/work` keeps that deployme
 
 Stopping the container (`docker compose stop`, a restart, an upgrade) stops each deployment's worker, which interrupts a running job: Terraform saves its state and releases its lock, and the job is marked failed, to retry with `POST /api/v1/jobs/{id}/retry`. Requests still open, such as a streamed job log, get 10 seconds first, and each worker gets 45 to stop, of which an interrupted job has 25 before it's killed. `compose.yaml` allows 60 seconds in all (`stop_grace_period`) before Docker kills what remains; on Kubernetes, give the pod a `terminationGracePeriodSeconds` of 60 or more (the default is 30). Stop the container while no jobs run where you can.
 
+### Logs and health
+
+The container's log (`docker compose -f container/compose.yaml logs grayspace`, `kubectl logs`) has the control plane's lines and each deployment's backend's, prefixed with its ID (`[abd] ...`); each backend's are also in `/data/deployments/<id>/run/worker.log`, which the UI shows. `GRAYSPACE_WORKER_LOG_STDOUT=false` keeps them to the file. A backend logs at start where it reaches Proxmox (URL, node, the API token's ID or the user, never the secret), its data paths, and whether Proxmox answered. The control plane logs when a deployment's backend stops answering, and again when it answers.
+
+The control plane checks every minute that it can write its data volume (`/data/deployments`), and logs when that starts failing and when it recovers. While it can't, requests that need the volume get 503 with a message saying so, rather than an empty answer (which would sign everyone out). Two unauthenticated endpoints are for probes:
+
+- `/health`: 200 while the server runs, with `"storage": "ok"` or `"failing"`. For a liveness probe: a restart doesn't fix a volume.
+- `/health/ready`: 503 while the volume can't be written. For a readiness probe, so the pod leaves its Service, and Kubernetes records the failed probe, until the volume works again.
+
+On Kubernetes, for example:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /health, port: 80 }
+  timeoutSeconds: 5
+  failureThreshold: 6
+readinessProbe:
+  httpGet: { path: /health/ready, port: 80 }
+  timeoutSeconds: 5
+```
+
 ### Run a demo
 
 `container/compose.demo.yaml` runs GraySpace in simulated mode, for demos and screen recordings, on any Docker host: no Proxmox and no environment file of your own. Every router of a sample topology reports as running, and a router-metrics simulator feeds Prometheus, so the map's links, BGP sessions and the core's health behave as on a deployed core. Stopping a router in the web UI takes its links down, and starting it brings them back. Nothing is reachable over SSH, and jobs that need Proxmox are simulated.

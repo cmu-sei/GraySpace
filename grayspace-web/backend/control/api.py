@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Set, Tuple
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 
-from control import access, auth, platform, registry, users
+from control import access, auth, platform, reachability, registry, users
 from control.access import Principal
 from control.models import (
     BaseSummary,
@@ -67,15 +67,21 @@ async def _fetch(deployment_id: str) -> Tuple[BaseSummary, Optional[DeploymentSu
     rest = None
     try:
         body = await worker_get(deployment_id, "/api/v1/summary")
+        reachability.answered(deployment_id)
         base = body.get("base") or {}
         found = BaseSummary(status=base.get("status") or "unknown", version=base.get("version"), scope=base.get("scope"),
                             routers=base.get("routers"))
         rest = DeploymentSummary(**{k: v for k, v in body.items() if k in DeploymentSummary.model_fields})
     except httpx.HTTPStatusError as e:
-        found = await _base_only(deployment_id) if e.response.status_code == 404 else BaseSummary(status="unreachable")
-    except (httpx.HTTPError, OSError, ValueError):
+        if e.response.status_code == 404:
+            found = await _base_only(deployment_id)
+        else:
+            reachability.failed(deployment_id, "GET /api/v1/summary", f"HTTP {e.response.status_code}: {e.response.text[:200]}")
+            found = BaseSummary(status="unreachable")
+    except (httpx.HTTPError, OSError, ValueError) as e:
         # Not the worker's unknown (a core it can't see the health of): whether anything is deployed
         # can't be told, and the UI says so instead of guessing
+        reachability.failed(deployment_id, "GET /api/v1/summary", e)
         found = BaseSummary(status="unreachable")
     _summary_cache[deployment_id] = (time.monotonic(), found, rest)
     return found, rest
@@ -85,8 +91,10 @@ async def _base_only(deployment_id: str) -> BaseSummary:
     """A worker from before /api/v1/summary (an adopted tree on older code)."""
     try:
         body = await worker_get(deployment_id, "/api/v1/base")
+        reachability.answered(deployment_id)
         return BaseSummary(status=body.get("status") or "unknown", version=body.get("version"))
-    except (httpx.HTTPError, OSError, ValueError):
+    except (httpx.HTTPError, OSError, ValueError) as e:
+        reachability.failed(deployment_id, "GET /api/v1/base", e)
         return BaseSummary(status="unreachable")
 
 

@@ -483,6 +483,17 @@ class RealPreflight(unittest.TestCase):
         self.assertIn("https://127.0.0.1:443", checks["proxmox"].message)
         self.assertIn("timed out", checks["proxmox"].message)
 
+    def test_the_proxmox_client_says_where_and_how_without_the_secret(self):
+        from services.proxmox_client import proxmox_client
+
+        with patch.object(settings, "proxmox_api_host", "pve.example"), patch.object(settings, "proxmox_api_port", 443), \
+                patch.object(settings, "proxmox_api_token", "gs@pve!deploy=11111111-2222"):
+            self.assertEqual(proxmox_client.url(), "https://pve.example:443")
+            self.assertEqual(proxmox_client.auth_summary(), "API token gs@pve!deploy")
+        with patch.object(settings, "proxmox_api_token", None), patch.object(settings, "proxmox_api_user", "root@pam"), \
+                patch.object(settings, "proxmox_api_password", "hunter22"):
+            self.assertEqual(proxmox_client.auth_summary(), "user root@pam")
+
     def test_the_proxmox_client_connects_on_the_configured_port(self):
         from services import proxmox_client as module
 

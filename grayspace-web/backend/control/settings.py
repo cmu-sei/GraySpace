@@ -99,6 +99,8 @@ class ControlSettings(BaseSettings):
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
     worker_python: str = Field(sys.executable, validation_alias="BACKEND_PYTHON")
     worker_start_timeout: float = Field(90.0, validation_alias="GRAYSPACE_WORKER_START_TIMEOUT")
+    # Workers' output also goes to the control plane's, prefixed with the deployment (control/worker_log.py)
+    worker_log_stdout: bool = Field(True, validation_alias="GRAYSPACE_WORKER_LOG_STDOUT")
 
     # Development: workers simulate their deployment (services/dev_simulation.py) on this tfvars
     simulate: bool = Field(False, validation_alias="GRAYSPACE_SIMULATE")

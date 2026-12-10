@@ -20,11 +20,13 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
 from control.settings import SwitcherApp, settings
+from control.storage_health import storage_health
+from control.store import StorageError
 from control.supervisor import supervisor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -107,15 +109,19 @@ def check_token():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     check_token()
+    await storage_health.check()
     check_sign_in()
     if settings.oidc_enabled:
         asyncio.get_running_loop().run_in_executor(None, oidc.warm)
     prepare()
     supervisor.listeners.append(api.worker_changed)
     supervisor.start_all()
-    logger.info("GraySpace control plane: %d deployment(s) in %s, default %s", len(registry.all_records()), settings.root,
-                registry.default_id() or "none")
+    logger.info("GraySpace control plane: %d deployment(s) in %s, default %s; sign-in %s%s", len(registry.all_records()), settings.root,
+                registry.default_id() or "none", settings.auth_providers,
+                f" (Keycloak {settings.oidc_authority})" if settings.oidc_enabled else "")
+    checking = asyncio.create_task(storage_health.run())
     yield
+    checking.cancel()
     await supervisor.stop_all()
     await proxy.close_clients()
 
@@ -192,6 +198,16 @@ def openapi_with_keycloak():
 
 
 app.openapi = openapi_with_keycloak
+
+
+@app.exception_handler(StorageError)
+async def storage_unavailable(request: Request, e: StorageError):
+    """The deployments root failed under a request (store.py logged it): 503, not a 500 or an empty
+    answer, and the storage check runs again so /health says so too."""
+    asyncio.ensure_future(storage_health.check())
+    return JSONResponse({"detail": "GraySpace's storage isn't working, so this can't be done right now. An administrator "
+                         "should check the volume the server keeps its data on (its log says what failed)."},
+                        status_code=503, headers={"Retry-After": "30"})
 # Audit is added first so CORS wraps it: preflights aren't writes, and 401s still carry CORS headers
 app.add_middleware(audit.AuditMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"],
@@ -207,13 +223,26 @@ app.include_router(platform_api.router)
 
 @app.get("/health", include_in_schema=False)
 async def health():
-    return {"status": "healthy", "deployments": {r["id"]: supervisor.status(r["id"]).state for r in registry.all_records()}}
+    try:
+        deployments = {r["id"]: supervisor.status(r["id"]).state for r in registry.all_records()}
+    except StorageError:
+        deployments = None
+    return {"status": "healthy", "storage": storage_health.report(), "deployments": deployments}
 
 
 @app.get("/health/live", include_in_schema=False)
 async def health_live():
-    """What nginx serves unauthenticated at the container's /health: up or not, and nothing about deployments."""
-    return {"status": "healthy"}
+    """What nginx serves unauthenticated at the container's /health: the process is up (always 200, so a
+    liveness probe doesn't restart it for a volume a restart won't fix) and whether its storage works."""
+    return {"status": "healthy", "storage": "ok" if storage_health.ok is not False else "failing"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+async def health_ready():
+    """The container's /health/ready, for a readiness probe: 503 while its storage can't be written."""
+    if storage_health.ok is False:
+        return JSONResponse({"status": "unavailable", "storage": "failing"}, status_code=503)
+    return {"status": "ready", "storage": "ok"}
 
 
 @app.get("/api/apps", response_model=List[SwitcherApp], response_model_exclude_none=True, tags=["shell"],
