@@ -8,6 +8,7 @@ import fcntl
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import uvicorn
@@ -296,6 +297,16 @@ class Access(Base):
         self.assertEqual(self.client.patch("/api/v1/deployments/d3", json={"default": True}, headers=bob).status_code, 403)
         self.assertEqual(self.client.patch("/api/v1/deployments/d3", json={"name": "Mine"}, headers=bob).status_code, 200)
         self.assertEqual(self.client.patch("/api/v1/deployments/d1", json={"name": "No"}, headers=self.login("carol")).status_code, 403)
+
+    def test_storage_that_fails_under_sign_in_is_a_503_not_a_500(self):
+        from control.store import StorageError
+        failing = StorageError(Path("/data/deployments/.users.json.lock"), OSError(5, "Input/output error"))
+        with patch.object(users._users, "locked", side_effect=failing), patch.object(users._users, "read", side_effect=failing), \
+                patch("control.main.storage_health.check", AsyncMock(return_value=False)):
+            r = self.client.post("/api/v1/auth/login", json={"username": "bob", "password": PASSWORD})
+        self.assertEqual(r.status_code, 503, r.text)
+        self.assertIn("storage isn't working", r.json()["detail"])
+        self.assertEqual(r.headers["retry-after"], "30")
 
     def test_build_access_sets_the_router_password_alone(self):
         nothing = patch.object(api, "_nothing_deployed", AsyncMock())

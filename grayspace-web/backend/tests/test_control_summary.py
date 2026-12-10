@@ -65,6 +65,23 @@ class StaleWhileRefreshing(unittest.IsolatedAsyncioTestCase):
         self.get.return_value = worker("unknown")
         self.assertEqual((await api.summary("d1"))[0].status, "unknown")
 
+    async def test_a_backend_that_stops_answering_is_logged_once_and_its_return_too(self):
+        from control import reachability
+        reachability._failing.clear()
+        self.get.side_effect = httpx.ConnectError("refused")
+        with self.assertLogs("control.reachability", "WARNING") as logged:
+            for _ in range(3):
+                api._summary_cache.clear()
+                await api.summary("d1")
+            self.get.side_effect = None
+            api._summary_cache.clear()
+            await api.summary("d1")
+        self.assertEqual(len(logged.records), 2)
+        self.assertIn("didn't answer GET /api/v1/summary: refused", logged.output[0])
+        self.assertIn("worker.log", logged.output[0])
+        self.assertIn("answers again", logged.output[1])
+        self.assertIn("3 failed", logged.output[1])
+
     async def test_fresh_waits_for_the_worker(self):
         await api.summary("d1")
         self.get.return_value = worker("degraded")

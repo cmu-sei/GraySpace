@@ -36,6 +36,20 @@ class ProxmoxClient:
         # Why the last node status call failed, for the preflight's message
         self.last_error: Optional[str] = None
 
+    @staticmethod
+    def url() -> str:
+        """Where the client connects, for logs and messages."""
+        return f"https://{settings.proxmox_api_host}:{settings.proxmox_api_port}"
+
+    @staticmethod
+    def auth_summary() -> str:
+        """How it signs in, without the secret: the token's ID or the user."""
+        if settings.proxmox_api_token:
+            return f"API token {settings.proxmox_api_token.split('=', 1)[0]}"
+        if settings.proxmox_api_user:
+            return f"user {settings.proxmox_api_user}" + ("" if settings.proxmox_api_password else " (no password)")
+        return "no credentials"
+
     def invalidate_guests(self):
         """Forget the cached guest list: a guest was started, stopped, restarted or changed."""
         self._guests = None

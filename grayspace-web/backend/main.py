@@ -83,14 +83,31 @@ async def startup_event():
     logger.info("=" * 80)
     logger.info("GraySpace Web Application Starting")
     logger.info("=" * 80)
+    from pathlib import Path
+    from services import dev_simulation
+    from services.proxmox_client import proxmox_client
     logger.info(f"Environment ID: {settings.environment_id}")
-    logger.info(f"Tfvars Path: {settings.tfvars_path}")
+    logger.info(f"Proxmox: {proxmox_client.url()}, node {settings.proxmox_node or '(none)'}, {proxmox_client.auth_summary()}, "
+                f"TLS verification {'on' if settings.proxmox_verify_ssl else 'off'}")
+    logger.info(f"Tfvars: {settings.tfvars_path} ({'present: a core version is deployed or parsed' if Path(settings.tfvars_path).is_file() else 'absent: nothing deployed'})")
+    logger.info(f"Data: {settings.data_path}; environment file: {settings.environment_file or '(none)'}")
     logger.info(f"Prometheus URL: {settings.prometheus_url}")
-    logger.info(f"Proxmox Host: {settings.proxmox_api_host}:{settings.proxmox_api_port}")
-    logger.info(f"Proxmox Node: {settings.proxmox_node}")
     if not settings.api_token:
         logger.warning("GRAYSPACE_API_TOKEN is not set: the Terrain API and every write route will refuse requests")
     logger.info("=" * 80)
+
+    # Whether Proxmox answers, in the log once at start (without delaying it): the readiness checks
+    # say so later, but only when someone opens them
+    if not dev_simulation.enabled() and settings.proxmox_api_host:
+        async def probe_proxmox():
+            status = await asyncio.to_thread(proxmox_client.get_node_status)
+            if status is not None:
+                logger.info(f"Proxmox at {proxmox_client.url()} answers: node {settings.proxmox_node} is up")
+            else:
+                logger.error(f"Proxmox at {proxmox_client.url()} didn't answer for node {settings.proxmox_node}: "
+                             f"{proxmox_client.last_error}. Admin > Platform's Test reaches it from the control plane, "
+                             f"on the connection's port; this is where the deployment's own calls go")
+        asyncio.create_task(probe_proxmox())
 
     # Load persisted mutations
     from services.mutation_tracker import mutation_tracker

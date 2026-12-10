@@ -70,8 +70,10 @@ class TwoDeployments(unittest.TestCase):
     def test_the_public_health_names_no_deployment(self):
         r = self.client.get("/health/live")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json(), {"status": "healthy"})
+        # Whether its storage works, and nothing about deployments or paths
+        self.assertEqual(r.json(), {"status": "healthy", "storage": "ok"})
         self.assertEqual(set(self.client.get("/health").json()["deployments"]), {"a", "b"})
+        self.assertEqual(self.client.get("/health/ready").status_code, 200)
 
     def test_the_registry_needs_the_token(self):
         self.assertEqual(self.client.get("/api/v1/deployments").status_code, 401)

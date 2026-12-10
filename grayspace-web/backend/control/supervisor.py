@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional
 import httpx
 
 from control import registry, worker_env
+from control.worker_log import WorkerLog
 from control.models import WorkerStatus
 from control.settings import settings
 
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 BACKEND = Path(__file__).resolve().parents[1]
 MAX_BACKOFF = 60.0
+# A worker's longest output line read whole (Terraform's and Ansible's can be long)
+LOG_LINE_LIMIT = 1024 * 1024
 
 
 # A stopping worker gets WORKER_REQUEST_SECONDS for its open requests, then interrupts a running
@@ -67,12 +70,15 @@ def client(deployment_id: str, timeout=None) -> httpx.AsyncClient:
                              timeout=timeout or httpx.Timeout(connect=5.0, read=None, write=60.0, pool=5.0))
 
 
-async def sync_worktree(record: Dict, log) -> None:
+async def sync_worktree(record: Dict, log: WorkerLog) -> None:
     """Copy the source tree's code over a managed deployment's work tree, and link what the copy
     leaves out: .environment (the generated file) and .venv (the Python task runs)."""
     work = registry.work_dir(record)
     script = Path(settings.source_path) / "scripts" / "sync-worktree.sh"
-    proc = await asyncio.create_subprocess_exec("bash", str(script), settings.source_path, str(work), stdout=log, stderr=log)
+    proc = await asyncio.create_subprocess_exec("bash", str(script), settings.source_path, str(work),
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                limit=LOG_LINE_LIMIT)
+    await log.pump(proc.stdout)
     if await proc.wait() != 0:
         raise RuntimeError(f"syncing the work tree failed (see {registry.run_dir(record['id']) / 'worker.log'})")
     env_link = work / ".environment"
@@ -97,6 +103,8 @@ class Worker:
         self.stopping = False
         self.task: Optional[asyncio.Task] = None
         self.ready = asyncio.Event()
+        self.log: Optional[WorkerLog] = None
+        self.pump: Optional[asyncio.Task] = None
 
     def status(self) -> WorkerStatus:
         return WorkerStatus(state=self.state, pid=self.proc.pid if self.proc and self.state != "stopped" else None,
@@ -122,8 +130,10 @@ class Worker:
             try:
                 await self._start_once()
                 code = await self.proc.wait()
+                await self._end_log()
                 if self.stopping:
                     break
+                logger.error("Worker %s exited with %s; restarting it in %.0fs", self.id, code, backoff)
                 self._set("crashed", f"exited with {code}")
             except asyncio.CancelledError:
                 raise
@@ -147,17 +157,20 @@ class Worker:
         sock = registry.socket_path(self.id)
         await asyncio.to_thread(_stop_leftover, run / "worker.pid")
         sock.unlink(missing_ok=True)
-        with open(run / "worker.log", "ab") as log:
-            if record["kind"] == "managed" and not settings.simulate:
-                await sync_worktree(record, log)
-            env = worker_env.build(record, await asyncio.to_thread(registry.effective_env, record))
-            debug = []
-            if settings.worker_debug and settings.worker_debug.partition(":")[0] == self.id:
-                debug = ["-m", "debugpy", "--listen", f"127.0.0.1:{settings.worker_debug.partition(':')[2]}"]
-            self.proc = await asyncio.create_subprocess_exec(
-                settings.worker_python, *debug, "-m", "uvicorn", "main:app", "--uds", str(sock), "--log-level", "info",
-                "--timeout-graceful-shutdown", str(WORKER_REQUEST_SECONDS),
-                cwd=str(BACKEND), env=env, stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_parent)
+        await self._end_log()
+        self.log = WorkerLog(self.id, run / "worker.log")
+        if record["kind"] == "managed" and not settings.simulate:
+            await sync_worktree(record, self.log)
+        env = worker_env.build(record, await asyncio.to_thread(registry.effective_env, record))
+        debug = []
+        if settings.worker_debug and settings.worker_debug.partition(":")[0] == self.id:
+            debug = ["-m", "debugpy", "--listen", f"127.0.0.1:{settings.worker_debug.partition(':')[2]}"]
+        self.proc = await asyncio.create_subprocess_exec(
+            settings.worker_python, *debug, "-m", "uvicorn", "main:app", "--uds", str(sock), "--log-level", "info",
+            "--timeout-graceful-shutdown", str(WORKER_REQUEST_SECONDS),
+            cwd=str(BACKEND), env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True, preexec_fn=_die_with_parent, limit=LOG_LINE_LIMIT)
+        self.pump = asyncio.create_task(self.log.pump(self.proc.stdout))
         (run / "worker.pid").write_text(f"{self.proc.pid}\n")
         self.started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         deadline = time.monotonic() + settings.worker_start_timeout
@@ -172,6 +185,16 @@ class Worker:
                     raise RuntimeError(f"didn't answer /health within {settings.worker_start_timeout:.0f}s")
                 await asyncio.sleep(0.25)
         self._set("running")
+
+    async def _end_log(self):
+        """Let the pump copy what the exited worker wrote last, then close its file."""
+        if self.pump is not None:
+            with contextlib.suppress(asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(self.pump, 5)
+            self.pump = None
+        if self.log is not None:
+            self.log.close()
+            self.log = None
 
     async def _kill(self):
         proc = self.proc
@@ -190,6 +213,7 @@ class Worker:
     async def stop(self):
         self.stopping = True
         await self._kill()
+        await self._end_log()
         if self.task is not None:
             self.task.cancel()
             with contextlib.suppress(BaseException):

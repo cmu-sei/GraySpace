@@ -24,6 +24,8 @@ from typing import Dict, Iterator, List, Optional
 
 from control import envfile, platform
 from control.models import ID_PATTERN
+from control.store import StorageError, read_json
+from control.store import failed as store_failed
 from control.settings import settings
 
 # use_custom_image (contract 1.12) and deploy_ghosts (1.25) are still accepted but export nothing:
@@ -82,29 +84,45 @@ def lock_file(host: Optional[str]) -> Path:
 
 @contextlib.contextmanager
 def locked() -> Iterator[None]:
-    root().mkdir(parents=True, exist_ok=True)
-    with open(root() / ".registry.lock", "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    lock = root() / ".registry.lock"
+    try:
+        root().mkdir(parents=True, exist_ok=True)
+        f = open(lock, "a")
+    except OSError as e:
+        raise store_failed(lock, e) from None
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except OSError as e:
+            raise store_failed(lock, e) from None
         try:
             yield
         finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _read(path: Path) -> Optional[Dict]:
+    """None when the file doesn't exist; StorageError when it can't be read (store.read_json). A file
+    that doesn't parse is logged and taken as missing, so one bad record doesn't hide the others."""
     try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
+        return read_json(path)
+    except StorageError as e:
+        if isinstance(e.error, ValueError):
+            return None
+        raise
 
 
 def _write(path: Path, data: Dict, mode: int = 0o644):
     tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        raise store_failed(path, e) from None
 
 
 def default_id() -> Optional[str]:

@@ -22,7 +22,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from urllib.parse import parse_qsl, urlencode
 
-from control import access, auth, registry
+from control import access, auth, reachability, registry
 from control.access import Principal
 from control.settings import settings
 from control.supervisor import client, supervisor
@@ -67,6 +67,7 @@ async def available(deployment_id: str) -> None:
         raise HTTPException(404, f"No deployment '{deployment_id}'")
     if not await supervisor.wait_ready(deployment_id, START_WAIT):
         status = supervisor.status(deployment_id)
+        reachability.failed(deployment_id, "a request", f"it isn't running ({status.state}{': ' + status.error if status.error else ''})")
         raise HTTPException(503, f"Deployment '{deployment_id}' isn't running ({status.state}"
                                  f"{': ' + status.error if status.error else ''})", headers={"Retry-After": "5"})
 
@@ -98,7 +99,9 @@ async def forward(request: Request, deployment_id: str, path: str, principal: Pr
     try:
         response = await _client(deployment_id).send(upstream, stream=True)
     except (httpx.ConnectError, httpx.RemoteProtocolError, OSError) as e:
+        reachability.failed(deployment_id, f"{request.method} /{path}", e)
         raise HTTPException(503, f"Deployment '{deployment_id}' didn't answer: {e}", headers={"Retry-After": "5"}) from None
+    reachability.answered(deployment_id)
     out = [(k, v) for k, v in response.headers.raw if k.decode("latin-1").lower() not in HOP_BY_HOP]
     streamed = StreamingResponse(response.aiter_raw(), status_code=response.status_code, background=BackgroundTask(response.aclose))
     streamed.raw_headers = [(k.lower(), v) for k, v in out]
