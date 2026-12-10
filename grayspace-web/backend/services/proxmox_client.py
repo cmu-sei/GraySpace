@@ -33,6 +33,8 @@ class ProxmoxClient:
         # The deployment's guests, as of when (time.monotonic()); see get_deployment_containers
         self._guests: Optional[Tuple[float, List[Dict[str, Any]]]] = None
         self._guests_lock = threading.Lock()
+        # Why the last node status call failed, for the preflight's message
+        self.last_error: Optional[str] = None
 
     def invalidate_guests(self):
         """Forget the cached guest list: a guest was started, stopped, restarted or changed."""
@@ -57,21 +59,23 @@ class ProxmoxClient:
 
                 self.proxmox = ProxmoxAPI(
                     settings.proxmox_api_host,
+                    port=settings.proxmox_api_port,
                     user=user,
                     token_name=token_name,
                     token_value=token_value,
                     verify_ssl=settings.proxmox_verify_ssl
                 )
-                logger.info(f"Connected to Proxmox at {settings.proxmox_api_host} using API token")
+                logger.info(f"Connected to Proxmox at {settings.proxmox_api_host}:{settings.proxmox_api_port} using API token")
             elif settings.proxmox_api_user and settings.proxmox_api_password:
                 # User/password authentication
                 self.proxmox = ProxmoxAPI(
                     settings.proxmox_api_host,
+                    port=settings.proxmox_api_port,
                     user=settings.proxmox_api_user,
                     password=settings.proxmox_api_password,
                     verify_ssl=settings.proxmox_verify_ssl
                 )
-                logger.info(f"Connected to Proxmox at {settings.proxmox_api_host} using user/password")
+                logger.info(f"Connected to Proxmox at {settings.proxmox_api_host}:{settings.proxmox_api_port} using user/password")
             else:
                 raise ValueError("Either proxmox_api_token or (proxmox_api_user and proxmox_api_password) must be provided")
 
@@ -168,9 +172,12 @@ class ProxmoxClient:
             return dev_simulation.node_status()
         try:
             self._connect()
-            return self.proxmox.nodes(settings.proxmox_node).status.get()
+            status = self.proxmox.nodes(settings.proxmox_node).status.get()
+            self.last_error = None
+            return status
         except Exception as e:
             logger.error(f"Error retrieving node status: {e}")
+            self.last_error = str(e) or type(e).__name__
             self._connected = False
             return None
 

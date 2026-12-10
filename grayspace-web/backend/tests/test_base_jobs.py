@@ -467,9 +467,22 @@ class RealPreflight(unittest.TestCase):
     def test_proxmox_down_is_an_error(self):
         from services.proxmox_client import proxmox_client
 
-        with patch.object(proxmox_client, "get_node_status", MagicMock(return_value=None)):
+        with patch.object(proxmox_client, "get_node_status", MagicMock(return_value=None)), \
+                patch.object(proxmox_client, "last_error", "Connection to 127.0.0.1 timed out"), patch.object(settings, "proxmox_api_port", 443):
             _, checks = self.checks()
         self.assertEqual(checks["proxmox"].status, "error")
+        # Where it went and why, not only the host
+        self.assertIn("https://127.0.0.1:443", checks["proxmox"].message)
+        self.assertIn("timed out", checks["proxmox"].message)
+
+    def test_the_proxmox_client_connects_on_the_configured_port(self):
+        from services import proxmox_client as module
+
+        client = module.ProxmoxClient()
+        with patch.object(module, "ProxmoxAPI") as api, patch.object(settings, "proxmox_api_port", 443), \
+                patch.object(settings, "proxmox_api_token", "u@pve!t=1"), patch.object(module.dev_simulation, "enabled", return_value=False):
+            client._connect()
+        self.assertEqual(api.call_args.kwargs["port"], 443)
 
     def test_too_little_memory_is_a_warning(self):
         self.memory = 1024 ** 3

@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 from typing import Dict, Optional
+from urllib.parse import urlsplit
 
 from control import registry
 from control.settings import settings
@@ -31,6 +32,19 @@ def prometheus_from_inventory(work: Path) -> Optional[str]:
     return None
 
 
+def proxmox_port(env: Dict[str, str]) -> int:
+    """The API's port, from PROXMOX_VE_ENDPOINT (what Terraform uses): its explicit port, else its
+    scheme's; 8006 without an endpoint."""
+    endpoint = env.get("PROXMOX_VE_ENDPOINT", "")
+    if not endpoint:
+        return 8006
+    try:
+        url = urlsplit(endpoint)
+        return url.port or (80 if url.scheme == "http" else 443)
+    except ValueError:
+        return 8006
+
+
 def build(record: Dict, env: Dict[str, str]) -> Dict[str, str]:
     """env is the deployment's effective environment file (registry.effective_env)."""
     deployment_id = record["id"]
@@ -39,6 +53,7 @@ def build(record: Dict, env: Dict[str, str]) -> Dict[str, str]:
     out.update({
         "ENVIRONMENT_ID": deployment_id,
         "PROXMOX_API_HOST": env.get("TF_VAR_proxmox_host_addr", ""),
+        "PROXMOX_API_PORT": str(proxmox_port(env)),
         "PROXMOX_NODE": env.get("TF_VAR_proxmox_node", ""),
         "TFVARS_PATH": str(work / "terraform" / "terraform.tfvars.json"),
         "BASES_PATH": str(work / "bases"),

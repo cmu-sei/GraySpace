@@ -28,6 +28,8 @@ class Settings(BaseSettings):
 
     # Proxmox API connection (supports both token and user/password auth)
     proxmox_api_host: str
+    # The API's port (PROXMOX_VE_ENDPOINT's, so a connection on 443 behind a proxy works)
+    proxmox_api_port: int = 8006
     proxmox_api_token: Optional[str] = None
     proxmox_api_user: Optional[str] = None
     proxmox_api_password: Optional[str] = None

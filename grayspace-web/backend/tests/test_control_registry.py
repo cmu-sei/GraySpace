@@ -170,6 +170,8 @@ class WorkerEnv(unittest.TestCase):
         self.assertNotIn("GRAYSPACE_APPLY_PARALLELISM", env)
         self.assertEqual(env["TERRAFORM_APPLY_PARALLELISM"], "8")
         self.assertEqual((env["PROXMOX_API_HOST"], env["PROXMOX_NODE"], env["PROXMOX_API_TOKEN"]), ("pve-n1.example", "pve", "site@pve!t=1"))
+        # The connection's port, as Terraform's endpoint has it: the backend's client used 8006 whatever it was
+        self.assertEqual(env["PROXMOX_API_PORT"], "8443")
         self.assertEqual(env["CODEBASE_PATH"], str(work))
         self.assertEqual(env["TFVARS_PATH"], str(work / "terraform" / "terraform.tfvars.json"))
         self.assertEqual(env["DATA_PATH"], str(work / "terraform" / "grayspace-data"))
@@ -187,6 +189,11 @@ class WorkerEnv(unittest.TestCase):
         self.assertTrue(env["GRAYSPACE_LOCK_FILE"].endswith("locks/pve-n1.example.lock"))
         self.assertEqual(env["CODEBASE_PATH"], str(tree))
 
+
+    def test_the_proxmox_port_is_the_endpoints(self):
+        port = lambda endpoint: worker_env.proxmox_port({"PROXMOX_VE_ENDPOINT": endpoint} if endpoint is not None else {})
+        self.assertEqual([port("https://pve.example:443/"), port("https://pve.example/"), port("https://pve.example:8006/"),
+                          port("http://pve.example/"), port(None), port("https://pve.example:bad/")], [443, 443, 8006, 80, 8006, 8006])
 
     def test_a_simulated_worker_gets_the_simulated_jobs_settings(self):
         record = registry.create(CreateDeployment(id="abd"))

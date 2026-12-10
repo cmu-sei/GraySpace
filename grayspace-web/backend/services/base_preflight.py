@@ -155,8 +155,9 @@ async def run(version: Optional[str] = None, scope: Optional[str] = None) -> Pre
 
     node = await asyncio.to_thread(proxmox_client.get_node_status)
     if node is None:
-        checks.append(_check("proxmox", "error", f"The Proxmox API at {env.get('TF_VAR_proxmox_host_addr') or '?'} or node "
-                             f"'{env.get('TF_VAR_proxmox_node') or '?'}' didn't answer"))
+        why = f": {proxmox_client.last_error[:300]}" if proxmox_client.last_error else ""
+        checks.append(_check("proxmox", "error", f"The Proxmox API at https://{env.get('TF_VAR_proxmox_host_addr') or '?'}:"
+                             f"{settings.proxmox_api_port} or node '{env.get('TF_VAR_proxmox_node') or '?'}' didn't answer{why}"))
     else:
         checks.append(_check("proxmox", "ok", f"Node '{env.get('TF_VAR_proxmox_node')}' answers"))
         checks.extend(await _node_checks(env))
