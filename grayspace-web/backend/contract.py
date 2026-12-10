@@ -171,7 +171,8 @@ workstation with its command line tools, Burp Suite and Wireshark, which the `gh
 Since 1.33 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`
 with only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,
 and an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from
-the other settings, as `router_password`.
+the other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer
+(it was `unknown`, which also means a deployed core whose health can't be read).
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""

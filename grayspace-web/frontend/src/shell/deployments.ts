@@ -1,11 +1,20 @@
 /** What the switcher and the home page say about a deployment, from its record and summary. */
 import { Deployment, DeploymentState } from '../types/control';
 
-/** Live: a base is deployed (healthy, degraded, or not answering for its health). The operate views need one. */
-export const isLive = (d: Deployment | null | undefined): boolean => Boolean(d?.core && d.core.status !== 'not_deployed');
+/** The deployment's backend didn't answer, so whether its core is deployed can't be told (contract 1.33). */
+export const isUnreachable = (d: Deployment | null | undefined): boolean => d?.core?.status === 'unreachable';
+
+/** Live: a core is deployed (healthy, degraded, or unknown: deployed, its health unread). The operate views need one. */
+export const isLive = (d: Deployment | null | undefined): boolean =>
+  Boolean(d?.core && d.core.status !== 'not_deployed' && d.core.status !== 'unreachable');
+
+/** Whether something may be deployed, so settings fixed at creation are locked: also while that can't be told. */
+export const mayHaveDeployed = (d: Deployment): boolean =>
+  isLive(d) || isUnreachable(d) || deploymentState(d) === 'deploying' || Boolean(d.summary?.instances_live);
 
 export const deploymentState = (d: Deployment): DeploymentState => {
   if (d.worker.state !== 'running') return 'down';
+  if (isUnreachable(d)) return 'unreachable';
   const summary = d.summary;
   if (summary?.active_job && ['rollout', 'deploy_base', 'destroy_base'].includes(summary.active_job.kind)) return 'deploying';
   if (!isLive(d)) {
@@ -23,4 +32,5 @@ export const STATE_LABELS: Record<DeploymentState, [string, string]> = {
   degraded: ['warn', 'Degraded'],
   failed: ['bad', 'Failed'],
   down: ['bad', 'Worker down'],
+  unreachable: ['warn', 'Not answering'],
 };

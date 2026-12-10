@@ -245,15 +245,19 @@ describe('the builder', () => {
     await waitFor(() => expect(calls.filter((c) => c.url.includes('/core/preflight')).length).toBeGreaterThan(checked));
   });
 
-  it("locks the router password once the core is deployed, and without build access", async () => {
+  it("locks the router password once the core is deployed, while that can't be told, and without build access", async () => {
     serve();
     const { unmount } = wizard('base', deployment('ex1', { secrets: ['router_password'], core: { status: 'healthy' } }));
     expect(await screen.findByText('set')).toBeInTheDocument();
     expect(screen.getByLabelText('Router password')).toBeDisabled();
     expect(screen.getByText(/destroy it to change the password/)).toBeInTheDocument();
     unmount();
-    wizard('base', deployment('ex1', { my_access: ['read', 'operate'] }));
+    const { unmount: unmount2 } = wizard('base', deployment('ex1', { my_access: ['read', 'operate'] }));
     expect(await screen.findByLabelText('Router password')).toBeDisabled();
+    unmount2();
+    wizard('base', deployment('ex1', { core: { status: 'unreachable' }, summary: null }));
+    expect(await screen.findByLabelText('Router password')).toBeDisabled();
+    expect(screen.getAllByText(/backend isn't answering/).length).toBe(2);
   });
 
   it('previews a version: its map, and its ISPs with their routers', async () => {

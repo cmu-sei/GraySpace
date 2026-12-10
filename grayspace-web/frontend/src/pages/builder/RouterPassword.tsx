@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { control } from '../../api/control';
 import { Tip } from '../../components/Tip';
-import { deploymentState, isLive } from '../../shell/deployments';
+import { isUnreachable, mayHaveDeployed } from '../../shell/deployments';
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { Deployment } from '../../types/control';
 
@@ -18,7 +18,7 @@ export const RouterPassword: React.FC<{ deployment: Deployment; readOnly: boolea
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const isSet = deployment.secrets.includes('router_password');
-  const deployed = isLive(deployment) || deploymentState(deployment) === 'deploying' || Boolean(deployment.summary?.instances_live);
+  const deployed = mayHaveDeployed(deployment);
   const adopted = deployment.kind === 'external';
   const locked = readOnly || deployed || adopted;
 
@@ -65,7 +65,9 @@ export const RouterPassword: React.FC<{ deployment: Deployment; readOnly: boolea
             {isSet && <button className="gs-btn ghost sm" disabled={locked || busy} onClick={() => save('')}>Clear</button>}
           </div>
           {problem && <div className="gs-muted" style={{ fontSize: 11 }}>{problem}</div>}
-          {deployed && <div className="gs-muted" style={{ fontSize: 11 }}>The core is deployed: destroy it to change the password.</div>}
+          {deployed && <div className="gs-muted" style={{ fontSize: 11 }}>{isUnreachable(deployment)
+            ? "The deployment's backend isn't answering, so whether its core is deployed can't be told."
+            : 'The core is deployed: destroy it to change the password.'}</div>}
           {!isSet && !deployed && <div className="gs-muted" style={{ fontSize: 11 }}>Without one, the server's default (TF_VAR_router_password) applies, if it has one.</div>}
         </>
       )}

@@ -72,9 +72,11 @@ async def _fetch(deployment_id: str) -> Tuple[BaseSummary, Optional[DeploymentSu
                             routers=base.get("routers"))
         rest = DeploymentSummary(**{k: v for k, v in body.items() if k in DeploymentSummary.model_fields})
     except httpx.HTTPStatusError as e:
-        found = await _base_only(deployment_id) if e.response.status_code == 404 else BaseSummary(status="unknown")
+        found = await _base_only(deployment_id) if e.response.status_code == 404 else BaseSummary(status="unreachable")
     except (httpx.HTTPError, OSError, ValueError):
-        found = BaseSummary(status="unknown")
+        # Not the worker's unknown (a core it can't see the health of): whether anything is deployed
+        # can't be told, and the UI says so instead of guessing
+        found = BaseSummary(status="unreachable")
     _summary_cache[deployment_id] = (time.monotonic(), found, rest)
     return found, rest
 
@@ -85,7 +87,7 @@ async def _base_only(deployment_id: str) -> BaseSummary:
         body = await worker_get(deployment_id, "/api/v1/base")
         return BaseSummary(status=body.get("status") or "unknown", version=body.get("version"))
     except (httpx.HTTPError, OSError, ValueError):
-        return BaseSummary(status="unknown")
+        return BaseSummary(status="unreachable")
 
 
 async def base_summary(deployment_id: str, fresh: bool = False) -> Optional[BaseSummary]:

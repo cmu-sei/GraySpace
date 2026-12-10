@@ -309,8 +309,9 @@ class WorkerStatus(BaseModel):
 
 
 class BaseSummary(BaseModel):
-    status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core), or unknown when the worker "
-                        "doesn't answer")
+    status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, "
+                        "degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't "
+                        "answer, so whether anything is deployed can't be told (since 1.33; unknown before)")
     version: Optional[Any] = None
     scope: Optional[str] = Field(None, description="full or tier1, when deployed")
     routers: Optional[int] = Field(None, description="Routers in the deployed core")
