@@ -1193,6 +1193,14 @@
 }
 
 /* Desktop Viewer */
+/* A desktop on its own page (pages/desktop/DesktopPage.tsx), the whole window */
+.desktop-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+
 .desktop-viewer {
   display: flex;
   flex-direction: column;

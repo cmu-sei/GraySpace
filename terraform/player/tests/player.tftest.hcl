@@ -96,3 +96,24 @@ run "a_vm_type_is_lxc_or_qemu" {
 
   expect_failures = [var.vms]
 }
+
+run "a_desktop_opens_its_url_in_a_new_tab" {
+  command = plan
+
+  variables {
+    crucible_user_id = ""
+    vms = {
+      "lum-chi"  = { id = 101, node = "pve", type = "LXC", teams = ["Blue"] }
+      "ex-ws-01" = { id = 310, node = "pve", type = "LXC", teams = ["Blue"], url = "https://gs.example/d/abc/desktop/ex-ws-01" }
+    }
+  }
+
+  assert {
+    condition     = crucible_player_virtual_machine.vm["ex-ws-01"].url == "https://gs.example/d/abc/desktop/ex-ws-01" && !crucible_player_virtual_machine.vm["ex-ws-01"].embeddable
+    error_message = "A desktop opens GraySpace's desktop page, not embedded"
+  }
+  assert {
+    condition     = crucible_player_virtual_machine.vm["lum-chi"].embeddable
+    error_message = "Other guests keep the console, embedded"
+  }
+}

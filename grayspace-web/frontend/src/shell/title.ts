@@ -25,6 +25,7 @@ export const pageTitle = (pathname: string, find: (id?: string) => Deployment | 
     case 'admin': return join(ADMIN_TABS.find((t) => t.key === parts[1])?.label, 'Admin');
     case 'd': {
       const deployment = find(parts[1]);
+      if (parts[2] === 'desktop') return join(parts[3], deployment?.name || parts[1]);
       return join(parts[2] && sectionLabel(parts[2], deployment), deployment?.name || parts[1]);
     }
     default: return APP;

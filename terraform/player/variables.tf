@@ -86,12 +86,13 @@ variable "teams" {
 }
 
 variable "vms" {
-  description = "Hostname => its Proxmox VM ID, node and type (LXC or QEMU), and the teams that see it"
+  description = "Hostname => its Proxmox VM ID, node and type (LXC or QEMU), the teams that see it, and the URL Player opens instead of the console (a desktop's)"
   type = map(object({
     id    = number
     node  = string
     type  = string
     teams = list(string)
+    url   = optional(string)
   }))
   default = {}
 

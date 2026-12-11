@@ -592,6 +592,14 @@ A deployment with the Player option has a Crucible Player view of its own, defin
   draft's view changed or the core or an instance was rebuilt (VM IDs change). A draft without
   `player` removes the view, first. A core destroy removes it first too; an instance job outside a
   rollout updates it (`POST /instances`, `DELETE /instances/{id}`).
+- **Desktops** (hosts of a catalog image with the `desktop` feature: `grayspace-desktop`,
+  `grayspace-kali-desktop`) open in GraySpace's desktop page in a new tab, not in Proxmox's
+  console, which for a container is a text terminal: their Player VM's `url` is
+  `<GRAYSPACE_PUBLIC_URL>/d/<deployment>/desktop/<hostname>` (base path included), not
+  embeddable. The page has no header or navigation; signed out, it goes straight to Keycloak when
+  the server signs in there (with Player in the same realm, without a prompt) and comes back. Who
+  opens it needs use of the deployment, as the workspace's Desktop button does. Without
+  `GRAYSPACE_PUBLIC_URL` desktops keep the console, and the stage says so.
 - **What the step offers:** `GET /api/v1/player/guests` (the core's guests by group and ISP, the
   draft's enclaves with their hints), `/player/templates` (Player's application templates),
   `/player/roles`; `GET /api/v1/player` is what was applied (`<data>/player.json`).

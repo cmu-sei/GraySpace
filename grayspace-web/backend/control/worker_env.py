@@ -15,7 +15,9 @@ NOT_INHERITED = re.compile(r"^(TF_VAR_|PROXMOX_|DEV_SIMULAT)|^(ENVIRONMENT_ID|TF
                            # A deployment's, from its Proxmox connection; the server's are TERRAFORM_*_PARALLELISM
                            r"GRAYSPACE_APPLY_PARALLELISM|GRAYSPACE_PLAN_PARALLELISM|GRAYSPACE_MGMT_PROXY|"
                            # The control plane answers CORS; a worker answering too would double the headers
-                           r"GRAYSPACE_CORS_ORIGINS)$")
+                           r"GRAYSPACE_CORS_ORIGINS|"
+                           # The control plane's, resolved (settings.public_address)
+                           r"GRAYSPACE_PUBLIC_ADDRESS)$")
 
 
 def prometheus_from_inventory(work: Path) -> Optional[str]:
@@ -64,6 +66,8 @@ def build(record: Dict, env: Dict[str, str]) -> Dict[str, str]:
         # Base presets are the server's, shared by the deployments on each base version
         "PRESETS_PATH": str(registry.root() / "presets"),
         "GRAYSPACE_API_TOKEN": settings.api_token or "",
+        # Where Player opens the deployment's desktops (services/player.py)
+        "GRAYSPACE_PUBLIC_ADDRESS": settings.public_address or "",
         "PYTHONUNBUFFERED": "1",
     })
     path = registry.environment_file(record)

@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
     # The path the server is served under (base_path.py), for the URLs /api/docs sends the browser
     base_path: str = Field("", validation_alias="GRAYSPACE_BASE_PATH")
+    # The address people open GraySpace at, base path included (the control plane's
+    # settings.public_address, from GRAYSPACE_PUBLIC_URL): Player opens a desktop host there
+    # (services/player.py). Unset, Player gets Proxmox's console for desktops too.
+    public_address: Optional[str] = Field(None, validation_alias="GRAYSPACE_PUBLIC_ADDRESS")
 
     # Slices, instances, jobs and local images. Defaults to grayspace-data/ next to
     # the tfvars.
