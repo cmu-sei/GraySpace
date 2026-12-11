@@ -5,14 +5,18 @@
     /api/v1/platform[...]             the Proxmox and Crucible connections (control/platform_api.py)
     /deployments/{id}/{path}          the deployment's worker: {path} unchanged (HTTP and websockets)
     /api/apps                         the apps in the header's app switcher (settings.apps)
+    /api/docs, /api/openapi.json      the contract's Swagger page and spec, without a token
+    /control/docs                     the control plane's own Swagger page
     /api/{path}, /ws/{path}           the default deployment's worker (deprecated alias)
     /health                           the control plane itself, with each deployment's worker state
     /health/live                      the same without the deployments, for the container's public /health
 """
 import asyncio
 import copy
+import json
 import logging
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlsplit
@@ -22,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+import api_docs_page
 from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
 from control.settings import SwitcherApp, settings
@@ -164,6 +169,31 @@ async def swagger_ui() -> HTMLResponse:
                                oauth2_redirect_url=prefix + DOCS_REDIRECT_URL,
                                init_oauth=app.swagger_ui_init_oauth, swagger_js_url=f"{base}/swagger-ui-bundle.js",
                                swagger_css_url=f"{base}/swagger-ui.css", swagger_favicon_url=f"{base}/favicon-32x32.png")
+
+
+# The contract's Swagger page, before the /api alias, which would send it to the default deployment
+# behind a session that a browser opening the page doesn't send. The contract is every deployment's,
+# so the committed one (openapi/grayspace-v1.json, which a test keeps current) needs no deployment.
+CONTRACT = "openapi/grayspace-v1.json"
+
+
+@lru_cache(maxsize=1)
+def _contract() -> dict:
+    return json.loads((Path(settings.source_path) / CONTRACT).read_text())
+
+
+@app.get(api_docs_page.SPEC_URL, include_in_schema=False)
+async def contract_spec():
+    """The Terrain API contract, with its servers under the base path; no token needed."""
+    return JSONResponse(api_docs_page.served_spec(_contract(), settings.base_path))
+
+
+@app.get("/api/docs", include_in_schema=False)
+async def contract_docs() -> HTMLResponse:
+    """Swagger for the contract (docs/api.md), with the control plane's copy of Swagger UI's files; no
+    token needed to view it, Authorize for Try it out."""
+    prefix = settings.base_path
+    return api_docs_page.page(_contract(), prefix, prefix + DOCS_ASSETS_URL if _swagger_assets() else SWAGGER_CDN, settings.api_docs_writes)
 
 
 @app.get(DOCS_REDIRECT_URL, include_in_schema=False)
