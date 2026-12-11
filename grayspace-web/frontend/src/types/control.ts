@@ -200,6 +200,15 @@ export interface DeploymentOptions {
   player_connection?: string | null;
 }
 
+/** GET /api/v1/deployments/{id}/desktops/{hostname}: deployment, one who may operate it; player, a Player team's member who may open only the desktop. */
+export interface DesktopAccess {
+  deployment: string;
+  name: string;
+  hostname: string;
+  access: 'deployment' | 'player';
+  worker: WorkerStatus;
+}
+
 export interface Deployment {
   id: string;
   name: string;

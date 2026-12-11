@@ -9,6 +9,7 @@ import json
 import re
 import ssl
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import httpx
 
@@ -114,6 +115,26 @@ async def templates(cfg: Dict) -> List[Dict]:
 async def team_roles(cfg: Dict) -> List[Dict]:
     """The roles a team can have: {id, name}."""
     return await _get(cfg, "/team-roles")
+
+
+async def user_teams(cfg: Dict, user_id: str, view_id: str) -> List[Dict]:
+    """The teams a user (Player's user ID is their Keycloak subject) is on in a view: {id, name, ...};
+    none when Player doesn't know the user or the view. Raises CrucibleError when Player can't be asked."""
+    async with _client() as client:
+        access_token, (_, why) = await token(client, cfg)
+        if not access_token:
+            raise CrucibleError(why)
+        url = f"{cfg['player_api_url'].rstrip('/')}/users/{quote(user_id, safe='')}/views/{quote(view_id, safe='')}/teams"
+        try:
+            r = await client.get(url, headers={"Authorization": f"Bearer {access_token}"})
+        except httpx.HTTPError as e:
+            raise CrucibleError(f"The Player API at {url} didn't answer: {e}") from None
+        if r.status_code == 404:
+            return []
+        if r.status_code >= 400:
+            raise CrucibleError(f"The Player API answered {r.status_code} at {url}")
+        body = r.json()
+        return [t for t in body if isinstance(t, dict)] if isinstance(body, list) else []
 
 
 def from_env(env: Dict[str, str]) -> Dict:

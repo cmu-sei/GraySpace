@@ -29,6 +29,8 @@ class AppliedView(BaseModel):
     view_id: Optional[str] = None
     team_ids: Dict[str, str] = Field(default_factory=dict)
     guests: List[str] = Field(default_factory=list)
+    desktops: Dict[str, List[str]] = Field(default_factory=dict, description="Desktop hosts, which Player opens in GraySpace's desktop page, and the "
+                                           "Player team IDs that see each: their members may open it without being the deployment's (contract 1.36)")
     applied: Optional[str] = None
     url: Optional[str] = Field(None, description="The view in Player's UI: the Crucible connection's Player API URL without /api, then /view/{view_id}")
 

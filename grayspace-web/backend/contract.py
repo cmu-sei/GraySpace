@@ -182,6 +182,12 @@ Since 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach th
 through (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime
 actions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose
 client runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.
+Since 1.36 Player opens a deployment's desktop hosts in GraySpace's desktop page,
+`/d/{deployment}/desktop/{hostname}` at the server's public address, in a new tab, rather than in Proxmox's console. A
+member of a Player team that sees a desktop may open it (its websocket, `/ws/desktop/{hostname}`) without being the
+deployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is
+theirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and
+`GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -214,7 +220,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.35.0",
+        version="1.36.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

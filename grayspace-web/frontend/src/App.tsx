@@ -40,7 +40,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="d/:dep/*" element={<DeploymentShell />} />
     </Route>
     {/* Without the header; it outranks d/:dep/* (more specific). Player opens it, so sign-in goes straight to Keycloak */}
-    <Route path="d/:dep/desktop/:hostname" element={<RequireAuth sso><DeploymentsProvider><DesktopPage /></DeploymentsProvider></RequireAuth>} />
+    <Route path="d/:dep/desktop/:hostname" element={<RequireAuth sso><DesktopPage /></RequireAuth>} />
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>
 );

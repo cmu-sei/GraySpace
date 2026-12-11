@@ -9,11 +9,12 @@ says otherwise. VM IDs come from Proxmox when the stage runs.
 Desktop hosts (catalog images with the desktop feature) open in GraySpace's desktop page, in a new
 tab, rather than in Proxmox's console, which for a container is a text terminal: their Player VM's url
 is <public address>/d/<deployment>/desktop/<hostname>. Without the server's public address
-(GRAYSPACE_PUBLIC_URL) they keep the console.
+(GRAYSPACE_PUBLIC_URL) they keep the console. Members of the Player teams that see a desktop may open
+it without being the deployment's members (control/desktop_access.py, from player.json's desktops).
 
     terraform/player/                 the workspace (its state in the deployment's work tree)
     terraform/player/player.tfvars.json   written from the draft at each apply
-    <data>/player.json                what was applied: the view's ID, team IDs, guests, the draft's hash
+    <data>/player.json                what was applied: the view's ID, team IDs, guests, desktops' team IDs, the draft's hash
 
 Applies refresh: the provider (2.6+) manages a view's teams and applications as a whole (inline
 mode), so the state must see changes made in Player itself, or the apply would act on what is no
@@ -396,8 +397,10 @@ async def apply(ctx, draft: Draft, exclude: Set[str] = frozenset()) -> None:
         outputs = json.loads(out or "{}")
         view_id = (outputs.get("view_id") or {}).get("value")
         team_ids = (outputs.get("team_ids") or {}).get("value") or {}
+    # Which Player teams see each desktop: the control plane lets their members open it (control/desktop_access.py)
+    desktop_teams = {h: sorted(team_ids[t] for t in teams[h] if t in team_ids) for h in sorted(urls)}
     store.write_json(_applied_file(), {"view": data["view"]["name"], "view_id": view_id, "team_ids": team_ids, "guests": sorted(vms),
-                                       "config_hash": config_hash(player),
+                                       "desktops": desktop_teams, "config_hash": config_hash(player),
                                        "applied": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
 

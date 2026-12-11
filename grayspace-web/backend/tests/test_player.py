@@ -277,8 +277,10 @@ class Terraform(test_rollout.Simulated):
         self.assertEqual(player.desktops(draft, exclude={"res"}), set())
         found = {h: {"id": 300 + i, "node": "pve", "type": "LXC"} for i, h in enumerate((desktop_host, edge))}
         with patch.object(player, "vm_ids", return_value=(found, [])), patch.object(settings, "public_address", "https://gs.example/grayspace"):
-            ctx = FakeCtx()
+            ctx = FakeCtx({"view_id": {"value": "view-9"}, "team_ids": {"value": {"Blue": "t-b", "Red": "t-r"}}})
             asyncio.run(player.apply(ctx, draft))
+        # Who may open each desktop through Player (control/desktop_access.py)
+        self.assertEqual(player.applied()["desktops"], {desktop_host: ["t-b"]})
         vms = json.loads(player.tfvars_file().read_text())["vms"]
         self.assertEqual(vms[desktop_host]["url"], f"https://gs.example/grayspace/d/test/desktop/{desktop_host}")
         self.assertNotIn("url", vms[edge])  # Proxmox's console
@@ -289,6 +291,7 @@ class Terraform(test_rollout.Simulated):
             ctx = FakeCtx()
             asyncio.run(player.apply(ctx, draft))
         self.assertNotIn("url", json.loads(player.tfvars_file().read_text())["vms"][desktop_host])
+        self.assertEqual(player.applied()["desktops"], {})
         self.assertIn(f"WARNING The server has no public address (GRAYSPACE_PUBLIC_URL): {desktop_host} open in Proxmox's console, not the desktop", ctx.logs)
 
     def test_new_applications_are_made_before_the_teams_instances_of_them(self):

@@ -6,7 +6,7 @@ import { API_BASE_URL, APIError, deploymentPath, websocketOrigin } from '../serv
 import { CatalogImage, CatalogRole } from '../types/slices';
 import { authHeaders, reportUnauthorized, withToken } from '../services/auth';
 import {
-  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DirectoryEntry, Discovery, LoginResponse, Me,
+  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DesktopAccess, DirectoryEntry, Discovery, LoginResponse, Me,
   Member, NodeInfo, OidcLogoutResponse, OneTimePassword, Platform, ProxmoxConnectionWrite, SwitcherApp, SessionInfo, UpdateDeployment, User,
 } from '../types/control';
 
@@ -59,6 +59,9 @@ export const control = {
 
   deployments: () => call<Deployment[]>('/api/v1/deployments'),
   deployment: (id: string) => call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}`),
+  // Whether you may open a deployment's desktop: as one who operates it, or as a Player team's member (contract 1.36)
+  desktop: (id: string, hostname: string) =>
+    call<DesktopAccess>(`/api/v1/deployments/${encodeURIComponent(id)}/desktops/${encodeURIComponent(hostname)}`),
   createDeployment: (body: CreateDeployment) => call<Deployment>('/api/v1/deployments', { method: 'POST', ...json(body) }),
   setMembers: (id: string, members: Member[]) =>
     call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}/members`, { method: 'PUT', ...json({ members }) }),

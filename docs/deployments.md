@@ -158,7 +158,9 @@ see the deployment: it is missing from the list and its routes are 404. Each dep
 | `members:manage`, `delete` | Rename, members, where it runs (connection, node) and its Player view; destroy the core; remove the deployment | owner |
 
 The control plane classes every worker route (`control/access.py`) and refuses with 403 what the
-caller's access doesn't allow; a test fails when a worker route isn't in the table. Making a
+caller's access doesn't allow; a test fails when a worker route isn't in the table. One
+exception: a member of a Player team that sees a desktop may open that desktop, and nothing else of
+the deployment ([The Player view](#the-player-view), Desktops). Making a
 deployment the default is for admins. Deployments from before owners get the bootstrap admin as
 their owner on first start.
 
@@ -174,6 +176,7 @@ their owner on first start.
 | `PATCH /api/v1/deployments/{id}` | Rename it, make it the default (admins), or (while nothing is deployed) change where it runs or its Player view |
 | `PUT /api/v1/deployments/{id}/members` | Who else may see and use it |
 | `POST /api/v1/deployments/{id}/restart` | Restart its worker |
+| `GET /api/v1/deployments/{id}/desktops/{hostname}` | Whether you may open a desktop host and how (`access`: `deployment`, or `player` for a Player team's member), with its worker's state: the desktop page asks (contract 1.36) |
 | `DELETE /api/v1/deployments/{id}` | Remove it; refused while it has a core or enclave instances |
 | `/api/v1/deployments/events` | Websocket: the deployments you can see created, changed, removed, and their workers' state (`grayspace-deployments-events-v1.json`) |
 
@@ -597,9 +600,17 @@ A deployment with the Player option has a Crucible Player view of its own, defin
   console, which for a container is a text terminal: their Player VM's `url` is
   `<GRAYSPACE_PUBLIC_URL>/d/<deployment>/desktop/<hostname>` (base path included), not
   embeddable. The page has no header or navigation; signed out, it goes straight to Keycloak when
-  the server signs in there (with Player in the same realm, without a prompt) and comes back. Who
-  opens it needs use of the deployment, as the workspace's Desktop button does. Without
-  `GRAYSPACE_PUBLIC_URL` desktops keep the console, and the stage says so.
+  the server signs in there (with Player in the same realm, without a prompt) and comes back.
+  Without `GRAYSPACE_PUBLIC_URL` desktops keep the console, and the stage says so.
+- **Who opens a desktop** (contract 1.36; `control/desktop_access.py`): anyone with `operate` on
+  the deployment, and a member of a Player team that sees it, who needn't be the deployment's
+  member: a Keycloak account (Player's user ID is its subject, so GraySpace must sign in through the
+  realm Player uses), on a team Player's API puts them on in the view
+  (`GET /users/{subject}/views/{view}/teams`, with the Crucible connection's account). The teams
+  that see each desktop are what the `player` stage applied (`desktops` in `GET /api/v1/player`);
+  a VM's teams changed in Player itself don't count until the next apply. Answers are kept a
+  minute. Such a trainee opens only that desktop's websocket: the deployment isn't in their list,
+  its other routes are 404, and each desktop they open is in the audit log.
 - **What the step offers:** `GET /api/v1/player/guests` (the core's guests by group and ISP, the
   draft's enclaves with their hints), `/player/templates` (Player's application templates),
   `/player/roles`; `GET /api/v1/player` is what was applied (`<data>/player.json`).

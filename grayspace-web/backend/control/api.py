@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Set, Tuple
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 
-from control import access, auth, platform, reachability, registry, users
+from control import access, auth, desktop_access, platform, reachability, registry, users
 from control.access import Principal
 from control.models import (
     BaseSummary,
@@ -16,6 +16,7 @@ from control.models import (
     Deployment,
     DeploymentDetail,
     DeploymentSummary,
+    DesktopAccess,
     Members,
     UpdateDeployment,
     secret_names,
@@ -273,6 +274,26 @@ async def set_members(deployment_id: str, body: Members, principal: Principal = 
     record = await asyncio.to_thread(_call, registry.set_members, deployment_id, [m.model_dump() for m in body.members])
     publish("deployment.updated", deployment_id)
     return await view(record, principal)
+
+
+@router.get("/{deployment_id}/desktops/{hostname}", response_model=DesktopAccess,
+            responses={404: {"description": "No such deployment, or the desktop isn't the caller's to open"}})
+async def get_desktop(deployment_id: str, hostname: str, principal: Principal = Depends(auth.current)):
+    """Whether you may open the deployment's desktop host, and how: as someone who may operate the
+    deployment, or as a member of a Player team that sees the desktop (a trainee opening it from
+    Player; nothing else of the deployment is theirs). Its websocket is
+    /deployments/{id}/ws/desktop/{hostname}. Says nothing about whether the host exists or runs."""
+    record = registry.get(deployment_id)
+    if record is None:
+        raise HTTPException(404, f"No deployment '{deployment_id}'")
+    if "operate" in access.permissions(principal, record):
+        how = "deployment"
+    elif await desktop_access.allows(principal, record, hostname):
+        how = "player"
+    else:
+        raise HTTPException(404, f"No desktop '{hostname}' of deployment '{deployment_id}' for you")
+    return DesktopAccess(deployment=deployment_id, name=record.get("name") or deployment_id, hostname=hostname, access=how,
+                         worker=supervisor.status(deployment_id))
 
 
 @router.post("/{deployment_id}/restart", response_model=Deployment, status_code=202)
