@@ -12,6 +12,14 @@ import time
 logger = logging.getLogger(__name__)
 
 
+def quiet_unverified_warnings() -> None:
+    """With the certificate unchecked (PROXMOX_VERIFY_SSL off, the default), urllib3 warns on every
+    request, several times a minute; the startup log says it once ("TLS verification off")."""
+    import urllib3
+
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
 def tag_list(tags: Optional[str]) -> List[str]:
     """Proxmox returns a guest's tags as one ';'-separated string (older versions also used ','
     or spaces)."""
@@ -59,6 +67,8 @@ class ProxmoxClient:
         if self._connected or dev_simulation.enabled():
             return
 
+        if not settings.proxmox_verify_ssl:
+            quiet_unverified_warnings()
         try:
             # Support both token and user/password authentication
             if settings.proxmox_api_token:
