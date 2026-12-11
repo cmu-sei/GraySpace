@@ -95,6 +95,8 @@ class ControlSettings(BaseSettings):
     base_path: str = Field("", validation_alias="GRAYSPACE_BASE_PATH")
     # Swagger UI's files, which the container ships (sites without internet access); unset, the CDN's
     swagger_ui_path: Optional[str] = Field(None, validation_alias="SWAGGER_UI_PATH")
+    # The contract's Swagger page (/api/docs): Try it out sends only GET requests unless this is true
+    api_docs_writes: bool = Field(False, validation_alias="GRAYSPACE_API_DOCS_WRITES")
 
     cors_origins: str = Field("", validation_alias="GRAYSPACE_CORS_ORIGINS")
     worker_python: str = Field(sys.executable, validation_alias="BACKEND_PYTHON")
