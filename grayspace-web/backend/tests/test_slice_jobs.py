@@ -144,8 +144,10 @@ class Jobs(unittest.TestCase):
     def test_enforce_renders_the_firewall_and_checks_it_holds(self):
         self.enforce()
         blocked = []
+        users = set()
 
         async def ssh(ip, command, timeout=30, username=None):
+            users.add(username)
             if "connect_ex" in command:
                 blocked.append(command)
                 return stages.BLOCKED, ""
@@ -160,6 +162,9 @@ class Jobs(unittest.TestCase):
         self.assertEqual(len(applied["mgmt_desktops"]), 1)
         self.assertTrue(any("10.0.5.2', 9090" in c for c in blocked))
         self.assertIn("over management: blocked", self.log(job))
+        # The site's probe is a container: like the edge and the core routers, the configured account
+        self.assertEqual(store.get_instance(iid).allocation.hosts[0].type, "lxc")
+        self.assertEqual(users, {None})
         # Configure opened the egress window and closed it
         self.assertEqual([c.args[0] for c in self.egress.call_args_list], [True, False])
 
@@ -193,7 +198,7 @@ class Jobs(unittest.TestCase):
             done = self.run_job(job)
         self.assertEqual(done.state, "succeeded", self.log(job))
         self.assertEqual(logins[vm_ip], {"grayspace"})
-        # The edge, the core routers and container probes: the configured account
+        # The edge and the core routers: the configured account
         self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
 
     def test_a_firewall_check_that_never_ran_fails(self):
