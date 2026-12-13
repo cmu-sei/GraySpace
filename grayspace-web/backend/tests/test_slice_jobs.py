@@ -193,6 +193,7 @@ class Jobs(unittest.TestCase):
             done = self.run_job(job)
         self.assertEqual(done.state, "succeeded", self.log(job))
         self.assertEqual(logins[vm_ip], {"grayspace"})
+        self.assertEqual(stages.render.login_user(None), "root")
         # The edge and the core routers: the configured account
         self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
 
@@ -205,11 +206,28 @@ class Jobs(unittest.TestCase):
                 async def ssh(ip, command, timeout=30, username=None, code=code, out=out):
                     return (code, out) if "connect_ex" in command else (0, "200")
                 iid, job = self.create("residential-customer", prefix=f"rc{n}")
-                with patch.object(stages, "ssh", side_effect=ssh):
+                with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages.asyncio, "sleep", AsyncMock()):
                     done = self.run_job(job)
                 self.assertEqual(done.state, "failed")
                 self.assertIn(f"NOT CHECKED (exit {code}) {out}", self.log(job))
                 self.assertIn("Couldn't check from", done.error)
+                self.assertIn("from Prometheus (10.0.5.2:9090)", done.error)
+
+    def test_a_firewall_check_is_tried_again_when_it_didnt_run(self):
+        self.enforce()
+        tries = []
+
+        async def ssh(ip, command, timeout=30, username=None):
+            if "connect_ex" not in command:
+                return 0, "200"
+            tries.append(command)
+            return (255, "timed out") if len(tries) == 1 else (stages.BLOCKED, "")
+        iid, job = self.create("residential-customer")
+        with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages.asyncio, "sleep", AsyncMock()):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        self.assertEqual(tries[0], tries[1])
+        self.assertNotIn("NOT CHECKED", self.log(job))
 
     def test_the_connect_script_tells_blocked_from_a_script_that_failed(self):
         import subprocess

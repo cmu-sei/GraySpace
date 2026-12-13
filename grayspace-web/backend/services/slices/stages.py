@@ -704,24 +704,29 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         if probe is None:
             ctx.log(f"Site {site.name}: no Linux host to probe from")
             continue
-        # A VM takes logins as its cloud-init user, not root (render.login_user)
-        user = render.login_user(probe)
+        # A VM takes logins as its cloud-init user, not root; containers, like edges and core
+        # routers, as the configured account (None)
+        user = render.login_user(probe) if probe.type == "vm" else None
         if isolated:
             # Under enforce, a site host reaches nothing on management: not Prometheus, not
-            # another guest's SSH. Not retried: a firewall that holds holds at once.
+            # another guest's SSH. An answer is not retried: a firewall that holds holds at once.
             targets = [(firewall.get("prometheus"), 9090, "Prometheus"), (ips.get(site.edge), 22, f"{site.edge}'s SSH")]
             for addr, port, what in targets:
                 if not addr:
                     continue
-                code, out = await ssh(ips[probe.hostname], _connect_script(addr, port), username=user)
-                # Any other exit code is a command that never ran to the end (no login, no
-                # python3, a script error), which says nothing about the firewall
+                # Any exit code but 0 and BLOCKED is a command that never ran to the end (no
+                # login, no python3, a script error), which says nothing about the firewall:
+                # retried, as a login can fail for a moment, and a problem if it never runs
+                async def connects(ip=ips[probe.hostname], script=_connect_script(addr, port), user=user):
+                    code, out = await ssh(ip, script, username=user)
+                    return code in (0, BLOCKED), (code, out)
+                _, (code, out) = await _retrying(connects)
                 state = {0: "REACHABLE", BLOCKED: "blocked"}.get(code, f"NOT CHECKED (exit {code}) {_tail(out)}")
                 ctx.log(f"{probe.hostname} -> {what} ({addr}:{port}) over management: {state}")
                 if code == 0:
                     problems.append(f"{probe.hostname} reaches {what} ({addr}:{port}) over management; the management firewall isn't holding")
                 elif code != BLOCKED:
-                    problems.append(f"Couldn't check from {probe.hostname} that the management firewall holds (exit {code})")
+                    problems.append(f"Couldn't check from {probe.hostname} that the management firewall keeps it from {what} ({addr}:{port}) (exit {code})")
         if tld:
             async def resolve_check(ip=ips[probe.hostname], user=user):
                 code, out = await ssh(ip, f"getent hosts ns1.{tld}", username=user)
@@ -748,7 +753,7 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
                     code, out = await ssh(ip, script, username=user)
                     return code == 0, out
                 ok, detail = await _retrying(tls)
-                ctx.log(f"{probe.hostname} GET {url}: {'ok ' + detail if ok else 'FAILED ' + detail[-200:]}")
+                ctx.log(f"{probe.hostname} GET {url}: {'ok ' + detail if ok else 'FAILED ' + _tail(detail)}")
                 if not ok:
                     problems.append(f"{probe.hostname} can't fetch {url} over TLS")
 
