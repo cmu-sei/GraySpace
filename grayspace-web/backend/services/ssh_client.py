@@ -134,25 +134,27 @@ class SSHClient:
         finally:
             await asyncio.to_thread(client.close)
 
-    def create_interactive_session(self, hostname: str) -> 'InteractiveSSHSession':
+    def create_interactive_session(self, hostname: str, username: Optional[str] = None) -> 'InteractiveSSHSession':
         """
         Create an interactive SSH session for console access.
 
         Args:
             hostname: Target hostname or IP address.
+            username: The account to log in as; the configured one (root) when omitted.
 
         Returns:
             InteractiveSSHSession instance.
         """
-        return InteractiveSSHSession(hostname, self._load_key())
+        return InteractiveSSHSession(hostname, self._load_key(), username)
 
 
 class InteractiveSSHSession:
     """Interactive SSH session for console/terminal access."""
 
-    def __init__(self, hostname: str, key: paramiko.RSAKey):
+    def __init__(self, hostname: str, key: paramiko.RSAKey, username: Optional[str] = None):
         self.hostname = hostname
         self.key = key
+        self.username = username
         self.client: Optional[paramiko.SSHClient] = None
         self.channel: Optional[paramiko.Channel] = None
         self._connected = False
@@ -173,7 +175,7 @@ class InteractiveSSHSession:
             self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             self.client.connect(
                 self.hostname,
-                username=settings.ssh_username,
+                username=self.username or settings.ssh_username,
                 pkey=self.key,
                 timeout=30,
                 look_for_keys=False,
