@@ -39,6 +39,26 @@ class Login(unittest.TestCase):
         # A Linux VM takes logins as its cloud-init user, not root (services/slices/render.login_user)
         self.assertEqual(self.run_command(username="grayspace"), "grayspace")
 
+    def connect_session(self, **kwargs):
+        import asyncio
+        from unittest.mock import MagicMock
+
+        client = module.SSHClient()
+        paramiko_client = MagicMock()
+        with patch.object(client, "_load_key", return_value="key"), \
+                patch.object(module.paramiko, "SSHClient", return_value=paramiko_client), \
+                patch.object(module.mgmt_net, "connect", return_value="sock"), \
+                patch.object(module.settings, "ssh_username", "root"):
+            self.assertTrue(asyncio.run(client.create_interactive_session("10.0.0.5", **kwargs).connect()))
+        return paramiko_client.connect.call_args.kwargs["username"]
+
+    def test_a_console_logs_in_as_the_configured_user(self):
+        self.assertEqual(self.connect_session(), "root")
+
+    def test_a_console_can_name_its_user(self):
+        # services/console_service: an enclave VM's console logs in as its cloud-init user
+        self.assertEqual(self.connect_session(username="grayspace"), "grayspace")
+
 
 if __name__ == "__main__":
     unittest.main()

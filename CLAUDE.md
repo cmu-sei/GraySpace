@@ -298,13 +298,12 @@ Routers receive these Ansible variables (from Terraform):
 - `bgp_neighbors` - List of eBGP peers with ASN and IP
 - `ibgp_neighbors` - List of iBGP peers (route reflector clients or RR)
 
-### Default Credentials
+### Guest Logins
 
-**SSH/Proxmox Access**:
-- Username: `root`
-- Password: `grayspace`
+There is no default password: guests' accounts take the deployment's router password (the Core step's Router password, `router_password` in the API, else the site's `TF_VAR_router_password`; unset fails the `router_password` readiness check), and the core's SSH key.
 
-Change these defaults in production deployments via environment variables.
+- Core routers and services, enclave containers and edges: `root`
+- Enclave Linux VMs: `grayspace` (passwordless sudo), made by Proxmox's cloud-init drive (`terraform/slice/main.tf`); cloud-init gives root the same key with a forced command that says to log in as `grayspace` and exits 142 after 10 seconds. Windows VMs: `Administrator`. `render.login_user()` names the account; Ansible, the check stage and the web console (`services/console_service.py`) use it
 
 ### Packer Automation
 
