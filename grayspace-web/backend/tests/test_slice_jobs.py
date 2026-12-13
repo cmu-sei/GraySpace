@@ -77,7 +77,7 @@ class Jobs(unittest.TestCase):
         self.ssh_calls = []
         self.ssh_ok = True
 
-        async def ssh(ip, command, timeout=30):
+        async def ssh(ip, command, timeout=30, username=None):
             self.ssh_calls.append((ip, command))
             return (0, "200") if self.ssh_ok else (1, "Network unreachable")
 
@@ -145,7 +145,7 @@ class Jobs(unittest.TestCase):
         self.enforce()
         blocked = []
 
-        async def ssh(ip, command, timeout=30):
+        async def ssh(ip, command, timeout=30, username=None):
             if "connect_ex" in command:
                 blocked.append(command)
                 return 1, ""
@@ -178,7 +178,7 @@ class Jobs(unittest.TestCase):
 
         async def ssh(ip, command, timeout=30, username=None):
             logins.setdefault(ip, set()).add(username)
-            if username is None and ip == vm_ip:
+            if username != "grayspace" and ip == vm_ip:
                 return 142, 'Please login as the user "grayspace" rather than the user "root".'
             return (1, "") if "connect_ex" in command else (0, "200")
         iid, job = self.create("mixed-distros")
@@ -193,6 +193,7 @@ class Jobs(unittest.TestCase):
             done = self.run_job(job)
         self.assertEqual(done.state, "succeeded", self.log(job))
         self.assertEqual(logins[vm_ip], {"grayspace"})
+        # The edge and the core routers: the configured account
         self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
 
     def test_a_firewall_check_that_never_ran_fails(self):
