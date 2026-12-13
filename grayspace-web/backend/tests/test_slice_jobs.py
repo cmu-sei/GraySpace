@@ -77,7 +77,7 @@ class Jobs(unittest.TestCase):
         self.ssh_calls = []
         self.ssh_ok = True
 
-        async def ssh(ip, command, timeout=30):
+        async def ssh(ip, command, timeout=30, username=None):
             self.ssh_calls.append((ip, command))
             return (0, "200") if self.ssh_ok else (1, "Network unreachable")
 
@@ -144,11 +144,13 @@ class Jobs(unittest.TestCase):
     def test_enforce_renders_the_firewall_and_checks_it_holds(self):
         self.enforce()
         blocked = []
+        users = set()
 
-        async def ssh(ip, command, timeout=30):
+        async def ssh(ip, command, timeout=30, username=None):
+            users.add(username)
             if "connect_ex" in command:
                 blocked.append(command)
-                return 1, ""
+                return stages.BLOCKED, ""
             return 0, "200"
         iid, job = self.create("residential-customer")
         with patch.object(stages, "ssh", side_effect=ssh):
@@ -160,6 +162,9 @@ class Jobs(unittest.TestCase):
         self.assertEqual(len(applied["mgmt_desktops"]), 1)
         self.assertTrue(any("10.0.5.2', 9090" in c for c in blocked))
         self.assertIn("over management: blocked", self.log(job))
+        # The site's probe is a container: like the edge and the core routers, the configured account
+        self.assertEqual(store.get_instance(iid).allocation.hosts[0].type, "lxc")
+        self.assertEqual(users, {None})
         # Configure opened the egress window and closed it
         self.assertEqual([c.args[0] for c in self.egress.call_args_list], [True, False])
 
@@ -169,6 +174,77 @@ class Jobs(unittest.TestCase):
         done = self.run_job(job)  # the fake SSH answers 0 to everything: every connection "opens"
         self.assertEqual(done.state, "failed")
         self.assertIn("the management firewall isn't holding", self.log(job))
+
+    def test_a_vm_is_checked_as_its_own_user(self):
+        # A Linux VM's root refuses logins (cloud-init: "Please login as the user grayspace", exit
+        # 142 after 10 seconds), so every check run there as root failed without testing anything
+        self.enforce()
+        logins = {}
+
+        async def ssh(ip, command, timeout=30, username=None):
+            logins.setdefault(ip, set()).add(username)
+            if username != "grayspace" and ip == vm_ip:
+                return 142, 'Please login as the user "grayspace" rather than the user "root".'
+            return (stages.BLOCKED, "") if "connect_ex" in command else (0, "200")
+        iid, job = self.create("mixed-distros")
+        vm_ip = "unknown"
+        real_check = stages.stage_check
+
+        async def check(ctx, record):
+            nonlocal vm_ip
+            vm_ip = record.mgmt_ips[f"{iid}-dc"]
+            await real_check(ctx, record)
+        with patch.object(stages, "ssh", side_effect=ssh), patch.dict(stages.CREATE, {"check": check}):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        self.assertEqual(logins[vm_ip], {"grayspace"})
+        # The edge and the core routers: the configured account
+        self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
+
+    def test_a_firewall_check_that_never_ran_fails(self):
+        # No login (255), and a script that failed (python exits 1 on an exception): neither is "blocked"
+        for n, (code, out) in enumerate(((255, "Authentication failed."), (1, "Traceback: OSError"))):
+            with self.subTest(code=code):
+                self.enforce()
+
+                async def ssh(ip, command, timeout=30, username=None, code=code, out=out):
+                    return (code, out) if "connect_ex" in command else (0, "200")
+                iid, job = self.create("residential-customer", prefix=f"rc{n}")
+                with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages.asyncio, "sleep", AsyncMock()):
+                    done = self.run_job(job)
+                self.assertEqual(done.state, "failed")
+                self.assertIn(f"NOT CHECKED (exit {code}) {out}", self.log(job))
+                self.assertIn("Couldn't check from", done.error)
+                self.assertIn("from Prometheus (10.0.5.2:9090)", done.error)
+
+    def test_a_firewall_check_is_tried_again_when_it_didnt_run(self):
+        self.enforce()
+        tries = []
+
+        async def ssh(ip, command, timeout=30, username=None):
+            if "connect_ex" not in command:
+                return 0, "200"
+            tries.append(command)
+            return (255, "timed out") if len(tries) == 1 else (stages.BLOCKED, "")
+        iid, job = self.create("residential-customer")
+        with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages.asyncio, "sleep", AsyncMock()):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        self.assertEqual(tries[0], tries[1])
+        self.assertNotIn("NOT CHECKED", self.log(job))
+
+    def test_the_connect_script_tells_blocked_from_a_script_that_failed(self):
+        import subprocess
+        import socket
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            self.assertEqual(subprocess.run(stages._connect_script("127.0.0.1", port), shell=True).returncode, 0)
+        self.assertEqual(subprocess.run(stages._connect_script("127.0.0.1", port), shell=True).returncode, stages.BLOCKED)
+        broken = subprocess.run(stages._connect_script("not an address", 1), shell=True, capture_output=True)
+        self.assertNotIn(broken.returncode, (0, stages.BLOCKED))
 
     def test_a_live_instance_follows_the_core(self):
         iid, job = self.create("residential-customer")

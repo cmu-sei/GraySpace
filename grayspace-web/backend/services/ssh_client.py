@@ -37,7 +37,8 @@ class SSHClient:
         self,
         hostname: str,
         command: str,
-        timeout: int = 30
+        timeout: int = 30,
+        username: Optional[str] = None,
     ) -> Tuple[int, str, str]:
         """
         Execute a command on a remote host via SSH.
@@ -46,6 +47,7 @@ class SSHClient:
             hostname: Target hostname or IP address.
             command: Command to execute.
             timeout: Command timeout in seconds.
+            username: The account to log in as; the configured one (root) when omitted.
 
         Returns:
             Tuple of (exit_code, stdout, stderr).
@@ -58,7 +60,7 @@ class SSHClient:
                 key = self._load_key()
                 client.connect(
                     hostname,
-                    username=settings.ssh_username,
+                    username=username or settings.ssh_username,
                     pkey=key,
                     timeout=timeout,
                     look_for_keys=False,
