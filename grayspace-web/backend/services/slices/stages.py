@@ -648,10 +648,14 @@ async def stage_conditions(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{canonical}: {cond.model_dump(exclude_none=True)}")
 
 
+BLOCKED = 7  # _connect_script's exit code for no connection: not 1, which is also python's for a script that failed
+
+
 def _connect_script(addr: str, port: int) -> str:
-    """A shell command that exits 0 when a TCP connection to addr:port opens within 3 seconds."""
+    """A shell command that exits 0 when a TCP connection to addr:port opens within 3 seconds, and
+    BLOCKED when it doesn't. Any other exit code is a script that didn't run to the end."""
     return (f"python3 -c \"import socket,sys; s=socket.socket(); s.settimeout(3); "
-            f"sys.exit(0 if s.connect_ex(('{addr}', {port})) == 0 else 1)\"")
+            f"sys.exit(0 if s.connect_ex(('{addr}', {port})) == 0 else {BLOCKED})\"")
 
 
 def _tail(detail: str) -> str:
@@ -710,13 +714,13 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
                 if not addr:
                     continue
                 code, out = await ssh(ips[probe.hostname], _connect_script(addr, port), username=user)
-                # The script exits 0 or 1; anything else is a command that never ran (no login,
-                # no python3), which says nothing about the firewall
-                state = {0: "REACHABLE", 1: "blocked"}.get(code, f"NOT CHECKED (exit {code}) {_tail(out)}")
+                # Any other exit code is a command that never ran to the end (no login, no
+                # python3, a script error), which says nothing about the firewall
+                state = {0: "REACHABLE", BLOCKED: "blocked"}.get(code, f"NOT CHECKED (exit {code}) {_tail(out)}")
                 ctx.log(f"{probe.hostname} -> {what} ({addr}:{port}) over management: {state}")
                 if code == 0:
                     problems.append(f"{probe.hostname} reaches {what} ({addr}:{port}) over management; the management firewall isn't holding")
-                elif code != 1:
+                elif code != BLOCKED:
                     problems.append(f"Couldn't check from {probe.hostname} that the management firewall holds (exit {code})")
         if tld:
             async def resolve_check(ip=ips[probe.hostname], user=user):
@@ -763,8 +767,8 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         async def answer(ip=router_ip, addr=h.public_ip):
             code, out = await ssh(ip, f"ping -c 2 -W 2 {addr}")
             return code == 0, out
-        ok, _ = await _retrying(answer)
-        ctx.log(f"{router} -> {h.hostname} {h.public_ip}: {'ok' if ok else 'FAILED'}")
+        ok, detail = await _retrying(answer)
+        ctx.log(f"{router} -> {h.hostname} {h.public_ip}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
         if not ok:
             problems.append(f"{h.hostname} ({h.public_ip}) doesn't answer from {router}")
 

@@ -148,7 +148,7 @@ class Jobs(unittest.TestCase):
         async def ssh(ip, command, timeout=30, username=None):
             if "connect_ex" in command:
                 blocked.append(command)
-                return 1, ""
+                return stages.BLOCKED, ""
             return 0, "200"
         iid, job = self.create("residential-customer")
         with patch.object(stages, "ssh", side_effect=ssh):
@@ -180,7 +180,7 @@ class Jobs(unittest.TestCase):
             logins.setdefault(ip, set()).add(username)
             if username != "grayspace" and ip == vm_ip:
                 return 142, 'Please login as the user "grayspace" rather than the user "root".'
-            return (1, "") if "connect_ex" in command else (0, "200")
+            return (stages.BLOCKED, "") if "connect_ex" in command else (0, "200")
         iid, job = self.create("mixed-distros")
         vm_ip = "unknown"
         real_check = stages.stage_check
@@ -197,16 +197,32 @@ class Jobs(unittest.TestCase):
         self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
 
     def test_a_firewall_check_that_never_ran_fails(self):
-        self.enforce()
+        # No login (255), and a script that failed (python exits 1 on an exception): neither is "blocked"
+        for n, (code, out) in enumerate(((255, "Authentication failed."), (1, "Traceback: OSError"))):
+            with self.subTest(code=code):
+                self.enforce()
 
-        async def ssh(ip, command, timeout=30, username=None):
-            return (255, "Authentication failed.") if "connect_ex" in command else (0, "200")
-        iid, job = self.create("residential-customer")
-        with patch.object(stages, "ssh", side_effect=ssh):
-            done = self.run_job(job)
-        self.assertEqual(done.state, "failed")
-        self.assertIn("NOT CHECKED (exit 255) Authentication failed.", self.log(job))
-        self.assertIn("Couldn't check from", done.error)
+                async def ssh(ip, command, timeout=30, username=None, code=code, out=out):
+                    return (code, out) if "connect_ex" in command else (0, "200")
+                iid, job = self.create("residential-customer", prefix=f"rc{n}")
+                with patch.object(stages, "ssh", side_effect=ssh):
+                    done = self.run_job(job)
+                self.assertEqual(done.state, "failed")
+                self.assertIn(f"NOT CHECKED (exit {code}) {out}", self.log(job))
+                self.assertIn("Couldn't check from", done.error)
+
+    def test_the_connect_script_tells_blocked_from_a_script_that_failed(self):
+        import subprocess
+        import socket
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            self.assertEqual(subprocess.run(stages._connect_script("127.0.0.1", port), shell=True).returncode, 0)
+        self.assertEqual(subprocess.run(stages._connect_script("127.0.0.1", port), shell=True).returncode, stages.BLOCKED)
+        broken = subprocess.run(stages._connect_script("not an address", 1), shell=True, capture_output=True)
+        self.assertNotIn(broken.returncode, (0, stages.BLOCKED))
 
     def test_a_live_instance_follows_the_core(self):
         iid, job = self.create("residential-customer")
