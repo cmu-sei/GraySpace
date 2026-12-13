@@ -193,8 +193,7 @@ class Jobs(unittest.TestCase):
             done = self.run_job(job)
         self.assertEqual(done.state, "succeeded", self.log(job))
         self.assertEqual(logins[vm_ip], {"grayspace"})
-        self.assertEqual(stages.render.login_user(None), "root")
-        # The edge and the core routers: the configured account
+        # The edge, the core routers and container probes: the configured account
         self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
 
     def test_a_firewall_check_that_never_ran_fails(self):
