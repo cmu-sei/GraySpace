@@ -205,12 +205,21 @@ def instance_tfvars(alloc: Allocation, images: Dict[str, Image], env: RenderEnv,
 # --- Ansible ---
 
 
+VM_USER = "grayspace"  # terraform/slice/main.tf: the account cloud-init makes on a Linux VM; its root refuses logins
+
+
+def login_user(h: Optional[HostAllocation]) -> str:
+    """The account a Linux guest takes SSH logins as: root on containers (and edges, h None), the
+    cloud-init user on VMs."""
+    return "root" if h is None or h.type == "lxc" else VM_USER
+
+
 def _ansible_connection(h: Optional[HostAllocation]) -> str:
     if h is None or h.type == "lxc":
         return "ansible_user=root"
     if h.os_family == "windows":
         return "ansible_user=Administrator ansible_shell_type=powershell ansible_shell_executable=None"
-    return "ansible_user=grayspace ansible_become=true"
+    return f"ansible_user={VM_USER} ansible_become=true"
 
 
 def inventory(alloc: Allocation, mgmt_ips: Dict[str, str], key_file: str) -> str:

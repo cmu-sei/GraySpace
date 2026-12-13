@@ -170,6 +170,43 @@ class Jobs(unittest.TestCase):
         self.assertEqual(done.state, "failed")
         self.assertIn("the management firewall isn't holding", self.log(job))
 
+    def test_a_vm_is_checked_as_its_own_user(self):
+        # A Linux VM's root refuses logins (cloud-init: "Please login as the user grayspace", exit
+        # 142 after 10 seconds), so every check run there as root failed without testing anything
+        self.enforce()
+        logins = {}
+
+        async def ssh(ip, command, timeout=30, username=None):
+            logins.setdefault(ip, set()).add(username)
+            if username is None and ip == vm_ip:
+                return 142, 'Please login as the user "grayspace" rather than the user "root".'
+            return (1, "") if "connect_ex" in command else (0, "200")
+        iid, job = self.create("mixed-distros")
+        vm_ip = "unknown"
+        real_check = stages.stage_check
+
+        async def check(ctx, record):
+            nonlocal vm_ip
+            vm_ip = record.mgmt_ips[f"{iid}-dc"]
+            await real_check(ctx, record)
+        with patch.object(stages, "ssh", side_effect=ssh), patch.dict(stages.CREATE, {"check": check}):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        self.assertEqual(logins[vm_ip], {"grayspace"})
+        self.assertEqual({u for ip, users in logins.items() if ip != vm_ip for u in users}, {None})
+
+    def test_a_firewall_check_that_never_ran_fails(self):
+        self.enforce()
+
+        async def ssh(ip, command, timeout=30, username=None):
+            return (255, "Authentication failed.") if "connect_ex" in command else (0, "200")
+        iid, job = self.create("residential-customer")
+        with patch.object(stages, "ssh", side_effect=ssh):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "failed")
+        self.assertIn("NOT CHECKED (exit 255) Authentication failed.", self.log(job))
+        self.assertIn("Couldn't check from", done.error)
+
     def test_a_live_instance_follows_the_core(self):
         iid, job = self.create("residential-customer")
         self.assertEqual(self.run_job(job).state, "succeeded", self.log(job))

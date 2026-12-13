@@ -298,11 +298,11 @@ async def tf_outputs(ctx: JobContext, workspace: str) -> dict:
         raise StageError(f"terraform output -json returned invalid JSON: {e}")
 
 
-async def ssh(ip: str, command: str, timeout: int = 30) -> tuple:
+async def ssh(ip: str, command: str, timeout: int = 30, username: Optional[str] = None) -> tuple:
     from services.ssh_client import ssh_client
 
     try:
-        code, out, err = await ssh_client.execute_command(ip, command, timeout=timeout)
+        code, out, err = await ssh_client.execute_command(ip, command, timeout=timeout, username=username)
         return code, (out + err).strip()
     except Exception as e:
         return 255, str(e)
@@ -654,6 +654,11 @@ def _connect_script(addr: str, port: int) -> str:
             f"sys.exit(0 if s.connect_ex(('{addr}', {port})) == 0 else 1)\"")
 
 
+def _tail(detail: str) -> str:
+    """The end of a failed command's output, on one line, for the job log."""
+    return " ".join((detail or "").split())[-200:]
+
+
 async def desktop_probe(ip: str, header: Optional[str]) -> Optional[int]:
     return await desktop.probe(ip, header)
 
@@ -688,13 +693,15 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
                 code, out = await ssh(ip, f"ping -c 2 -W 2 {gw}")
                 return code == 0, out
             ok, detail = await _retrying(edge_ping)
-            ctx.log(f"{site.edge} -> {wan.router} {wan.gateway}: {'ok' if ok else 'FAILED'}")
+            ctx.log(f"{site.edge} -> {wan.router} {wan.gateway}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
             if not ok:
                 problems.append(f"{site.edge} can't reach {wan.router} ({wan.gateway})")
         probe = next((h for h in alloc.hosts if h.site == site.name and h.managed and h.os_family != "windows" and h.hostname in ips), None)
         if probe is None:
             ctx.log(f"Site {site.name}: no Linux host to probe from")
             continue
+        # A VM takes logins as its cloud-init user, not root (render.login_user)
+        login = {} if render.login_user(probe) == "root" else {"username": render.login_user(probe)}
         if isolated:
             # Under enforce, a site host reaches nothing on management: not Prometheus, not
             # another guest's SSH. Not retried: a firewall that holds holds at once.
@@ -702,24 +709,29 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
             for addr, port, what in targets:
                 if not addr:
                     continue
-                code, _ = await ssh(ips[probe.hostname], _connect_script(addr, port))
-                ctx.log(f"{probe.hostname} -> {what} ({addr}:{port}) over management: {'REACHABLE' if code == 0 else 'blocked'}")
+                code, out = await ssh(ips[probe.hostname], _connect_script(addr, port), **login)
+                # The script exits 0 or 1; anything else is a command that never ran (no login,
+                # no python3), which says nothing about the firewall
+                state = {0: "REACHABLE", 1: "blocked"}.get(code, f"NOT CHECKED (exit {code}) {_tail(out)}")
+                ctx.log(f"{probe.hostname} -> {what} ({addr}:{port}) over management: {state}")
                 if code == 0:
                     problems.append(f"{probe.hostname} reaches {what} ({addr}:{port}) over management; the management firewall isn't holding")
+                elif code != 1:
+                    problems.append(f"Couldn't check from {probe.hostname} that the management firewall holds (exit {code})")
         if tld:
-            async def resolve_check(ip=ips[probe.hostname]):
-                code, out = await ssh(ip, f"getent hosts ns1.{tld}")
+            async def resolve_check(ip=ips[probe.hostname], login=login):
+                code, out = await ssh(ip, f"getent hosts ns1.{tld}", **login)
                 return code == 0, out
             ok, detail = await _retrying(resolve_check)
-            ctx.log(f"{probe.hostname} resolves ns1.{tld}: {'ok ' + detail if ok else 'FAILED'}")
+            ctx.log(f"{probe.hostname} resolves ns1.{tld}: {'ok ' + detail if ok else 'FAILED ' + _tail(detail)}")
             if not ok:
                 problems.append(f"{probe.hostname} can't resolve ns1.{tld}")
         if target:
-            async def reach(ip=ips[probe.hostname]):
-                code, out = await ssh(ip, f"ping -c 2 -W 2 {target}")
+            async def reach(ip=ips[probe.hostname], login=login):
+                code, out = await ssh(ip, f"ping -c 2 -W 2 {target}", **login)
                 return code == 0, out
-            ok, _ = await _retrying(reach)
-            ctx.log(f"{probe.hostname} -> {target}: {'ok' if ok else 'FAILED'}")
+            ok, detail = await _retrying(reach)
+            ctx.log(f"{probe.hostname} -> {target}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
             if not ok:
                 problems.append(f"{probe.hostname} can't reach {target}")
         for cert in record.certificates:
@@ -728,8 +740,8 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
                     continue
                 url = f"https://{name}/"
                 script = f"python3 -c \"import urllib.request; print(urllib.request.urlopen('{url}', timeout=10).status)\""
-                async def tls(ip=ips[probe.hostname], script=script):
-                    code, out = await ssh(ip, script)
+                async def tls(ip=ips[probe.hostname], script=script, login=login):
+                    code, out = await ssh(ip, script, **login)
                     return code == 0, out
                 ok, detail = await _retrying(tls)
                 ctx.log(f"{probe.hostname} GET {url}: {'ok ' + detail if ok else 'FAILED ' + detail[-200:]}")
