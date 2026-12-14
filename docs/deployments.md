@@ -338,7 +338,10 @@ guests through instead, such as a tunnel's client beside it.
 - **The proxy.** SOCKS5 without authentication (netcat sends none), so it belongs on an address only
   the server reaches, such as `127.0.0.1` in the server's pod. The connection's test checks that it
   answers. Through it, a closed or disallowed destination fails at once when the proxy only replies
-  once it has connected, as wstunnel does.
+  once it has connected, as wstunnel does. One that doesn't answer at all takes the proxy's own
+  connect timeout (wstunnel's is 10s), as a Prometheus does before the core is configured: the
+  core's health waits 2.5s for BGP state and reports it unknown, so the deployment still answers,
+  and Prometheus queries pause for 30s after one fails (`services/prometheus_client.py`).
 - **Management isolation** sees the traffic come from the far end of the tunnel, so put that
   address in `management_sources`.
 - **A deployment without a connection** (an adopted tree) takes both variables from its own

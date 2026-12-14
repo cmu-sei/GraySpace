@@ -165,6 +165,7 @@ async def refresh(ctx: Optional[JobContext] = None, destroyed: bool = False):
     await state_monitor._load_ip_mapping()
     state_monitor._load_link_topology()
     ssh_client.reset()
+    prometheus_client.reset()  # configured just now, perhaps: ask it again at once
     log(f"Reloaded the tfvars: {len(topology_service.tfvars_data.get('routers') or {})} routers")
     if settings.prometheus_from_inventory:
         url = prometheus_from_inventory()
@@ -186,7 +187,7 @@ async def stage_check(ctx: JobContext, request: Dict):
     deadline = asyncio.get_running_loop().time() + settings.base_check_timeout
     while True:
         ctx.check_cancel()
-        health = await get_deployed_base()
+        health = await get_deployed_base(bgp_wait=None)
         r, b = health.routers, health.bgp
         ctx.attempt(f"routers {r.running if r.running is not None else '?'}/{r.expected}, "
                     f"BGP {b.established if b.established is not None else '?'}/{b.total if b.total is not None else '?'}")
