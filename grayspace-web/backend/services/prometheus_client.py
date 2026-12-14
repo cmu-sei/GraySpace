@@ -1,5 +1,13 @@
-"""Prometheus client for querying BGP/OSPF state metrics."""
+"""Prometheus client for querying BGP/OSPF state metrics.
+
+Prometheus is a guest of the core, so it is down until the core is configured, and whenever its guest
+is. A query that can't reach it is logged once, as one line, and queries are then answered "no data"
+without asking for RETRY_AFTER seconds: through a management proxy a connection to a port nothing
+listens on can take the proxy's own connect timeout (wstunnel's is 10s), and every page that shows
+metrics would wait that long. reset() asks again at once (the refresh stage, after a configure).
+"""
 import asyncio
+import time
 from typing import List, Dict, Any, Optional
 import httpx
 from config import settings
@@ -7,6 +15,8 @@ from services import mgmt_net
 import logging
 
 logger = logging.getLogger(__name__)
+
+RETRY_AFTER = 30.0
 
 
 class PrometheusClient:
@@ -16,6 +26,29 @@ class PrometheusClient:
         self.base_url = settings.prometheus_url.rstrip("/")
         # Prometheus is a guest on the management network: through the proxy when there is one
         self.client = httpx.AsyncClient(timeout=10.0, trust_env=False, proxy=mgmt_net.httpx_proxy())
+        self._down_until = 0.0  # time.monotonic() until which queries aren't sent
+        self._down = False  # whether the last attempt failed to reach it (logged once)
+
+    def reset(self) -> None:
+        """Ask Prometheus at the next query, even if it was down a moment ago."""
+        self._down_until = 0.0
+
+    def available(self) -> bool:
+        """False while queries are paused after Prometheus couldn't be reached."""
+        return time.monotonic() >= self._down_until
+
+    def _unreachable(self, url: str, e: Exception) -> None:
+        self._down_until = time.monotonic() + RETRY_AFTER
+        if not self._down:
+            self._down = True
+            reason = str(e) or type(e).__name__
+            logger.warning(f"Prometheus at {url} isn't answering ({type(e).__name__}: {reason}); metrics show no data, "
+                           f"and it is asked again every {RETRY_AFTER:g}s (before the core is configured, nothing runs there yet)")
+
+    def _reachable(self) -> None:
+        if self._down:
+            self._down = False
+            logger.info(f"Prometheus at {self.base_url} answers again")
 
     async def close(self):
         """Close HTTP client."""
@@ -31,27 +64,31 @@ class PrometheusClient:
         Returns:
             Query result or None on error.
         """
+        url = f"{self.base_url}/api/v1/query"
+        if not self.available():
+            return None
         try:
-            url = f"{self.base_url}/api/v1/query"
             response = await self.client.get(url, params={"query": query})
-            response.raise_for_status()
-            data = response.json()
-            if data.get("status") != "success":
-                logger.error(f"Prometheus query failed: {data}")
-                return None
-            return data.get("data", {})
-        except httpx.ConnectError as e:
-            logger.error(f"Error connecting to Prometheus at {url}: {e}")
-            return None
-        except httpx.TimeoutException as e:
-            logger.error(f"Timeout querying Prometheus at {url}: {e}")
-            return None
-        except httpx.HTTPStatusError as e:
-            logger.error(f"HTTP error querying Prometheus: {e.response.status_code} {e.response.text}")
+        except httpx.TransportError as e:  # connecting, the proxy, timeouts: it isn't there
+            self._unreachable(url, e)
             return None
         except Exception as e:
-            logger.error(f"Error querying Prometheus at {url}: {type(e).__name__}: {e}", exc_info=True)
+            logger.error(f"Error querying Prometheus at {url}: {type(e).__name__}: {e}")
             return None
+        self._reachable()
+        try:
+            response.raise_for_status()
+            data = response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"HTTP error querying Prometheus: {e.response.status_code} {e.response.text[:200]}")
+            return None
+        except ValueError as e:
+            logger.error(f"Prometheus at {url} didn't answer JSON: {e}")
+            return None
+        if data.get("status") != "success":
+            logger.error(f"Prometheus query failed: {data}")
+            return None
+        return data.get("data", {})
 
     async def get_bgp_peer_states(self) -> List[Dict[str, Any]]:
         """

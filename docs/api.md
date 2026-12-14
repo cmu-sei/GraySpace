@@ -9,9 +9,10 @@ One GraySpace runs several deployments ([Deployments](deployments.md)). Every ro
 `/api/v1/deployments` is a deployment's, under its base URL `/deployments/{id}`; the spec's
 `servers` say so, and the un-prefixed routes are a deprecated alias of the default deployment.
 
-A running GraySpace serves the same reference at **`/api/docs`** (and each deployment's at
-`/deployments/{id}/api/docs`), with the spec at `/api/openapi.json`. There, **Authorize** takes the
-server's token (`GRAYSPACE_API_TOKEN`), and
+A running GraySpace serves the same reference at **`/api/docs`** (under its base path when it has
+one), with the spec at `/api/openapi.json`; neither needs a token, and one page covers every
+deployment, whose base URL is the spec's `servers`. There, **Authorize** takes a token (the server's
+`GRAYSPACE_API_TOKEN`, or a session's), and
 **Try it out** sends GET requests. Writes, such as deploying or destroying the core, are
 documented but not sent from the page, unless the backend runs with
 `GRAYSPACE_API_DOCS_WRITES=true` (for development). The web UI's own routes aren't part of the
