@@ -5,12 +5,14 @@ and headers. The un-prefixed /api and /ws routes reach the default deployment an
 
 Every request is the caller's first (authorize): a session or the service token, a deployment
 they can see (404 otherwise), and the permission its route needs (control/access.py, 403
-otherwise). The worker then gets the server's service token in place of the caller's, and the
+otherwise). One exception: a desktop's websocket for a member of a Player team that sees it
+(through_player, control/desktop_access.py). The worker then gets the server's service token in place of the caller's, and the
 caller's name in X-Grayspace-User; only the control plane reaches the worker's socket.
 """
 import asyncio
 import contextlib
 import logging
+import re
 from typing import Dict, List, Optional, Tuple
 
 import httpx
@@ -22,7 +24,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from urllib.parse import parse_qsl, urlencode
 
-from control import access, auth, reachability, registry
+from control import access, audit, auth, desktop_access, reachability, registry
 from control.access import Principal
 from control.settings import settings
 from control.supervisor import client, supervisor
@@ -86,6 +88,24 @@ def authorize(token: Optional[str], deployment_id: str, method: str, path: str) 
     return principal
 
 
+DESKTOP = re.compile(r"^/?ws/desktop/([^/]+)$")
+
+
+async def through_player(token: Optional[str], deployment_id: str, path: str) -> Optional[Principal]:
+    """A desktop the caller may open as a member of a Player team that sees it, though not of the
+    deployment (control/desktop_access.py); None for anything else. Recorded in the audit log."""
+    found = DESKTOP.match(path)
+    record = registry.get(deployment_id)
+    if not found or record is None:
+        return None
+    principal, error = auth.problem(token)
+    if error or not await desktop_access.allows(principal, record, found.group(1)):
+        return None
+    audit.record(principal.username, "WS", f"/deployments/{deployment_id}/{path.lstrip('/')}", 101, deployment=deployment_id,
+                 detail="desktop, as a member of a Player team that sees it")
+    return principal
+
+
 def _upstream_headers(principal: Principal) -> List[Tuple[bytes, bytes]]:
     return [(b"authorization", f"Bearer {settings.api_token}".encode()), (USER_HEADER.lower().encode(), principal.username.encode())]
 
@@ -113,11 +133,14 @@ async def forward(request: Request, deployment_id: str, path: str, principal: Pr
 async def relay(websocket: WebSocket, deployment_id: str, path: str):
     """Authorize first (closing before accepting refuses the handshake), then connect to the
     worker, so a worker that refuses is refused to the client the same way."""
+    token = auth.scope_token(websocket.scope)
     try:
-        principal = authorize(auth.scope_token(websocket.scope), deployment_id, "WS", path)
+        principal = authorize(token, deployment_id, "WS", path)
     except HTTPException:
-        await websocket.close(code=1008)
-        return
+        principal = await through_player(token, deployment_id, path)
+        if principal is None:
+            await websocket.close(code=1008)
+            return
     if not await supervisor.wait_ready(deployment_id, START_WAIT):
         await websocket.close(code=1013)  # try again later
         return

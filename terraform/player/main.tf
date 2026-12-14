@@ -65,5 +65,7 @@ resource "crucible_player_virtual_machine" "vm" {
     node = each.value.node
     type = each.value.type
   }
-  embeddable = true
+  # A desktop opens its url (GraySpace's desktop page) in a new tab; the rest Proxmox's console, in the view
+  url        = each.value.url
+  embeddable = each.value.url == null
 }

@@ -314,6 +314,16 @@ class WorkerStatus(BaseModel):
     error: Optional[str] = None
 
 
+class DesktopAccess(BaseModel):
+    """May the caller open a deployment's desktop host (GET /api/v1/deployments/{id}/desktops/{hostname}, since 1.36)."""
+    deployment: str
+    name: str = Field(..., description="The deployment's name")
+    hostname: str
+    access: Literal["deployment", "player"] = Field(..., description="deployment: the caller may operate the deployment; player: "
+                                                    "a member of a Player team that sees the desktop, who may open only the desktop")
+    worker: WorkerStatus
+
+
 class BaseSummary(BaseModel):
     status: str = Field(..., description="The deployed core's status (GET /deployments/{id}/api/v1/core: not_deployed, healthy, "
                         "degraded, or unknown when its health can't be read), or unreachable when the deployment's backend didn't "

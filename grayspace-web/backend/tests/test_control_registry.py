@@ -189,6 +189,17 @@ class WorkerEnv(unittest.TestCase):
         self.assertTrue(env["GRAYSPACE_LOCK_FILE"].endswith("locks/pve-n1.example.lock"))
         self.assertEqual(env["CODEBASE_PATH"], str(tree))
 
+    def test_a_worker_gets_the_servers_public_address(self):
+        # Player opens the deployment's desktops there (services/player.py): base path included, never a caller's
+        record = registry.create(CreateDeployment(id="abd"))
+        with patch.object(settings, "public_url", "https://gs.example/"), patch.object(settings, "base_path", "/grayspace"), \
+                patch.dict(os.environ, {"GRAYSPACE_PUBLIC_ADDRESS": "https://leak.example"}):
+            env = worker_env.build(record, registry.effective_env(record))
+        self.assertEqual(env["GRAYSPACE_PUBLIC_ADDRESS"], "https://gs.example/grayspace")
+        with patch.object(settings, "public_url", None), patch.dict(os.environ, {"GRAYSPACE_PUBLIC_ADDRESS": "https://leak.example"}):
+            env = worker_env.build(record, registry.effective_env(record))
+        self.assertEqual(env["GRAYSPACE_PUBLIC_ADDRESS"], "")
+
 
     def test_the_proxmox_port_is_the_endpoints(self):
         port = lambda endpoint: worker_env.proxmox_port({"PROXMOX_VE_ENDPOINT": endpoint} if endpoint is not None else {})

@@ -6,9 +6,15 @@ sites by the names their spec gives them, so every copy of a counted host and wh
 instance has. A host or site the spec marks crucible: true goes to the default team unless the draft
 says otherwise. VM IDs come from Proxmox when the stage runs.
 
+Desktop hosts (catalog images with the desktop feature) open in GraySpace's desktop page, in a new
+tab, rather than in Proxmox's console, which for a container is a text terminal: their Player VM's url
+is <public address>/d/<deployment>/desktop/<hostname>. Without the server's public address
+(GRAYSPACE_PUBLIC_URL) they keep the console. Members of the Player teams that see a desktop may open
+it without being the deployment's members (control/desktop_access.py, from player.json's desktops).
+
     terraform/player/                 the workspace (its state in the deployment's work tree)
     terraform/player/player.tfvars.json   written from the draft at each apply
-    <data>/player.json                what was applied: the view's ID, team IDs, guests, the draft's hash
+    <data>/player.json                what was applied: the view's ID, team IDs, guests, desktops' team IDs, the draft's hash
 
 Applies refresh: the provider (2.6+) manages a view's teams and applications as a whole (inline
 mode), so the state must see changes made in Player itself, or the apply would act on what is no
@@ -22,6 +28,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 from models.rollout import Draft, DraftPlayer, PlannedPlayer
 from services.slices import environment, store
@@ -157,6 +164,25 @@ def desired(player: DraftPlayer, draft: Draft, exclude: Set[str] = frozenset()) 
         for s in inst.allocation.sites:
             out[s.edge] = teams_for(player, inst.id, s.name, True, s.crucible)
     return {h: t for h, t in out.items() if t}
+
+
+def desktops(draft: Draft, exclude: Set[str] = frozenset()) -> Set[str]:
+    """The hostnames of the draft's live instances' desktop hosts."""
+    from services.slices import catalog, desktop
+
+    prefixes = {e.prefix for e in draft.enclaves}
+    images = catalog.images()
+    return {h for inst in store.live_instances() if inst.id not in exclude and inst.id in prefixes and inst.allocation is not None
+            for h in desktop.desktop_hosts(inst.allocation, images)}
+
+
+def desktop_url(hostname: str) -> Optional[str]:
+    """Where Player opens a desktop host: GraySpace's desktop page; None without the server's public address."""
+    from config import settings
+
+    if not settings.public_address:
+        return None
+    return f"{settings.public_address.rstrip('/')}/d/{quote(settings.environment_id, safe='')}/desktop/{quote(hostname, safe='')}"
 
 
 def vm_ids(hostnames) -> Tuple[Dict[str, Dict], List[str]]:
@@ -321,12 +347,14 @@ def state_applications() -> Optional[List[str]]:
     return None
 
 
-def _tfvars(player: DraftPlayer, vms: Dict[str, Dict], teams: Dict[str, List[str]]) -> Dict:
+def _tfvars(player: DraftPlayer, vms: Dict[str, Dict], teams: Dict[str, List[str]], urls: Optional[Dict[str, str]] = None) -> Dict:
+    """urls: hostname -> the URL Player opens instead of the console (desktops)."""
+    urls = urls or {}
     return {
         "view": {"name": view_name(player), "description": player.description},
         "applications": [{k: v for k, v in a.model_dump().items() if v is not None} for a in player.applications],
         "teams": [{k: v for k, v in t.model_dump().items() if v is not None} for t in player.teams],
-        "vms": {h: {**v, "teams": teams[h]} for h, v in vms.items()},
+        "vms": {h: {**v, "teams": teams[h], **({"url": urls[h]} if h in urls else {})} for h, v in vms.items()},
     }
 
 
@@ -341,8 +369,13 @@ async def apply(ctx, draft: Draft, exclude: Set[str] = frozenset()) -> None:
     vms, missing = vm_ids(teams)
     for h in missing:
         ctx.log(f"WARNING {h} isn't on Proxmox: left out of the view")
-    data = _tfvars(player, vms, teams)
-    ctx.log(f"View {data['view']['name']}: {len(player.applications)} applications, {len(player.teams)} teams, {len(vms)} VMs")
+    shown = sorted(h for h in desktops(draft, exclude) if h in vms)
+    urls = {h: u for h in shown if (u := desktop_url(h))}
+    if shown and not urls:
+        ctx.log(f"WARNING The server has no public address (GRAYSPACE_PUBLIC_URL): {', '.join(shown)} open in Proxmox's console, not the desktop")
+    data = _tfvars(player, vms, teams, urls)
+    ctx.log(f"View {data['view']['name']}: {len(player.applications)} applications, {len(player.teams)} teams, {len(vms)} VMs"
+            + (f", {len(urls)} desktops" if urls else ""))
     if dev_simulation.enabled():
         # The checkout is the server's own code in simulation: nothing is written there
         ctx.log("(simulated) terraform apply in terraform/player")
@@ -364,8 +397,10 @@ async def apply(ctx, draft: Draft, exclude: Set[str] = frozenset()) -> None:
         outputs = json.loads(out or "{}")
         view_id = (outputs.get("view_id") or {}).get("value")
         team_ids = (outputs.get("team_ids") or {}).get("value") or {}
+    # Which Player teams see each desktop: the control plane lets their members open it (control/desktop_access.py)
+    desktop_teams = {h: sorted(team_ids[t] for t in teams[h] if t in team_ids) for h in sorted(urls)}
     store.write_json(_applied_file(), {"view": data["view"]["name"], "view_id": view_id, "team_ids": team_ids, "guests": sorted(vms),
-                                       "config_hash": config_hash(player),
+                                       "desktops": desktop_teams, "config_hash": config_hash(player),
                                        "applied": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
 
