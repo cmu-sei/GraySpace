@@ -203,6 +203,7 @@ class Findings(unittest.TestCase):
         internet = [{"name": "news", "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}]
         for hosts in ([], internet):
             self.assertFinding(spec(sites=[], hosts=hosts), "NO_SITE", "sites")
+            self.assertIsNone(resolve(spec(sites=[], hosts=hosts))[0])  # nothing to render for Terraform
 
     def test_unknown_router(self):
         self.assertFinding(self.site({"router": "lum-xyz"}), "UNKNOWN_ROUTER", "sites[0].attach.router")
