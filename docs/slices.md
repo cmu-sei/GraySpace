@@ -75,6 +75,10 @@ core router they attach to (below).
 Only routers with a customer network can take attachments (105 of 134 in `grayspace/2026.11`).
 Each has 18 static addresses (`.2`–`.19`), less what the core places there, shared by all
 instances: a NAT site takes one, plus one per published host; an internet host takes one.
+
+An enclave has at least one site (`NO_SITE` otherwise): its instance's vnets are its sites'
+segments, and the instance's Terraform workspace can't be applied without one. Internet hosts are
+added beside a site, not instead of one.
 `GET /api/v1/attachment-points` lists the routers and their free addresses.
 
 ## The spec
@@ -151,6 +155,7 @@ warning doesn't.
 | Code | When |
 |---|---|
 | `INVALID_SPEC` | The spec doesn't parse (with the field path), or a field is ignored (warning) |
+| `NO_SITE` | The enclave has no site (contract 1.37). Every enclave has at least one; internet hosts go beside it |
 | `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice |
 | `UNKNOWN_ROUTER` | No such router, ISP or location in the deployed core, or the router isn't at the ISP/location given |
 | `NO_CUSTOMER_NET` | The router (or every router matching) has no customer network |

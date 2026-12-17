@@ -123,7 +123,7 @@ class Allocation(unittest.TestCase):
 
     def test_static_addresses_skip_base_assignments(self):
         # lum-ash hosts dns-gov at .2
-        s = spec(hosts=[{"name": "news", "count": 3, "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}], sites=[])
+        s = spec(hosts=[{"name": "news", "count": 3, "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}])
         alloc, findings = resolve(s)
         self.assertEqual(codes(findings), [])
         self.assertEqual([h.ip.split(".")[-1] for h in alloc.hosts], ["3", "4", "5"])
@@ -198,6 +198,16 @@ class Findings(unittest.TestCase):
     def site(self, attach, **extra):
         return spec(sites=[{"name": "hq", "attach": attach, "segments": [{"name": "lan", **extra}]}])
 
+    def test_no_site(self):
+        # A site-less enclave has no vnets, which the slice module can't apply: refused, with or without hosts
+        internet = [{"name": "news", "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}]
+        for hosts in ([], internet):
+            alloc, findings = resolve(spec(sites=[], hosts=hosts))
+            self.assertIsNone(alloc)
+            self.assertIn("NO_SITE", codes(findings))
+            self.assertIn("sites", [f.path for f in findings if f.code == "NO_SITE"])
+        self.assertNotIn("NO_SITE", codes(resolve(spec(hosts=internet))[1]))
+
     def test_unknown_router(self):
         self.assertFinding(self.site({"router": "lum-xyz"}), "UNKNOWN_ROUTER", "sites[0].attach.router")
         self.assertFinding(self.site({"isp": "NoSuchISP"}), "UNKNOWN_ROUTER", "sites[0].attach.isp")
@@ -217,7 +227,8 @@ class Findings(unittest.TestCase):
         f = self.assertFinding(spec(hosts=hosts), "NO_STATIC_ADDRESSES", "sites[0].attach.router")
         self.assertIn("21 needed", f.message)
         # Taken by other instances
-        many = spec(sites=[], hosts=[{"name": "n", "count": 18, "internet": {"router": "lum-chi"}, "image": "ghosts-pandora"}])
+        many = spec(sites=[{"name": "hq", "attach": {"router": "lum-ash"}, "segments": [{"name": "lan"}]}],
+                    hosts=[{"name": "n", "count": 18, "internet": {"router": "lum-chi"}, "image": "ghosts-pandora"}])
         alloc, _ = resolve(many)
         self.assertFinding(spec(), "NO_STATIC_ADDRESSES", taken=plan.Taken.from_instances([instance(alloc)]))
 

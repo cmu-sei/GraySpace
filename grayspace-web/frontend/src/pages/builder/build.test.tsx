@@ -137,6 +137,16 @@ describe('the enclave editor', () => {
     expect(segments().some((g) => g.name === 'dmz')).toBe(false);
   });
 
+  it('keeps the last site: an enclave has at least one', () => {
+    const changes: EnclaveSpec[] = [];
+    render(<Harness onChange={(s) => changes.push(s)} />);
+    while (screen.getAllByLabelText('Site name').length > 1)
+      fireEvent.click(screen.getAllByTitle('Remove the site')[0]);
+    expect(screen.queryByTitle('Remove the site')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '＋ Site' }));
+    expect(screen.getAllByTitle('Remove the site')).toHaveLength(2);
+  });
+
   it("refuses YAML that doesn't parse or renames the enclave", () => {
     const changes: EnclaveSpec[] = [];
     render(<Harness onChange={(s) => changes.push(s)} />);

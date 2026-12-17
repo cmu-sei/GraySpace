@@ -290,6 +290,12 @@ class Resolver:
         if pool.overlaps(mgmt):
             self.warning("CIDR_OVERLAPS_MGMT", "", f"The enclave address pool {pool} overlaps the management subnet {mgmt}; those /24s are skipped")
 
+        # An enclave is built around a site: the instance's vnets are its sites' segments, and the
+        # Terraform module can't apply an instance without any (terraform/slice/main.tf's SDN
+        # applier is replaced when the vnets change, which Terraform refuses for none)
+        if not spec.sites:
+            self.error("NO_SITE", "sites", "An enclave needs at least one site; internet hosts are added beside a site, not instead of one")
+
         # Names: sites, segments, hosts
         seen_hostnames: Dict[str, str] = {}
         site_names: Dict[str, int] = {}

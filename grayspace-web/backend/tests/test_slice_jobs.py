@@ -510,6 +510,7 @@ class Jobs(unittest.TestCase):
         # Take every static address on com-chi so the readers site can't attach
         alloc, _ = plan.resolve(SliceSpec.model_validate({
             "apiVersion": "grayspace/v1", "kind": "Slice", "slug": "hog", "prefix": "hog",
+            "sites": [{"name": "hq", "attach": {"router": "lum-ash"}, "segments": [{"name": "lan"}]}],
             "hosts": [{"name": "h", "count": 18, "internet": {"router": "com-chi"}, "image": "ghosts-pandora"}]}),
             service.context(), stages.catalog.images(), stages.catalog.roles(), plan.Taken())
         store.claim_instance(InstanceRecord(id="hog", slice=SliceRef(slug="hog", version="sha256:" + "1" * 64), state="ready",

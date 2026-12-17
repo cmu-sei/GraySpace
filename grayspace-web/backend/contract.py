@@ -188,6 +188,9 @@ member of a Player team that sees a desktop may open it (its websocket, `/ws/des
 deployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is
 theirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and
 `GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).
+Since 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it
+can't be created or rolled out. Internet hosts go beside a site, not instead of one. An enclave saved without a site is
+still stored, and gets the finding when it is validated.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -220,7 +223,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.36.0",
+        version="1.37.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

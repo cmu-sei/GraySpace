@@ -216,7 +216,10 @@ class SliceSpec(SpecModel):
     prefix: str = Field(..., pattern=PREFIX, description="Hostname prefix, unique among instances")
     description: str = ""
     owner: Optional[str] = Field(None, description="Who manages the slice, e.g. ghosts. Informational")
-    sites: List[Site] = Field(default_factory=list)
+    sites: List[Site] = Field(
+        default_factory=list,
+        description="At least one: validation refuses an enclave without a site (NO_SITE, contract 1.37). Internet hosts go beside it",
+    )
     hosts: List[Host] = Field(default_factory=list)
     dns: Dns = Field(default_factory=Dns)
     tls: List[Tls] = Field(default_factory=list)
