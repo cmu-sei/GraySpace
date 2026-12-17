@@ -167,7 +167,7 @@ const Yaml: React.FC<{ spec: EnclaveSpec; readOnly: boolean; onChange: (s: Encla
       const parsed = parse(next);
       if (!parsed || typeof parsed !== 'object') throw new Error('The spec is a mapping (apiVersion, kind, slug, …)');
       if (parsed.slug !== spec.slug) throw new Error(`slug is ${spec.slug}; save a copy under another name with New enclave`);
-      if (spec.sites?.length && !parsed.sites?.length) throw new Error('An enclave has at least one site');
+      if (spec.sites?.length && !(Array.isArray(parsed.sites) && parsed.sites.length)) throw new Error('An enclave has at least one site');
       setProblem(null);
       onChange(parsed as EnclaveSpec);
     } catch (err) {

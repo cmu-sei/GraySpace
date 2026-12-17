@@ -154,7 +154,7 @@ describe('the enclave editor', () => {
     const original = yaml.value;
     const withoutSites = original.replace(/^sites:\n(?:[ -].*\n)*/m, '');
     expect(withoutSites).not.toContain('sites:');
-    for (const text of [withoutSites, `${withoutSites}sites: []\n`]) {
+    for (const text of [withoutSites, `${withoutSites}sites: []\n`, `${withoutSites}sites: temporary\n`]) {
       fireEvent.change(yaml, { target: { value: text } });
       expect(screen.getByText('An enclave has at least one site')).toBeInTheDocument();
     }

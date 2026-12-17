@@ -180,6 +180,18 @@ class OnALiveBase(Simulated):
         self.assertEqual([i.action for i in found.instances], ["replace"])
         self.assertIn("Enclave 'meridian-bank' has no site (NO_SITE)", found.problems)  # POST /deploy refuses a plan with problems
 
+    def test_keeping_a_siteless_instance_is_no_problem(self):
+        # Simulation could build one before 1.37: a draft that keeps it may still change the rest
+        siteless = SliceSpec.model_validate({**BANK.model_dump(mode="json", exclude_defaults=True), "sites": [], "hosts": [], "tls": [], "dns": {}})
+        version, _ = store.put_slice(siteless)
+        now = store.now()
+        store.claim_instance(InstanceRecord(id="old", slice=SliceRef(slug="meridian-bank", version=version), state="ready", created=now, updated=now))
+        rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb", version=BANK.version()),
+                                                DraftEnclave(slug="meridian-bank", prefix="old", version=version)]))
+        found = rollout.plan()
+        self.assertEqual({i.id: i.action for i in found.instances}, {"mb": "keep", "old": "keep"})
+        self.assertEqual(found.problems, [])
+
     def test_a_prefix_made_outside_the_draft_is_a_problem(self):
         now = store.now()
         store.claim_instance(InstanceRecord(id="gh", slice=SliceRef(slug="meridian-bank", version="v"), state="ready", created=now, updated=now))
