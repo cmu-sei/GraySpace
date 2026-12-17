@@ -262,6 +262,15 @@ class Routes(Simulated):
         with patch("routers.jobs.runner", MagicMock(running=True)):
             self.assertEqual(self.client.post(f"/api/v1/jobs/{job.id}/retry", headers=AUTH).status_code, 202)
 
+    def test_a_siteless_enclave_isnt_deployed(self):
+        siteless = SliceSpec.model_validate({**BANK.model_dump(mode="json", exclude_defaults=True), "sites": [], "hosts": [], "tls": [], "dns": {}})
+        store.put_slice(siteless)
+        rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb")]))
+        r = self.client.post("/api/v1/deploy", headers=AUTH)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Enclave 'meridian-bank' has no site (NO_SITE)", r.json()["detail"]["problems"])
+        self.submitted.assert_not_called()
+
     def test_nothing_to_change(self):
         rollout.put_draft(DraftUpdate())
         r = self.client.post("/api/v1/deploy", headers=AUTH)
