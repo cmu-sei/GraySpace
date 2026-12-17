@@ -173,6 +173,9 @@ def plan(draft: Optional[Draft] = None) -> DeployPlan:
         else:
             problems.append(f"Instance '{inst.id}' ({inst.slice.slug}) was made outside the draft; give the draft's {e.slug} another prefix")
             action = "keep"
+        if stored is not None and not stored[1].sites and action in ("create", "replace"):
+            # Known from the spec alone: refused here, before a destroy stage takes down the instance it replaces
+            problems.append(f"Enclave '{e.slug}' has no site (NO_SITE)")
         instances.append(PlannedInstance(id=e.prefix, slug=e.slug, version=version, action=action, state=inst.state if inst else None))
     wanted = {e.prefix for e in draft.enclaves}
     for inst in live.values():

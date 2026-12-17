@@ -510,6 +510,7 @@ class Jobs(unittest.TestCase):
         # Take every static address on com-chi so the readers site can't attach
         alloc, _ = plan.resolve(SliceSpec.model_validate({
             "apiVersion": "grayspace/v1", "kind": "Slice", "slug": "hog", "prefix": "hog",
+            "sites": [{"name": "hq", "attach": {"router": "lum-ash"}, "segments": [{"name": "lan"}]}],
             "hosts": [{"name": "h", "count": 18, "internet": {"router": "com-chi"}, "image": "ghosts-pandora"}]}),
             service.context(), stages.catalog.images(), stages.catalog.roles(), plan.Taken())
         store.claim_instance(InstanceRecord(id="hog", slice=SliceRef(slug="hog", version="sha256:" + "1" * 64), state="ready",
@@ -518,6 +519,18 @@ class Jobs(unittest.TestCase):
         failed = self.run_job(job)
         self.assertEqual((failed.state, failed.stage), ("failed", "validate"))
         self.assertIn("NO_STATIC_ADDRESSES", failed.error)
+        self.assertEqual(self.checkout.calls("terraform"), [])
+
+    def test_an_enclave_without_a_site_fails_before_terraform(self):
+        def siteless(raw):
+            raw["sites"] = []
+            raw["hosts"] = [h for h in raw["hosts"] if "internet" in h]
+            raw.pop("tls", None)
+            raw.pop("dns", None)
+        iid, job = self.create("information-environment", edit=siteless)
+        failed = self.run_job(job)
+        self.assertEqual((failed.state, failed.stage), ("failed", "validate"))
+        self.assertIn("NO_SITE", failed.error)
         self.assertEqual(self.checkout.calls("terraform"), [])
 
     def test_cancel_at_the_next_stage_boundary(self):

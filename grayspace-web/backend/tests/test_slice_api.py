@@ -110,6 +110,17 @@ class Slices(Api):
         self.assertTrue(body["version"].startswith("sha256:"))
         self.assertEqual(self.client.get("/api/v1/slices/meridian-bank").status_code, 404)
 
+    def test_an_enclave_without_a_site_is_stored_and_refused(self):
+        # Specs saved before contract 1.37 may have no site: they still load, and validation refuses them
+        siteless = {**MINIMAL, "sites": [], "hosts": [{"name": "news", "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}]}
+        put = self.client.put("/api/v1/enclaves/test-bank", json=siteless)
+        self.assertEqual(put.status_code, 200, put.text)
+        self.assertIn("NO_SITE", [f["code"] for f in put.json()["findings"]])
+        self.assertEqual(self.client.get("/api/v1/enclaves/test-bank").json()["spec"]["sites"], [])
+        check = self.client.post("/api/v1/enclaves/test-bank/validate", json=siteless).json()
+        self.assertFalse(check["valid"])
+        self.assertIn({"code": "NO_SITE", "path": "sites"}, [{"code": f["code"], "path": f["path"]} for f in check["findings"]])
+
     def test_validate_as_the_drafts_own_instance(self):
         """The builder checks a draft's enclave as its instance: the one already built from it holds nothing it needs."""
         Actions.ready(self)  # mb, built from meridian-bank, with its domain

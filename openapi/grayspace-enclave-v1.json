@@ -542,6 +542,7 @@
       "title": "Owner"
     },
     "sites": {
+      "description": "At least one: validation refuses an enclave without a site (NO_SITE, contract 1.37). Internet hosts go beside it",
       "items": {
         "$ref": "#/$defs/Site"
       },

@@ -172,6 +172,26 @@ class OnALiveBase(Simulated):
         self.assertEqual((store.get_instance("mb").state, store.get_instance("gh").state), ("destroyed", "ready"))
         self.assertEqual(rollout.managed(), set())
 
+    def test_replacing_an_enclave_with_a_siteless_one_is_a_problem(self):
+        siteless = SliceSpec.model_validate({**BANK.model_dump(mode="json", exclude_defaults=True), "sites": [], "hosts": [], "tls": [], "dns": {}})
+        version, _ = store.put_slice(siteless)
+        rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb", version=version)]))
+        found = rollout.plan()
+        self.assertEqual([i.action for i in found.instances], ["replace"])
+        self.assertIn("Enclave 'meridian-bank' has no site (NO_SITE)", found.problems)  # POST /deploy refuses a plan with problems
+
+    def test_keeping_a_siteless_instance_is_no_problem(self):
+        # Simulation could build one before 1.37: a draft that keeps it may still change the rest
+        siteless = SliceSpec.model_validate({**BANK.model_dump(mode="json", exclude_defaults=True), "sites": [], "hosts": [], "tls": [], "dns": {}})
+        version, _ = store.put_slice(siteless)
+        now = store.now()
+        store.claim_instance(InstanceRecord(id="old", slice=SliceRef(slug="meridian-bank", version=version), state="ready", created=now, updated=now))
+        rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb", version=BANK.version()),
+                                                DraftEnclave(slug="meridian-bank", prefix="old", version=version)]))
+        found = rollout.plan()
+        self.assertEqual({i.id: i.action for i in found.instances}, {"mb": "keep", "old": "keep"})
+        self.assertEqual(found.problems, [])
+
     def test_a_prefix_made_outside_the_draft_is_a_problem(self):
         now = store.now()
         store.claim_instance(InstanceRecord(id="gh", slice=SliceRef(slug="meridian-bank", version="v"), state="ready", created=now, updated=now))
@@ -241,6 +261,15 @@ class Routes(Simulated):
         rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb")]))
         with patch("routers.jobs.runner", MagicMock(running=True)):
             self.assertEqual(self.client.post(f"/api/v1/jobs/{job.id}/retry", headers=AUTH).status_code, 202)
+
+    def test_a_siteless_enclave_isnt_deployed(self):
+        siteless = SliceSpec.model_validate({**BANK.model_dump(mode="json", exclude_defaults=True), "sites": [], "hosts": [], "tls": [], "dns": {}})
+        store.put_slice(siteless)
+        rollout.put_draft(DraftUpdate(enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb")]))
+        r = self.client.post("/api/v1/deploy", headers=AUTH)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Enclave 'meridian-bank' has no site (NO_SITE)", r.json()["detail"]["problems"])
+        self.submitted.assert_not_called()
 
     def test_nothing_to_change(self):
         rollout.put_draft(DraftUpdate())

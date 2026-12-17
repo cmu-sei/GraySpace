@@ -60,7 +60,7 @@ const Form: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: b
           <input id="enc-description" disabled={disabled} value={spec.description || ''} onChange={(e) => onChange({ ...spec, description: e.target.value })} />
         </div>
       </div>
-      <div className="gs-muted" style={{ margin: '8px 0 4px' }}>Sites: an edge router connected to the core, and the networks behind it</div>
+      <div className="gs-muted" style={{ margin: '8px 0 4px' }}>Sites: an edge router connected to the core, and the networks behind it. An enclave has at least one</div>
       <table className="gs-table gs-form-table">
         <thead><tr><th>Site</th><th>ISP</th><th>Location</th><th>Routed <Tip text="Public addresses, peered with the ISP over BGP. Unticked: private addresses behind NAT." /></th><th>Segments <Tip text="The networks behind the edge router. A new one is a name, or name=CIDR." /></th><th /></tr></thead>
         <tbody>
@@ -90,7 +90,7 @@ const Form: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: b
                 ) : <td colSpan={2} className="gs-muted">{(site.attach as unknown[]).length} attachments (YAML)</td>}
                 <td><input type="checkbox" aria-label="Routed" disabled={disabled} checked={Boolean(site.routed)} onChange={(e) => setSite(i, { ...site, routed: e.target.checked || undefined })} /></td>
                 <td><Segments segments={site.segments} disabled={disabled} onChange={(next) => setSite(i, { ...site, segments: next })} /></td>
-                <td>{!disabled && <button className="gs-x" title="Remove the site" onClick={() => onChange({ ...spec, sites: sites.filter((_, j) => j !== i) })}>×</button>}</td>
+                <td>{!disabled && sites.length > 1 && <button className="gs-x" title="Remove the site" onClick={() => onChange({ ...spec, sites: sites.filter((_, j) => j !== i) })}>×</button>}</td>
               </tr>
             );
           })}
@@ -167,6 +167,7 @@ const Yaml: React.FC<{ spec: EnclaveSpec; readOnly: boolean; onChange: (s: Encla
       const parsed = parse(next);
       if (!parsed || typeof parsed !== 'object') throw new Error('The spec is a mapping (apiVersion, kind, slug, …)');
       if (parsed.slug !== spec.slug) throw new Error(`slug is ${spec.slug}; save a copy under another name with New enclave`);
+      if (spec.sites?.length && !(Array.isArray(parsed.sites) && parsed.sites.length)) throw new Error('An enclave has at least one site');
       setProblem(null);
       onChange(parsed as EnclaveSpec);
     } catch (err) {
