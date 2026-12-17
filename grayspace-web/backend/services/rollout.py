@@ -163,6 +163,9 @@ def plan(draft: Optional[Draft] = None) -> DeployPlan:
         version = stored[0] if stored else e.version
         if stored is None:
             problems.append(f"No enclave '{e.slug}'" + (f" version {e.version}" if e.version else ""))
+        elif not stored[1].sites:
+            # Known from the spec alone: refused here, before a destroy stage takes down the instance it replaces
+            problems.append(f"Enclave '{e.slug}' has no site (NO_SITE)")
         inst = live.get(e.prefix)
         if inst is None:
             action = "create"

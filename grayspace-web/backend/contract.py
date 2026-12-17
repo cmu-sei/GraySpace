@@ -189,7 +189,8 @@ deployment's member, when they sign in through Keycloak in the realm Player uses
 theirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and
 `GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).
 Since 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it
-can't be created or rolled out. Internet hosts go beside a site, not instead of one. An enclave saved without a site is
+can't be created, and a draft with one has a problem in `GET /api/v1/deploy/plan`, so the rollout
+that would replace an instance with it isn't started. Internet hosts go beside a site, not instead of one. An enclave saved without a site is
 still stored, and gets the finding when it is validated.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
