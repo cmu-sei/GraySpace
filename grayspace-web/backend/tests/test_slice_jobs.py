@@ -521,6 +521,18 @@ class Jobs(unittest.TestCase):
         self.assertIn("NO_STATIC_ADDRESSES", failed.error)
         self.assertEqual(self.checkout.calls("terraform"), [])
 
+    def test_an_enclave_without_a_site_fails_before_terraform(self):
+        def siteless(raw):
+            raw["sites"] = []
+            raw["hosts"] = [h for h in raw["hosts"] if "internet" in h]
+            raw.pop("tls", None)
+            raw.pop("dns", None)
+        iid, job = self.create("information-environment", edit=siteless)
+        failed = self.run_job(job)
+        self.assertEqual((failed.state, failed.stage), ("failed", "validate"))
+        self.assertIn("NO_SITE", failed.error)
+        self.assertEqual(self.checkout.calls("terraform"), [])
+
     def test_cancel_at_the_next_stage_boundary(self):
         iid, job = self.create("meridian-bank")
         original = stages.CREATE["allocate"]
