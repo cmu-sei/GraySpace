@@ -146,6 +146,21 @@ describe('the enclave editor', () => {
     expect(screen.queryByTitle('Remove the site')).toBeNull();
   });
 
+  it('refuses YAML that removes the last site', () => {
+    const changes: EnclaveSpec[] = [];
+    render(<Harness onChange={(s) => changes.push(s)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+    const yaml = screen.getByLabelText('YAML') as HTMLTextAreaElement;
+    const original = yaml.value;
+    const withoutSites = original.replace(/^sites:\n(?:[ -].*\n)*/m, '');
+    expect(withoutSites).not.toContain('sites:');
+    for (const text of [withoutSites, `${withoutSites}sites: []\n`]) {
+      fireEvent.change(yaml, { target: { value: text } });
+      expect(screen.getByText('An enclave has at least one site')).toBeInTheDocument();
+    }
+    expect(changes).toHaveLength(0);
+  });
+
   it("refuses YAML that doesn't parse or renames the enclave", () => {
     const changes: EnclaveSpec[] = [];
     render(<Harness onChange={(s) => changes.push(s)} />);
