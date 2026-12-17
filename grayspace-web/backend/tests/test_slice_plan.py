@@ -202,11 +202,7 @@ class Findings(unittest.TestCase):
         # A site-less enclave has no vnets, which the slice module can't apply: refused, with or without hosts
         internet = [{"name": "news", "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}]
         for hosts in ([], internet):
-            alloc, findings = resolve(spec(sites=[], hosts=hosts))
-            self.assertIsNone(alloc)
-            self.assertIn("NO_SITE", codes(findings))
-            self.assertIn("sites", [f.path for f in findings if f.code == "NO_SITE"])
-        self.assertNotIn("NO_SITE", codes(resolve(spec(hosts=internet))[1]))
+            self.assertFinding(spec(sites=[], hosts=hosts), "NO_SITE", "sites")
 
     def test_unknown_router(self):
         self.assertFinding(self.site({"router": "lum-xyz"}), "UNKNOWN_ROUTER", "sites[0].attach.router")

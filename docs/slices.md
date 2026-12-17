@@ -155,7 +155,7 @@ warning doesn't.
 | Code | When |
 |---|---|
 | `INVALID_SPEC` | The spec doesn't parse (with the field path), or a field is ignored (warning) |
-| `NO_SITE` | The enclave has no site (contract 1.37). Every enclave has at least one; internet hosts go beside it |
+| `NO_SITE` | The enclave has no sites (contract 1.37) |
 | `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice |
 | `UNKNOWN_ROUTER` | No such router, ISP or location in the deployed core, or the router isn't at the ISP/location given |
 | `NO_CUSTOMER_NET` | The router (or every router matching) has no customer network |

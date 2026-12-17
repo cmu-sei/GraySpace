@@ -138,13 +138,12 @@ describe('the enclave editor', () => {
   });
 
   it('keeps the last site: an enclave has at least one', () => {
-    const changes: EnclaveSpec[] = [];
-    render(<Harness onChange={(s) => changes.push(s)} />);
-    while (screen.getAllByLabelText('Site name').length > 1)
-      fireEvent.click(screen.getAllByTitle('Remove the site')[0]);
+    render(<Harness onChange={() => undefined} />);
     expect(screen.queryByTitle('Remove the site')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '＋ Site' }));
-    expect(screen.getAllByTitle('Remove the site')).toHaveLength(2);
+    fireEvent.click(screen.getAllByTitle('Remove the site')[0]);
+    expect(screen.getAllByLabelText('Site name')).toHaveLength(1);
+    expect(screen.queryByTitle('Remove the site')).toBeNull();
   });
 
   it("refuses YAML that doesn't parse or renames the enclave", () => {
