@@ -293,6 +293,46 @@ class RoleFacts(unittest.TestCase):
                 self.assertEqual(path.relative_to(ROOT / "ansible" / "roles").as_posix(), "grayspace-host/tasks/facts.yml")
 
 
+class LoginUser(unittest.TestCase):
+    """grayspace-host's login.yml: the account's password stays out of logs, facts and command lines."""
+
+    def tasks(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed")
+
+        def flat(tasks):
+            for task in tasks:
+                yield task
+                yield from flat(task.get("block", []))
+        return list(flat(yaml.safe_load((ROOT / "ansible" / "roles" / "grayspace-host" / "tasks" / "login.yml").read_text())))
+
+    def test_the_password_is_set_over_stdin_and_never_logged(self):
+        secret = [t for t in self.tasks() if "password" in json.dumps({k: v for k, v in t.items() if k != "name"})]
+        self.assertEqual([t["name"] for t in secret], ["Set the login user's password"])
+        task = secret[0]
+        self.assertIs(task["no_log"], True)
+        command = task["ansible.builtin.command"]
+        self.assertEqual(command["cmd"], "chpasswd")
+        self.assertIn("gs_login_password", command["stdin"])
+        # The spec's, else the deployment's from the job's environment: in no file written for Ansible
+        self.assertIn("gs.login.password | default(lookup('ansible.builtin.env', 'TF_VAR_router_password'), true)",
+                      task["vars"]["gs_login_password"])
+        self.assertFalse([t for t in self.tasks() if "ansible.builtin.set_fact" in t])
+
+    def test_sudo_is_only_for_a_login_that_asks(self):
+        tasks = {t["name"]: t for t in self.tasks()}
+        self.assertEqual(tasks["Give the login user sudo"]["when"], "gs.login.sudo | default(false) | bool")
+        grant = next(t for t in tasks["Give the login user sudo"]["block"] if "copy" in str(list(t)))
+        self.assertEqual(grant["ansible.builtin.copy"]["dest"], tasks["Keep sudo from a login user without it"]["ansible.builtin.file"]["path"])
+        self.assertEqual(tasks["Keep sudo from a login user without it"]["ansible.builtin.file"]["state"], "absent")
+
+    def test_prepare_makes_the_login_user_before_the_desktop(self):
+        prepare = (ROOT / "ansible" / "roles" / "grayspace-host" / "tasks" / "prepare.yml").read_text()
+        self.assertLess(prepare.index("include_tasks: login.yml"), prepare.index("include_tasks: desktop.yml"))
+
+
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible is not installed")
 class Playbooks(unittest.TestCase):
     def test_syntax(self):

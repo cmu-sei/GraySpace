@@ -155,10 +155,13 @@ export interface DeployPlan {
 export interface Attach { isp?: string; location?: string; router?: string }
 export interface Segment { name: string; cidr?: string }
 export interface Site { name: string; attach: Attach | Attach[]; routed?: boolean; segments: Segment[]; crucible?: boolean; [k: string]: unknown }
+/** A host's login user (contract 1.46): without a password, the deployment's router password. */
+export interface Login { user: string; password?: string; ssh_keys?: string[]; sudo?: boolean }
 export interface Host {
   name: string; count?: number; segment?: string; internet?: Attach; image: string; roles?: string[]; crucible?: boolean;
   /** The host's own values for its roles' variables, over the enclave's (contract 1.45) */
   role_vars?: Record<string, Record<string, unknown>>;
+  login?: Login;
   [k: string]: unknown;
 }
 export interface DnsDomain { domain: string; hosting_server: string }

@@ -21,6 +21,7 @@ from models.capabilities import Image
 from models.slices import SliceSpec
 from services.slices import base, catalog, plan, render
 from tests import REPO
+from tests.test_slice_plan import public_key
 
 GOLDEN = REPO / "tests" / "golden" / "slices"
 TFVARS = json.loads((REPO / "tests" / "golden" / "tfvars-full.json").read_text())
@@ -51,9 +52,9 @@ def rendered(example):
         f"{example}.vars.json": render.dumps(render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains],
                                                                   f"/data/instances/{alloc.prefix}/ca-bundle.pem", certs, neighbors,
                                                                   host_role_vars=render.host_role_vars(spec),
+                                                                  logins=render.host_logins(spec),
                                                                   deployment=ENV.environment_id, enclave=spec.slug,
                                                                   names=render.dns_names(spec))),
-
         f"{example}.ini": render.inventory(alloc, mgmt, "/repo/.ssh/terraform_key"),
     }
 
@@ -271,6 +272,61 @@ class HostRoleVars(unittest.TestCase):
         for hostname in copies:
             self.assertEqual(hosts[hostname]["role_vars"], {role: {**spec.role_vars.get(role, {}), "x": 1}})
         self.assertEqual(sorted(h for h, v in hosts.items() if "role_vars" in v), sorted(copies))
+
+
+class Logins(unittest.TestCase):
+    """A host's login user (the spec's login) for grayspace-host's login.yml, and who the console opens as."""
+
+    KEY = public_key()
+
+    def spec(self, login):
+        raw = yaml.safe_load((REPO / "examples" / "slices" / "meridian-bank.yaml").read_text())
+        counted = next(h for h in raw["hosts"] if h.get("count"))
+        counted["login"] = login
+        spec = SliceSpec.model_validate(raw)
+        alloc, findings = plan.resolve(spec, CTX, IMAGES, catalog.roles(), plan.Taken())
+        assert alloc is not None, findings
+        return spec, alloc, counted["name"]
+
+    def test_the_router_password_is_never_rendered(self):
+        """Without a password of its own the account takes the deployment's, which login.yml reads
+        from the job's environment: the vars say only that there is none."""
+        spec, alloc, name = self.spec({"user": "teller", "ssh_keys": [self.KEY]})
+        hosts = render.ansible_vars(alloc, spec.role_vars, [], None, {}, logins=render.host_logins(spec))["slice_hosts"]
+        copies = [h.hostname for h in alloc.hosts if h.spec_name == name]
+        self.assertGreater(len(copies), 1)
+        for hostname in copies:
+            self.assertEqual(hosts[hostname]["login"], {"user": "teller", "sudo": False, "ssh_keys": [self.KEY]})
+        self.assertEqual(sorted(h for h, v in hosts.items() if "login" in v), sorted(copies))
+
+    def test_an_explicit_password_and_sudo(self):
+        spec, alloc, name = self.spec({"user": "teller", "password": "{{ lookup('pipe', 'id') }}", "sudo": True})
+        variables = render.ansible_vars(alloc, spec.role_vars, [], None, {}, logins=render.host_logins(spec))
+        login = next(v["login"] for v in variables["slice_hosts"].values() if "login" in v)
+        self.assertEqual(login, {"user": "teller", "sudo": True, "ssh_keys": [], "password": "{{ lookup('pipe', 'id') }}"})
+        # Text to Ansible, like every spec value
+        self.assertIn("!unsafe 'password': !unsafe '{{ lookup(''pipe'', ''id'') }}'", render.ansible_vars_yaml(variables))
+
+    def test_hosts_without_a_login_render_as_before(self):
+        spec, alloc = allocate("meridian-bank")
+        self.assertEqual(render.host_logins(spec), {})
+        self.assertFalse([h for h, v in render.ansible_vars(alloc, spec.role_vars, [], None, {})["slice_hosts"].items() if "login" in v])
+
+    def test_console_user(self):
+        """The login user when the host has one; else what the console used: a VM's own account, and
+        the configured one (None) for a container. Ansible's access doesn't follow it."""
+        spec, alloc = allocate("mixed-distros")
+        by_name = {h.name: h for h in alloc.hosts}
+        self.assertEqual(render.console_user(by_name["dc"]), "grayspace")
+        self.assertIsNone(render.console_user(by_name["files"]))
+        with_login = by_name["files"].model_copy(update={"login": "analyst"})
+        vm_login = by_name["dc"].model_copy(update={"login": "analyst"})
+        self.assertEqual((render.console_user(with_login), render.console_user(vm_login)), ("analyst", "analyst"))
+        self.assertEqual((render.login_user(with_login), render.login_user(vm_login)), ("root", "grayspace"))
+        text = render.inventory(alloc.model_copy(update={"hosts": [with_login, vm_login]}), {"md-files": "10.0.9.1", "md-dc": "10.0.9.2"}, "/k")
+        self.assertIn("md-files ansible_host=10.0.9.1 ansible_user=root", text)
+        self.assertIn("md-dc ansible_host=10.0.9.2 ansible_user=grayspace ansible_become=true", text)
+        self.assertNotIn("analyst", text)
 
 
 class UnsafeVars(unittest.TestCase):

@@ -570,8 +570,13 @@ async def stage_configure(ctx: JobContext, record: InstanceRecord):
     spec = spec_of(record)
     bundle = await write_ca_bundle(ctx, record)
     certs = {c.host: {"cert": c.cert_file, "key": c.key_file} for c in record.certificates}
+    logins = render.host_logins(spec)
+    if any("password" not in login for login in logins.values()) and not environment.job_env().get("TF_VAR_router_password"):
+        # login.yml reads it from the environment; said here rather than by a task that can't log
+        raise StageError("A host's login user has no password of its own, and the deployment has no router password to give it: "
+                         "set the router password (the Core step's options), or login.password in the spec")
     variables = render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains], bundle, certs, neighbors_of(record),
-                                    desktop.passwords(record.id, alloc, catalog.images()), render.host_role_vars(spec),
+                                    desktop.passwords(record.id, alloc, catalog.images()), render.host_role_vars(spec), logins,
                                     deployment=settings.environment_id, enclave=record.slice.slug, names=render.dns_names(spec))
     variables["slice_mgmt_gateway"] = settings.slice_mgmt_gateway or ""
     variables["slice_mgmt_resolver"] = settings.slice_mgmt_resolver or ""
@@ -779,6 +784,21 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{router} -> {h.hostname} {h.public_ip}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
         if not ok:
             problems.append(f"{h.hostname} ({h.public_ip}) doesn't answer from {router}")
+
+    # Each login user (the spec's login) logs in with the core's key, as the web console will
+    for h in alloc.hosts:
+        if not (h.login and h.managed):
+            continue
+        if h.hostname not in ips:
+            problems.append(f"No management address for {h.hostname}, to log in as {h.login}")
+            continue
+        async def logs_in(ip=ips[h.hostname], user=render.console_user(h)):
+            code, out = await ssh(ip, "id -un", username=user)
+            return code == 0 and out.strip().splitlines()[-1:] == [user], out
+        ok, detail = await _retrying(logs_in)
+        ctx.log(f"{h.hostname} login as {h.login}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
+        if not ok:
+            problems.append(f"{h.login} can't log in to {h.hostname}")
 
     for hostname in desktop.desktop_hosts(alloc, catalog.images()):
         if hostname not in ips:

@@ -46,7 +46,7 @@ The examples in `examples/slices/`:
 | `routed-campus.yaml` | A routed site with a public /24, dual-homed to Lumen and Arelion over eBGP |
 | `windows-office.yaml` | A mail server, a Samba AD domain controller and file server, and a Windows GHOSTS client (needs a local Windows image) |
 | `residential-customer.yaml` | A household behind a home router on Comcast, with a desktop in the browser (`grayspace-desktop`) |
-| `kali-workstation.yaml` | A red team's Kali desktop behind a home router on MTS (`grayspace-kali-desktop`) |
+| `kali-workstation.yaml` | A red team's Kali desktop behind a home router on MTS (`grayspace-kali-desktop`), with a login user of its own |
 | `mixed-distros.yaml` | An office on Debian 13 and Rocky Linux 10: a domain controller VM with the site's DNS, file, mail and web containers, an intranet web server VM (SELinux enforcing) and an archive share |
 
 ## Placement
@@ -114,6 +114,7 @@ hosts:
     crucible: true                                 # in the Player view by default (every copy)
     role_vars:                                     # this host's own values, over the enclave's (every copy)
       ghosts-client: { timeline: … }
+    login: { user: teller, sudo: false }           # an account for the host's users (every copy); see Login users
   - name: news
     internet: { isp: Arelion, location: Ashburn }
     image: ghosts-pandora
@@ -145,6 +146,44 @@ two file servers' shares this way.
 The JSON Schema is `openapi/grayspace-slice-v1.json`. Storing a spec that changes content makes a
 new version (`sha256:…` of its content, defaults left out); instances pin a version.
 
+### Login users
+
+A host's `login` (contract 1.46) is an account for the people who use the host, beside the one
+GraySpace configures it through (`root` on a container, `grayspace` on a VM, which stay as they
+are):
+
+```yaml
+login:
+  user: analyst             # lowercase letters, digits, - and _; at most 32 characters
+  password: …               # optional, 5 to 128 characters; see below
+  ssh_keys: [ssh-ed25519 AAAA… analyst@laptop]   # optional public keys, without options
+  sudo: true                # optional, default false: sudo for everything, without a password
+```
+
+- Configure makes the account (`grayspace-host`'s `login.yml`) with a home and a shell, on Linux
+  hosts of any family. On a Windows host or an OCI image `login` is the error
+  `UNSUPPORTED_FEATURE`: Windows accounts aren't built yet. A counted host gives every copy the
+  same account.
+- **Password.** Without `password` the account takes the deployment's router password, as every
+  other guest account does, and no secret is in the spec: the job passes it to Ansible in its
+  environment, never in a file, and the guest sets it with `chpasswd` over stdin. A `password` in
+  the spec is stored in the spec as written, in clear, and anyone who can read the enclave
+  (`GET /api/v1/enclaves/{slug}`, the builder, an export) reads it: use one only for an account
+  whose password the exercise hands out anyway. The server keeps spec files and the variables it
+  writes for Ansible readable by itself alone (0600).
+- **Keys.** The account accepts the core's SSH key, so the web console (Console on the host)
+  opens as the login user instead of `root` or `grayspace`, and the `ssh_keys` given. The file
+  is written whole at every configure.
+- **sudo** is off unless `sudo: true`, which lets the account run anything as root without a
+  password (as `grayspace` on VMs); configure installs `sudo` where the image lacks it.
+- **Names.** `root`, `grayspace`, `administrator`, `user` (the desktop images' session account)
+  and the usual system accounts (`daemon`, `www-data`, `sshd`, `postfix`, …) are refused when the
+  spec is read (`INVALID_SPEC`); configure fails on any other account the guest already has below
+  UID 1000. A mailbox of the host's `mail` role can't be the login user (`DUPLICATE_NAME`).
+- The check stage logs in as the account with the core's key and fails if it can't.
+- A spec is pinned by its instance, so an account changes with a new instance. A configure that
+  runs again applies the password, keys and sudo as the spec has them; it never removes an account.
+
 ### Defaults and allocation
 
 - Segments without a CIDR get /24s from `SLICE_POOL` (`192.168.0.0/16`), skipping every network the
@@ -168,7 +207,7 @@ warning doesn't.
 |---|---|
 | `INVALID_SPEC` | The spec doesn't parse (with the field path), or a field is ignored (warning) |
 | `NO_SITE` | The enclave has no sites (contract 1.37) |
-| `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice |
+| `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice, or a host's login user is one of its `mail` role's mailboxes |
 | `UNKNOWN_ROUTER` | No such router, ISP or location in the deployed core, or the router isn't at the ISP/location given |
 | `NO_CUSTOMER_NET` | The router (or every router matching) has no customer network |
 | `NO_STATIC_ADDRESSES` | Not enough free static addresses on the router, counting other instances |
@@ -182,7 +221,7 @@ warning doesn't.
 | `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing: every host with the role needs the enclave's value or its own. The path is the enclave's (`role_vars.<role>.<name>`) when no host has one, and the host's (`hosts[n].role_vars.<role>.<name>`) when others set their own. Also `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) and has none of its own |
 | `ENCLAVE_WIDE_ROLE_VAR` | A host's `role_vars` set a variable that is one value for the enclave (`per_host: false`): set it in the enclave's |
 | `UNUSED_ROLE_VARS` | A host's `role_vars` name a role the host doesn't have (warning; they are ignored). A role that doesn't exist is `UNKNOWN_ROLE`, a warning here and in the enclave's `role_vars` |
-| `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, or a certificate for an image that can't serve one |
+| `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, a certificate for an image that can't serve one, or a `login` on a Windows or OCI host |
 | `HOSTNAME_TAKEN`, `PREFIX_TAKEN` | Used by the core or another live instance |
 | `UNKNOWN_TLD`, `UNKNOWN_HOSTING_SERVER`, `UNKNOWN_CA` | Not in the deployed core |
 | `DNS_NAME_TAKEN` | The domain or name belongs to another instance or the overlay |

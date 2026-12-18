@@ -339,6 +339,57 @@ describe('the enclave editor', () => {
     expect(withoutRole(set, 'web').role_vars).toBeUndefined();
   });
 
+  it("sets a host's login user under its row: a name, an optional masked password and sudo", () => {
+    const changes: EnclaveSpec[] = [];
+    render(<Harness onChange={(s) => changes.push(s)} />);
+    const last = () => changes[changes.length - 1].hosts![0];
+    const button = screen.getByRole('button', { name: 'Login user of web01' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    // Nothing set: no login in the spec, and nothing to give a password or sudo to
+    expect(screen.getByLabelText('web01 login password')).toBeDisabled();
+    expect(screen.getByLabelText('web01 login sudo')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'Analyst' } });
+    expect(screen.getByText(/A name of lowercase letters/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'analyst' } });
+    expect(screen.queryByText(/A name of lowercase letters/)).toBeNull();
+    expect(last().login).toEqual({ user: 'analyst' });
+    expect(button).toHaveTextContent('Login: analyst');
+    const password = screen.getByLabelText('web01 login password');
+    expect(password).toHaveAttribute('type', 'password');
+    expect(password).toHaveAttribute('placeholder', 'the router password');
+    fireEvent.change(password, { target: { value: 'hunter22' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show web01 login password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst', password: 'hunter22', sudo: true });
+    // Emptied and unticked, they leave the spec: the account takes the router password
+    fireEvent.change(password, { target: { value: '' } });
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the login user of web01' }));
+    expect('login' in last()).toBe(false);
+    expect(last()).toMatchObject({ name: 'web01', roles: ['web'] });
+  });
+
+  it("keeps a login user's SSH keys, edited in YAML, and offers none for Windows and OCI hosts", () => {
+    const caps = { ...CAPS, images: [...CAPS.images, { name: 'windows-2022', type: 'vm', os_family: 'windows', description: '' },
+      { name: 'ghosts-pandora', type: 'oci', os_family: 'oci', description: '' }] };
+    const spec: EnclaveSpec = { ...BANK, hosts: [
+      { name: 'ws', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', login: { user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'] } },
+      { name: 'win', segment: 'hq-lan', image: 'windows-2022' },
+      { name: 'news', segment: 'hq-lan', image: 'ghosts-pandora' },
+    ] };
+    const changes: EnclaveSpec[] = [];
+    render(<EnclaveEditor spec={spec} caps={caps as never} readOnly={false} onChange={(s) => changes.push(s)} />);
+    expect(screen.queryByRole('button', { name: 'Login user of win' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Login user of news' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Login user of ws' }));
+    expect(screen.getByText('1 SSH key (YAML)')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('ws login sudo'));
+    expect(changes[changes.length - 1].hosts![0].login).toEqual({ user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'], sudo: true });
+  });
+
   it('offers the base ISPs and their locations', () => {
     render(<Harness onChange={() => undefined} />);
     fireEvent.change(screen.getByLabelText('ISP'), { target: { value: 'Comcast' } });

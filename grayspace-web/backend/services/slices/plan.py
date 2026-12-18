@@ -495,6 +495,10 @@ class Resolver:
                     self.error("INCOMPATIBLE_ROLE", rpath,
                                f"Role '{role}' runs on {' or '.join(t.upper() if t == 'vm' else t for t in known.image_types)} images, "
                                f"not {image.name} ({image.type})")
+            if host.login and image is not None and (image.type == "oci" or image.os_family == "windows"):
+                self.error("UNSUPPORTED_FEATURE", f"{path}.login",
+                           "A login user is made on Linux hosts: " + ("OCI hosts are configured only by env" if image.type == "oci"
+                                                                      else "Windows hosts aren't supported yet"))
             size = host.size.model_dump() if host.size else ({"cores": image.cores, "memory": image.memory, "disk": image.disk} if image else EDGE_SIZE)
 
             site_alloc = None
@@ -539,7 +543,7 @@ class Resolver:
                         site=site_alloc.name, segment=segment.name, bridge=segment.vnet, ip=ip, prefixlen=net.prefixlen,
                         gateway=segment.gateway, public_ip=public_ip, router=None, resolver=site_alloc.resolver,
                         roles=list(host.roles), labels=dict(host.labels), env=dict(host.env), managed=image.type != "oci",
-                        crucible=host.crucible, **size))
+                        crucible=host.crucible, login=host.login.user if host.login else None, **size))
                 else:
                     if router is None:
                         # Reserves an address per expanded host; they are taken one by one below.
@@ -556,7 +560,7 @@ class Resolver:
                         site=None, segment=None, bridge=router.customer_bridge, ip=ip, prefixlen=net.prefixlen,
                         gateway=str(next(net.hosts())), public_ip=ip, router=router.hostname,
                         resolver=resolver.ip if resolver else "", roles=list(host.roles), labels=dict(host.labels),
-                        env=dict(host.env), managed=image.type != "oci", crucible=host.crucible, **size))
+                        env=dict(host.env), managed=image.type != "oci", crucible=host.crucible, login=host.login.user if host.login else None, **size))
 
         # A site's domain controller is its other hosts' resolver, so they find the domain (and the
         # internal zone, when the DC has the dns role). The DC keeps the base resolver, which its DNS
@@ -674,6 +678,13 @@ class Resolver:
                     if meta is not None and not meta.per_host:
                         self.error("ENCLAVE_WIDE_ROLE_VAR", f"{path}.{var}",
                                    f"{var} of role '{role_name}' is one value for the enclave: set role_vars.{role_name}.{var}, not a host's")
+        # The mail role makes an account per mailbox, without a shell: not the login user's
+        for k, host in enumerate(spec.hosts):
+            if host.login and "mail" in host.roles:
+                mailboxes = {**spec.role_vars.get("mail", {}), **host.role_vars.get("mail", {})}.get("users") or []
+                if any(isinstance(m, dict) and m.get("name") == host.login.user for m in mailboxes):
+                    self.error("DUPLICATE_NAME", f"hosts[{k}].login.user",
+                               f"'{host.login.user}' is a mailbox of the mail role on {host.name}; the login user needs a name of its own")
         used_roles = {r for h in spec.hosts for r in h.roles}
         for role_name in sorted(used_roles):
             role = self.roles.get(role_name)

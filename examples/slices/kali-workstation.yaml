@@ -2,6 +2,8 @@
 # browser. The desktop (grayspace-kali-desktop, packer/kali-desktop-lxc) has Kali's command line
 # tools (kali-linux-headless: Metasploit, nmap, Hydra, John, sqlmap, Impacket and the rest), Burp
 # Suite, Wireshark, Firefox ESR and a terminal; open it with Desktop on the host in the Enclaves page.
+# The team has an account of its own, redteam, with sudo: the web console opens as it, and without a
+# password in the spec it takes the deployment's router password.
 apiVersion: grayspace/v1
 kind: Slice
 slug: kali-workstation
@@ -16,3 +18,4 @@ hosts:
   - name: kali
     segment: red-lan
     image: grayspace-kali-desktop
+    login: { user: redteam, sudo: true }

@@ -91,6 +91,7 @@ class HostAllocation(BaseModel):
     disk: int
     managed: bool = Field(..., description="Reached by Ansible over a management NIC (not OCI)")
     crucible: bool = Field(False, description="Registered in the core's Player view")
+    login: Optional[str] = Field(None, description="The host's login user (the spec's login.user), which the web console opens as")
 
 
 class StaticAddress(BaseModel):

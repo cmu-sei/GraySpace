@@ -37,6 +37,18 @@ class Slices(unittest.TestCase):
         self.assertIsNone(store.get_slice("test-bank", "sha256:" + "f" * 64))
         self.assertIsNone(store.get_slice("nope"))
 
+    def test_a_stored_spec_is_its_owners_alone(self):
+        """A spec may hold passwords in clear (login.password, role_vars), so only the server reads its file."""
+        spec = SliceSpec.model_validate(MINIMAL)
+        version, _ = store.put_slice(spec)
+        path = store._version_file("test-bank", version)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        # One stored before, world-readable, is closed when it is stored again
+        path.chmod(0o644)
+        store.put_slice(spec)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(store.get_slice("test-bank", version)[1], spec)
+
     def test_names_are_checked(self):
         self.assertIsNone(store.get_slice("../etc"))
         store.put_slice(SliceSpec.model_validate(MINIMAL))
