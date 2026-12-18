@@ -30,7 +30,7 @@ The map draws the **map layer** (`GET /api/v1/map`): the server computes router 
 great-circle links (split at the 180° meridian), ISP colors in the core's ISP order, and link
 colors by state and type, so this map and the GHOSTS map always agree. Slice sites appear as
 diamonds and internet hosts as squares near the routers they attach to, joined by dashed lines;
-click one for its instance, addresses and DNS names.
+hovering one names its instance and state, and clicking it opens the [enclave pane](#enclave-pane).
 
 ### Router markers
 
@@ -45,6 +45,17 @@ Links between routers are drawn as lines on the map, color-coded by relationship
 - **Transit** — Paid transit where one ISP provides route access to another
 
 Click a link line to open the [link traffic panel](#link-traffic-panel).
+
+### Enclave pane
+
+Clicking a site's diamond or an internet host's square selects its enclave instance: all of the
+instance's markers and attachment lines are highlighted, and a pane opens beside the map, in place
+of the router or link panel (one selection at a time; a click on the empty map clears it). The pane
+shows the enclave and its version, the instance's state, each site with its edge router (uplinks
+and the core routers they attach to, its address on each segment, NAT or routed, status and
+**Console**) and its hosts as on the Enclaves page (with **Desktop**, **Console**, **Stop** and
+**Start**), the internet hosts, and the instance's DNS names and certificates. **⚙ Manage** opens
+the instance's Manage panel on the Enclaves page. The pane follows the instance's events.
 
 ### ISP filtering
 

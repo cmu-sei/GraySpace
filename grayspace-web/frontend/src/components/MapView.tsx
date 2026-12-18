@@ -23,6 +23,10 @@ interface MapViewProps {
   onMapClick?: () => void;
   centerOn?: { lat: number; lng: number } | null;
   selectedRouterHostname?: string | null;
+  /** A site's or an internet host's marker was clicked: its instance */
+  onEnclaveSelect?: (instance: string) => void;
+  /** The selected instance: all its markers and attachment lines are highlighted */
+  selectedEnclave?: string | null;
   onOpenConsole?: (hostname: string) => void;
   /** Whether the map is on screen. The workspace keeps it mounted but hidden on other tabs. */
   visible?: boolean;
@@ -73,18 +77,26 @@ const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null }> =
   return null;
 };
 
-const enclaveIcon = (shape: 'site' | 'internet-host', color: string, routed: boolean) =>
-  L.divIcon({
-    className: `enclave-div-icon enclave-${shape}`,
-    html: `<div class="enclave-icon-${shape}${routed ? ' routed' : ''}" style="background-color: ${color};"></div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
-    popupAnchor: [0, -10],
-  });
-
 // One icon per look, so a marker keeps its element while nothing about it changes: a new icon
 // makes Leaflet replace the element, and one replaced under the pointer never gets its mouseout.
-// Hover is CSS (.router-div-icon:hover) for the same reason.
+// Hover is CSS (.router-div-icon:hover, .enclave-div-icon:hover) for the same reason.
+const enclaveIcons = new Map<string, L.DivIcon>();
+const enclaveIcon = (shape: 'site' | 'internet-host', color: string, routed: boolean, selected: boolean): L.DivIcon => {
+  const key = `${shape}|${color}|${routed}|${selected}`;
+  let icon = enclaveIcons.get(key);
+  if (!icon) {
+    icon = L.divIcon({
+      className: `enclave-div-icon enclave-${shape}${selected ? ' selected' : ''}`,
+      html: `<div class="enclave-icon-${shape}${routed ? ' routed' : ''}" style="background-color: ${color};"></div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+      tooltipAnchor: [0, -10],
+    });
+    enclaveIcons.set(key, icon);
+  }
+  return icon;
+};
+
 const routerIcons = new Map<string, L.DivIcon>();
 const routerIcon = (color: string, selected: boolean, notRunning: boolean, attached: number): L.DivIcon => {
   const key = `${color}|${selected}|${notRunning}|${attached}`;
@@ -141,7 +153,7 @@ const MapClickHandler: React.FC<{
   return null;
 };
 
-export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, selectedRouterHostname, onOpenConsole, visible = true, layer }) => {
+export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, visible = true, layer }) => {
   const store = useTopologyStore();
   const mapLayer = layer ?? store.mapLayer;
   const linkStates = layer ? NO_STATES : store.linkStates;
@@ -304,13 +316,14 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       {/* Enclave attachments: dashed lines from sites and internet hosts to their routers */}
       {featuresOfKind(mapLayer, 'attachment').filter(enclaveVisible).flatMap((feature) => {
         const line = unwrapLine(feature.geometry);
+        const selected = Boolean(selectedEnclave) && feature.properties.instance === selectedEnclave;
         return WORLD_OFFSETS.map((offset) => (
           <Polyline
             key={`${feature.id}-${offset}`}
             positions={toLatLngs(line, offset)}
             color="#ff00aa"
-            weight={2}
-            opacity={0.8}
+            weight={selected ? 4 : 2}
+            opacity={selected ? 1 : 0.8}
             dashArray="4 4"
             interactive={false}
           />
@@ -321,29 +334,28 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       {[...featuresOfKind(mapLayer, 'site'), ...featuresOfKind(mapLayer, 'internet-host')].filter(enclaveVisible).flatMap((feature) => {
         const p = feature.properties;
         const isSite = p.kind === 'site';
-        const icon = enclaveIcon(isSite ? 'site' : 'internet-host', p.color || '#ff00aa', Boolean(p.routed));
+        const selected = Boolean(selectedEnclave) && p.instance === selectedEnclave;
+        const icon = enclaveIcon(isSite ? 'site' : 'internet-host', p.color || '#ff00aa', Boolean(p.routed), selected);
         return WORLD_OFFSETS.map((offset) => (
-          <Marker key={`${feature.id}-${offset}`} position={pointLatLng(feature, offset)} icon={icon}>
-            <Popup>
-              <div style={{ minWidth: '200px' }}>
-                <strong style={{ fontSize: '1.05em' }}>{p.instance}/{p.name}</strong>
-                <br />
-                {isSite ? (p.routed ? 'Routed site' : 'NAT site') : 'Internet host'} — instance {p.instance} ({String(p.state ?? '')})
-                <br />
-                {isSite ? (
-                  <>
-                    Edge: {p.edge}
-                    <br />
-                    Attached to: {(p.routers ?? [p.router]).join(', ')} (WAN {p.wan_ip})
-                  </>
-                ) : (
-                  <>
-                    {p.hostname} {p.ip} on {p.router}
-                    {(p.fqdns ?? []).map((name) => (<div key={name} style={{ fontSize: '0.85em', color: 'var(--gs-muted)' }}>{name}</div>))}
-                  </>
-                )}
-              </div>
-            </Popup>
+          <Marker
+            key={`${feature.id}-${offset}`}
+            position={pointLatLng(feature, offset)}
+            icon={icon}
+            zIndexOffset={selected ? 1000 : 0}
+            eventHandlers={{
+              // Selects its instance (the enclave pane has the rest); the map's own click would clear the selection
+              click: () => {
+                if (!p.instance || !onEnclaveSelect) return;
+                clickedFeatureRef.current = true;
+                onEnclaveSelect(p.instance);
+              },
+            }}
+          >
+            <Tooltip direction="top" opacity={1}>
+              <strong>{p.instance}/{p.name}</strong>
+              <br />
+              {isSite ? (p.routed ? 'Routed site' : 'NAT site') : 'Internet host'} · {String(p.state ?? '')}
+            </Tooltip>
           </Marker>
         ));
       })}

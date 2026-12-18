@@ -7,63 +7,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
-import { EdgeRow, STATUS_TONE } from '../../components/EdgeRow';
+import { EdgeRow } from '../../components/EdgeRow';
+import { HostCard, hostGroups } from '../../components/HostCard';
 import { ACTIVE, InstanceState } from '../../components/InstanceState';
 import { Tip } from '../../components/Tip';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
 import { APIError, apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
-import { ActionRequest, InstanceSummary, InstanceView, JobRecord, ManifestHost, ManifestSite } from '../../types/slices';
+import { ActionRequest, InstanceSummary, InstanceView, JobRecord } from '../../types/slices';
 import { ago, kindLabel } from '../jobs/format';
 import { JobDetail, StatePill } from '../jobs/JobDetail';
 
 const enclaveOf = (i: { enclave?: { slug: string; version: string }; slice: { slug: string; version: string } }) => i.enclave ?? i.slice;
 
 type Panel = 'hosts' | 'manage';
-
-/** Hosts under their sites, in the spec's order; hosts on no site (internet hosts) last */
-const hostGroups = (sites: ManifestSite[], hosts: ManifestHost[]) => {
-  const groups: { site: ManifestSite | null; hosts: ManifestHost[] }[] = sites.map((site) => ({ site, hosts: hosts.filter((h) => h.site === site.name) }));
-  const elsewhere = hosts.filter((h) => !sites.some((s) => s.name === h.site));
-  if (elsewhere.length) groups.push({ site: null, hosts: elsewhere });
-  return groups;
-};
-
-const HostCard: React.FC<{
-  host: ManifestHost; multiSegment: boolean; canOperate: boolean; ready: boolean; busy: boolean; desktop: boolean;
-  onDesktop: (hostname: string) => void; onConsole: (hostname: string) => void; onPower: (action: 'host.stop' | 'host.start') => void;
-}> = ({ host: h, multiSegment, canOperate, ready, busy, desktop, onDesktop, onConsole, onPower }) => {
-  const running = h.status === 'running';
-  return (
-    <div className={`dns-card gs-host-card ${STATUS_TONE[h.status] ?? ''}`}>
-      <div className="dns-card-header">
-        <span className="dns-card-hostname">{h.hostname}</span>
-        <span className={`gs-pill ${STATUS_TONE[h.status] ?? ''}`}>{h.status}</span>
-      </div>
-      <div className="dns-card-body">
-        <p><strong>IP:</strong> <span className="gs-mono">{h.ip}</span>{h.public_ip && <> · <span className="gs-mono">{h.public_ip}</span> public</>}</p>
-        {multiSegment && h.segment && <p><strong>Segment:</strong> {h.segment}</p>}
-        <p><strong>Image:</strong> {h.image}</p>
-        {h.mgmt_ip && <p><strong>Management:</strong> <span className="gs-mono">{h.mgmt_ip}</span></p>}
-        {(h.fqdns.length > 0 || h.roles.length > 0) && (
-          <div className="dns-card-zones">
-            {h.roles.map((r) => <span key={r} className="gs-tag">{r}</span>)}
-            {h.fqdns.map((f) => <span key={f} className="zone-tag">{f}</span>)}
-          </div>
-        )}
-      </div>
-      {canOperate && (
-        <div className="gs-host-card-actions">
-          {h.mgmt_ip && running && desktop && <button className="gs-btn sm" onClick={() => onDesktop(h.hostname)}>Desktop</button>}
-          {h.mgmt_ip && running && <button className="gs-btn ghost sm" onClick={() => onConsole(h.hostname)}>Console</button>}
-          <span className="gs-spacer" />
-          {ready && running && <button className="gs-btn ghost sm" disabled={busy} onClick={() => onPower('host.stop')}>Stop</button>}
-          {ready && h.status === 'stopped' && <button className="gs-btn ghost sm" disabled={busy} onClick={() => onPower('host.start')}>Start</button>}
-        </div>
-      )}
-    </div>
-  );
-};
 
 interface Props {
   deployment: Deployment;

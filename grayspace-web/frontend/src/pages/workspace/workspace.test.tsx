@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { Section } from '../../shell/sections';
@@ -8,8 +8,22 @@ import { useTopologyStore } from '../../stores/topologyStore';
 import { deployment, fakeServer, SilentWebSocket } from '../../testing';
 import { Workspace } from './Workspace';
 
-// Leaflet doesn't load in jest
-jest.mock('../../components/MapView', () => ({ MapView: () => <div>map</div> }));
+// Leaflet doesn't load in jest: the map's markers as buttons, and what it is told is selected
+jest.mock('../../components/MapView', () => ({
+  MapView: ({ onRouterSelect, onLinkSelect, onEnclaveSelect, onMapClick, selectedEnclave, selectedRouterHostname }: {
+    onRouterSelect: (h: string) => void; onLinkSelect: (l: object) => void; onEnclaveSelect: (i: string) => void; onMapClick: () => void;
+    selectedEnclave: string | null; selectedRouterHostname: string | null;
+  }) => (
+    <div>
+      <button onClick={() => onEnclaveSelect('one')}>site one/hq</button>
+      <button onClick={() => onEnclaveSelect('two')}>internet host two/news</button>
+      <button onClick={() => onRouterSelect('lum-chi')}>router lum-chi</button>
+      <button onClick={() => onLinkSelect({ id: 'lum-chi:are-chi', source_hostname: 'lum-chi', target_hostname: 'are-chi', type: 'PEERS_WITH', subnet: '', source_ip: '', target_ip: '' })}>link</button>
+      <button onClick={onMapClick}>empty map</button>
+      <div data-testid="highlighted">{selectedEnclave ?? 'none'} {selectedRouterHostname ?? 'none'}</div>
+    </div>
+  ),
+}));
 
 const ref = { slug: 'residential-customer', version: 'sha256:1' };
 const summary = (id: string) => ({ id, slice: ref, enclave: ref, state: 'ready', created: '2026-11-16T00:00:00+00:00', updated: '2026-11-16T00:00:00+00:00', error: null, hosts: 0, sites: 0, last_job: null });
@@ -38,6 +52,9 @@ const open = (at: string) => {
     if (path.endsWith('/api/v1/instances')) return { body: [summary('one'), summary('two')] };
     if (path.endsWith('/api/v1/map')) return { body: { type: 'FeatureCollection', features: [] } };
     if (path.endsWith('/api/v1/changes')) return { body: { preset: null, changes: [] } };
+    if (path.endsWith('/api/v1/topology/router/lum-chi')) {
+      return { body: { hostname: 'lum-chi', isp_name: 'Lumen', asn: 3356, location: { name: 'Chicago', latitude: 41.9, longitude: -87.6 }, loopback_ip: '10.0.0.1', roles: [], ospf_areas: [], neighbors: [] } };
+    }
     if (/\/(routers|links|isps|dns-servers|servers|jobs|images)$/.test(path)) return { body: [] };
     return undefined;
   });
@@ -92,5 +109,67 @@ describe("an enclave's URL", () => {
     open('/d/ex1/enclaves/gone');
     expect((await screen.findByText('gone')).parentElement).toHaveTextContent('No enclave gone.');
     expect(at()).toBe('/d/ex1/enclaves/gone');
+  });
+});
+
+describe("the map's selection", () => {
+  const pane = (title: string) => screen.queryByRole('heading', { level: 2, name: title });
+  const highlighted = () => screen.getByTestId('highlighted').textContent;
+
+  it("opens an enclave's pane from a site's or an internet host's marker, and highlights the instance", async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'site one/hq' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'one' })).toBeInTheDocument();
+    expect(highlighted()).toBe('one none');
+    fireEvent.click(screen.getByRole('button', { name: 'internet host two/news' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'two' })).toBeInTheDocument();
+    expect(pane('one')).toBeNull();
+    expect(highlighted()).toBe('two none');
+  });
+
+  it('is one of an enclave, a router or a link', async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'site one/hq' }));
+    await screen.findByRole('heading', { level: 2, name: 'one' });
+    fireEvent.click(screen.getByRole('button', { name: 'router lum-chi' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'lum-chi' })).toBeInTheDocument();
+    expect(pane('one')).toBeNull();
+    expect(highlighted()).toBe('none lum-chi');
+    fireEvent.click(screen.getByRole('button', { name: 'site one/hq' }));
+    await screen.findByRole('heading', { level: 2, name: 'one' });
+    expect(pane('lum-chi')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'link' }));
+    await waitFor(() => expect(pane('one')).toBeNull());
+    expect(highlighted()).toBe('none none');
+  });
+
+  it("drops a router's detail that arrives after an enclave was selected", async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'router lum-chi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'site one/hq' }));
+    await screen.findByRole('heading', { level: 2, name: 'one' });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(pane('lum-chi')).toBeNull();
+    expect(highlighted()).toBe('one none');
+  });
+
+  it('is cleared by a click on the empty map, and by Close', async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'site one/hq' }));
+    await screen.findByRole('heading', { level: 2, name: 'one' });
+    fireEvent.click(screen.getByRole('button', { name: 'empty map' }));
+    expect(pane('one')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'site one/hq' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(pane('one')).toBeNull();
+    expect(highlighted()).toBe('none none');
+  });
+
+  it("leads from the pane to the instance's Manage panel", async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'site one/hq' }));
+    fireEvent.click(await screen.findByRole('link', { name: '⚙ Manage' }));
+    await waitFor(() => expect(at()).toBe('/d/ex1/enclaves/one?view=manage'));
+    expect(await screen.findByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
   });
 });

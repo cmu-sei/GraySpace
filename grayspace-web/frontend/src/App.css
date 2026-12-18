@@ -1920,6 +1920,23 @@
   margin: 1px;
 }
 
+/* The selected instance's markers (MapView.tsx enclaveIcon) */
+.enclave-div-icon.selected {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.9));
+}
+
+.enclave-div-icon.selected .enclave-icon-site,
+.enclave-div-icon.selected .enclave-icon-internet-host {
+  border: 3px solid #000000;
+  transform-origin: center;
+  scale: 1.25;
+}
+
+.enclave-div-icon:hover {
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.8));
+  cursor: pointer;
+}
+
 .enclave-icon-site.routed {
   border-color: var(--gs-header);
 }

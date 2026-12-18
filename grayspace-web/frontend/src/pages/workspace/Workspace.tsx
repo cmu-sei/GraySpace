@@ -7,6 +7,7 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RouterDetailPanel } from '../../components/RouterDetailPanel';
+import { EnclaveDetailPanel } from '../../components/EnclaveDetailPanel';
 import { LinkTrafficPanel } from '../../components/LinkTrafficPanel';
 import { ResizablePanel } from '../../components/ResizablePanel';
 import { PresetModal } from '../../components/PresetModal';
@@ -66,6 +67,10 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   // The map mounts the first time it is shown, then stays mounted (hidden) to keep Leaflet's state
   const [mapShown, setMapShown] = useState(false);
   const [selectedLink, setSelectedLink] = useState<Link | null>(null);
+  // The map's selection is one of a router, a link or an enclave instance
+  const [selectedEnclave, setSelectedEnclave] = useState<string | null>(null);
+  // The router whose detail is being fetched: one that arrives after another selection is dropped
+  const wantedRouter = useRef<string | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   // The active base preset (null: none) and how many changes were made since it
   const [presetName, setPresetName] = useState<string | null>(null);
@@ -166,9 +171,11 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   // Handle router selection
   const handleRouterSelect = async (hostname: string) => {
     setSelectedLink(null); // Close link panel when selecting router
+    setSelectedEnclave(null);
+    wantedRouter.current = hostname;
     try {
       const detail = await apiService.getRouterDetail(hostname);
-      setSelectedRouter(detail);
+      if (wantedRouter.current === hostname) setSelectedRouter(detail);
     } catch (err) {
       console.error('Error loading router detail:', err);
     }
@@ -176,8 +183,18 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
 
   // Handle link selection
   const handleLinkSelect = (link: Link) => {
+    wantedRouter.current = null;
     setSelectedRouter(null); // Close router panel when selecting link
+    setSelectedEnclave(null);
     setSelectedLink(link);
+  };
+
+  // An enclave's marker (a site or an internet host): its instance, in the enclave pane
+  const handleEnclaveSelect = (instance: string) => {
+    wantedRouter.current = null;
+    setSelectedRouter(null);
+    setSelectedLink(null);
+    setSelectedEnclave(instance);
   };
 
   // Close detail panel
@@ -192,8 +209,10 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
 
   // Clear all selections when clicking empty map space
   const handleMapClick = () => {
+    wantedRouter.current = null;
     setSelectedRouter(null);
     setSelectedLink(null);
+    setSelectedEnclave(null);
   };
 
   // Handle router selection from dropdown (centers map and opens panel)
@@ -257,6 +276,8 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             onMapClick={handleMapClick}
             centerOn={mapCenterOn}
             selectedRouterHostname={selectedRouter?.hostname ?? null}
+            onEnclaveSelect={handleEnclaveSelect}
+            selectedEnclave={selectedEnclave}
             onOpenConsole={handleOpenConsole}
           /></Suspense>}
         </div>
@@ -270,6 +291,20 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
               onClose={handleClosePanel}
               onOpenConsole={handleOpenConsole}
               canOperate={canIn(deployment, 'operate')}
+            />
+          </ResizablePanel>
+        )}
+
+        {/* Enclave detail panel (map tab only) */}
+        {activeTab === 'map' && selectedEnclave && (
+          <ResizablePanel defaultWidth={420} minWidth={350} maxWidth={900}>
+            <EnclaveDetailPanel
+              instanceId={selectedEnclave}
+              deploymentId={deploymentId}
+              canOperate={canIn(deployment, 'operate')}
+              onClose={() => setSelectedEnclave(null)}
+              onOpenConsole={handleOpenConsole}
+              onOpenDesktop={handleOpenDesktop}
             />
           </ResizablePanel>
         )}
