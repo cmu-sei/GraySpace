@@ -507,6 +507,8 @@ then `create:<id>` for each instance to build. Each stage runs a child job (`des
 `deploy_base`, `create_instance`) with its own record and log; the rollout's `children` lists them
 and `GET /api/v1/jobs?parent=<id>` returns them. It stops at the first child that fails; retrying
 the rollout resumes there, the child at the stage it failed. Cancelling it cancels the running child.
+The rollout's page (and Review, under Details) shows the log of the step it is at and moves on with
+it; a step's Log button shows that step's log in place, and the deploy's own log lists what it did.
 A rollout carries out the plan of the draft it deployed, so it resumes only while the draft is still
 that one (who saved it and when don't count): after the draft changes, a retry is refused and Deploy
 plans the draft as it is. The same goes once the core or an instance has been destroyed since: the
