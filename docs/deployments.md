@@ -140,13 +140,14 @@ the web origin `https://crucible.example`):
 Roles are the server's:
 
 - **admin**: everything, on every deployment, and the accounts, the audit log and the nodes.
-- **builder**: creates deployments, and builds and deploys the ones they own or have build access to.
+- **builder**: creates deployments, and builds and deploys the ones they own or have build access to;
+  publishes enclaves to [the enclave library](#the-enclave-library).
 - **user**: views and uses the deployments they are a member of, but never changes what is deployed.
 
 A deployment's creator is its **owner**. The owner (or an admin) adds **members**, with `build`
 access (builders only) or `use` access: `PUT /api/v1/deployments/{id}/members`, or the deployment's
 Settings in the UI. The UI's admin area (the user menu, for admins) manages users, and shows the
-API keys, the image and role catalog, the nodes and the audit log. Anyone else can't
+API keys, the image and role catalog, the enclave library, the nodes and the audit log. Anyone else can't
 see the deployment: it is missing from the list and its routes are 404. Each deployment's
 `my_access` says what the caller may do there:
 
@@ -614,6 +615,57 @@ stay where they were saved: move them to the new version on the server, e.g.
 `mv <deployments root>/presets/grayspace/2026.10 <deployments root>/presets/grayspace/2026.11`
 (`/data/deployments` in the container; `deployments/` in a checkout). A preset that has a
 `client.move` lists it in its `problems`; applying it applies the rest and reports that action as an error.
+
+### The enclave library
+
+Enclaves are stored per deployment. To share one, a builder **publishes** it to the server's
+library, and any deployment **adds** a published version, which copies it into that deployment's
+own store (contract 1.47; `control/library.py`, `control/library_api.py`). The copy is the
+deployment's: drafts, rollouts and instances use it as any stored enclave, and nothing that
+happens to the source or to the library afterwards reaches it.
+
+The library is the control plane's, at `<deployments root>/library/enclaves/<slug>/`: an index of
+numbered versions (who published each, when, a note, the core version it was valid on, the
+deployment it came from) and a copy of each spec. Workers never read or write it. Files are 0600
+in 0700 directories, every change holds one lock, and a file that can't be read is a 503, not an
+empty library. A version's number is never used again, also after it is unpublished.
+
+| Route (at the server's root) | Who |
+|---|---|
+| `GET /api/v1/library/enclaves`, `/{slug}`, `/{slug}/versions/{number}` (with the spec) | anyone signed in |
+| `POST /api/v1/library/enclaves {deployment, slug, version, publish_as, note}` (`?dry_run=true`) | builders and admins with build access to the deployment |
+| `POST /api/v1/library/enclaves/{slug}/versions/{number}/use {deployment, store_as}` | build access to the deployment |
+| `DELETE /api/v1/library/enclaves/{slug}/versions/{number}`, `DELETE /api/v1/library/enclaves/{slug}` | its publisher, admins |
+
+**Publishing** takes a spec the deployment has stored (the latest version unless one is named).
+The server reads it from the deployment's worker, as the caller, and has the worker check it
+against the deployment's core (its draft's) alone: what live instances hold and the node's
+capacity are left out (`POST /enclaves/{slug}/validate?core_only=true`). It must have no errors
+there (422 with the findings otherwise), and that core is recorded with the version, since a spec
+names ISPs, locations, DNS servers, CAs, images and roles that another core may not have. Whoever
+publishes a slug first is its publisher; new versions of it are theirs and admins' to publish
+(`publish_as` publishes a spec under another slug than its own, e.g. a renamed copy as the next
+version of the enclave it was made from). The same content isn't published twice (409).
+
+!!! warning "A published spec is shared with every user"
+    Everyone who signs in can read a published spec, with its `role_vars` and its containers'
+    `env` as they are. A dry run (`?dry_run=true`, which the UI's Publish form does first) lists
+    in `sensitive` the variables that look like secrets (a name with password, secret, token, key
+    or credential) or like addresses of the site (a URL or an IP address in the value), without a
+    secret's value. It is a warning: nothing is refused for it.
+
+**Adding** a version stores it through the deployment's own `PUT /api/v1/enclaves/{slug}`, as the
+caller, with where it came from (`?library=<slug>@<number>`). That goes in the store's index beside
+the spec, so the spec and its hash are what was published, and `GET /api/v1/enclaves` returns it
+as the enclave's `library`. The answer has the stored `version`, which the draft pins. A newer
+version of the same published enclave goes on top of the copy. A slug the deployment has for
+anything else is refused (409): `store_as` names another, and since the slug is part of the spec,
+the renamed copy has another hash than the published one. In the builder a copy is read-only;
+Customize makes an enclave of the deployment's own from it under a new slug.
+
+**Unpublishing** removes a version, or the enclave, from the library only. Copies stay. Admin >
+Enclave library lists what is published, by whom and from where. Publishes, copies and unpublishes
+are in the audit log with what they did.
 
 ### The Player view
 

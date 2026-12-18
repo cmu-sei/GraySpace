@@ -14,7 +14,8 @@ Since 1.6 one GraySpace runs several deployments (docs/deployments.md). Every ro
 control plane's is a deployment's, under its base URL /deployments/{deployment}; the spec says so
 with servers. The control plane serves /api/v1/deployments (control/api.py) and, since 1.7,
 sign-in, users, the audit log and nodes (control/accounts.py); since 1.9, the platform's Proxmox and
-Crucible connections (control/platform_api.py); since 1.30, signing in at Keycloak.
+Crucible connections (control/platform_api.py); since 1.30, signing in at Keycloak; since 1.47, the
+library of published enclaves (control/library_api.py).
 
 Regenerate them after changing a contract route or model:
 
@@ -32,7 +33,7 @@ for _key in ("ENVIRONMENT_ID", "PROMETHEUS_URL", "PROXMOX_API_HOST", "PROXMOX_NO
 from fastapi import FastAPI  # noqa: E402
 from pydantic import TypeAdapter  # noqa: E402
 
-from control import accounts, platform_api  # noqa: E402
+from control import accounts, library_api, platform_api  # noqa: E402
 from control import api as deployments  # noqa: E402
 from control.models import DeploymentEvent  # noqa: E402
 from models.events import Event  # noqa: E402
@@ -50,10 +51,10 @@ DEPLOYMENT_EVENTS_SCHEMA = OPENAPI / "grayspace-deployments-events-v1.json"
 
 ROUTERS = [base.router, base.legacy_router, rollout.router, player.router, capabilities.router, slices.router, slices.legacy_router, instances.router, jobs.router, images.router,
            map_router.router, ca_bundle.router, deployments.router, accounts.auth_router, accounts.me_router, accounts.users_router,
-           accounts.admin_router, platform_api.router]
+           accounts.admin_router, platform_api.router, library_api.router]
 # The control plane's own routes, at the server's root rather than under a deployment
 ROOT_PREFIXES = ("/api/v1/deployments", "/api/v1/auth", "/api/v1/me", "/api/v1/users", "/api/v1/audit", "/api/v1/nodes", "/api/v1/directory",
-                 "/api/v1/platform")
+                 "/api/v1/platform", "/api/v1/library")
 SERVERS = [
     {"url": "/deployments/{deployment}", "description": "A deployment (GET /api/v1/deployments lists them)",
      "variables": {"deployment": {"default": "abc", "description": "The deployment's ID (its environment_id)"}}},
@@ -238,6 +239,17 @@ Since 1.46 a host of an enclave may have a `login`: an account for its users (`u
 the error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every
 other guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console
 opens as the login user, and a desktop host's session is its own.
+Since 1.47 enclaves are published for every deployment: `/api/v1/library/enclaves`, at the server's root, lists them
+with their numbered versions (who published each, when, from which deployment, and the core it was valid on) and
+returns a version's spec to anyone signed in. `POST /api/v1/library/enclaves` publishes a deployment's stored spec
+(builders and admins, who must see the deployment): it must resolve without errors on that deployment's core, and
+`?dry_run=true` reports the findings and the variables that look like secrets or site addresses without publishing.
+`POST /api/v1/library/enclaves/{slug}/versions/{number}/use` copies a version into a deployment's own store (build
+access), so drafts, rollouts and instances use it as any stored enclave and later changes to the library never reach
+the deployment; the copy's origin is the enclave's `library` (`GET /api/v1/enclaves`), kept beside the spec, whose
+hash it doesn't change. A slug the deployment has for something else is refused (409): `store_as` names another. A
+slug's publisher and admins publish new versions of it and unpublish it (`DELETE`); copies stay.
+Validating with `core_only=true` checks a spec against the core alone, without what live instances hold or capacity.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -249,6 +261,8 @@ TAGS = [
     {"name": "users", "description": "Local accounts: create, change role, disable, reset a password (admins). At the server's root"},
     {"name": "admin", "description": "The audit log and the Proxmox nodes (admins). At the server's root"},
     {"name": "platform", "description": "The Proxmox and Crucible connections deployments run on, defined once by admins. At the server's root"},
+    {"name": "library", "description": "Enclaves published for every deployment: list, read, publish from a deployment, copy into one, "
+     "unpublish. At the server's root"},
     {"name": "core", "description": "The deployed core: version, health, inventory, DNS and shipped versions; "
      "and its lifecycle as jobs: preflight, deploy, configure, destroy"},
     {"name": "rollout", "description": "The draft (the core and enclave instances a deployment should have) and the rollout job "
@@ -270,7 +284,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.46.0",
+        version="1.47.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

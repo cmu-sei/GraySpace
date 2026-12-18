@@ -39,6 +39,8 @@ WS_HEADERS = {"cookie", "origin", "user-agent", "x-forwarded-for", "x-real-ip"}
 USER_HEADER = "X-Grayspace-User"
 # How long a request waits for a worker that is (re)starting
 START_WAIT = 30.0
+# And for its answer to one of the control plane's own requests (call): a validation may run task parse
+CALL_TIMEOUT = 150.0
 
 _clients: Dict[str, httpx.AsyncClient] = {}
 
@@ -108,6 +110,19 @@ async def through_player(token: Optional[str], deployment_id: str, path: str) ->
 
 def _upstream_headers(principal: Principal) -> List[Tuple[bytes, bytes]]:
     return [(b"authorization", f"Bearer {settings.api_token}".encode()), (USER_HEADER.lower().encode(), principal.username.encode())]
+
+
+async def call(deployment_id: str, principal: Principal, method: str, path: str, **kwargs) -> httpx.Response:
+    """A request of the control plane's own to a deployment's worker, made as the caller: the service
+    token and their name, as a forwarded one. The caller's access is checked before, by whoever calls."""
+    await available(deployment_id)
+    try:
+        response = await _client(deployment_id).request(method, path, headers=_upstream_headers(principal), timeout=CALL_TIMEOUT, **kwargs)
+    except (httpx.HTTPError, OSError) as e:
+        reachability.failed(deployment_id, f"{method} {path}", e)
+        raise HTTPException(503, f"Deployment '{deployment_id}' didn't answer: {e}", headers={"Retry-After": "5"}) from None
+    reachability.answered(deployment_id)
+    return response
 
 
 async def forward(request: Request, deployment_id: str, path: str, principal: Principal, alias: bool = False):

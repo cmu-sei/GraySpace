@@ -18,6 +18,8 @@ from models.instances import AllocationPreview
 LABEL = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 SLUG = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
 PREFIX = r"^[a-z][a-z0-9]{0,7}$"
+# A published enclave's version, <slug>@<number>
+LIBRARY_REF = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?@[1-9][0-9]{0,8}$"
 DOMAIN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 FQDN = r"^(\*\.)?([a-z0-9_]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 
@@ -341,9 +343,17 @@ class Finding(BaseModel):
     suggestion: Optional[Any] = Field(None, description="A value that would resolve the finding if put at path")
 
 
+class LibraryRef(BaseModel):
+    """The published enclave a stored version is a copy of (the server's library, /api/v1/library/enclaves)."""
+
+    slug: str = Field(..., pattern=SLUG, description="Its slug in the library, which the copy may be stored under another")
+    number: int = Field(..., ge=1, description="The published version")
+
+
 class SliceVersion(BaseModel):
     version: str = Field(..., description="sha256:<hex> of the spec's content")
     created: str
+    library: Optional[LibraryRef] = Field(None, description="Since 1.47: the published enclave this version was copied from")
 
 
 class SliceSummary(BaseModel):
@@ -352,6 +362,8 @@ class SliceSummary(BaseModel):
     description: str
     owner: Optional[str] = None
     latest: Optional[str] = Field(None, description="The most recently stored version")
+    library: Optional[LibraryRef] = Field(None, description="Since 1.47: the published enclave the latest version was copied from; "
+                                          "null for a spec of the deployment's own")
     versions: List[SliceVersion] = Field(default_factory=list)
     instances: List[str] = Field(default_factory=list, description="Live instances of the slice")
 

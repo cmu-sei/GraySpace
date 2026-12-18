@@ -104,6 +104,41 @@ class Slices(Api):
         self.assertFalse(tier1["valid"])  # Comcast is a Tier 2 ISP
         self.assertEqual(missing.status_code, 404)
 
+    def test_validate_against_the_core_alone(self):
+        """What publishing asks: whether the spec fits the core, whatever this deployment's instances hold."""
+        Actions.ready(self)  # mb, built from meridian-bank, with its domain
+        url = "/api/v1/enclaves/meridian-bank/validate"
+        self.assertFalse(self.client.post(url, json=EXAMPLE).json()["valid"])
+        for query in ("?core_only=true", "?core_only=true&core=grayspace/2026.11&scope=full"):
+            alone = self.client.post(url + query, json=EXAMPLE).json()
+            self.assertTrue(alone["valid"], alone["findings"])
+            self.assertEqual(alone["findings"], [])  # no capacity note either
+        broken = copy.deepcopy(EXAMPLE)
+        broken["hosts"][0]["image"] = "nope"
+        self.assertIn("UNKNOWN_IMAGE", [f["code"] for f in self.client.post(url + "?core_only=true", json=broken).json()["findings"]])
+        with patch.object(service, "tfvars", return_value={}):
+            self.assertIn("No core is deployed", self.client.post(url + "?core_only=true", json=EXAMPLE).json()["findings"][0]["message"])
+            tier1 = self.client.post(url + "?core_only=true&core=grayspace/2026.11&scope=tier1", json=EXAMPLE).json()
+        self.assertFalse(tier1["valid"])  # Comcast is a Tier 2 ISP
+
+    def test_a_published_enclaves_copy_is_stored_with_where_it_came_from(self):
+        r = self.client.put("/api/v1/enclaves/meridian-bank?library=meridian-bank@2", json=EXAMPLE)
+        self.assertEqual(r.status_code, 200, r.text)
+        listed = self.client.get("/api/v1/enclaves").json()[1]
+        self.assertEqual(listed["library"], {"slug": "meridian-bank", "number": 2})
+        self.assertEqual(listed["versions"][0]["library"], {"slug": "meridian-bank", "number": 2})
+        self.assertEqual(self.client.get("/api/v1/enclaves/meridian-bank").json()["library"], {"slug": "meridian-bank", "number": 2})
+        # Under another slug it is another spec, and still that published enclave's copy
+        renamed = self.client.put("/api/v1/enclaves/bank-two?library=meridian-bank@2", json={**EXAMPLE, "slug": "bank-two"})
+        self.assertNotEqual(renamed.json()["version"], r.json()["version"])
+        # Not on top of the deployment's own spec, nor with a reference that isn't one
+        self.put(MINIMAL)
+        clash = self.client.put("/api/v1/enclaves/test-bank?library=meridian-bank@2", json={**EXAMPLE, "slug": "test-bank"})
+        self.assertEqual(clash.status_code, 409)
+        self.assertIn("another name", clash.json()["detail"])
+        for bad in ("meridian-bank", "meridian-bank@0", "../x@1", "meridian-bank@1/../2"):
+            self.assertEqual(self.client.put(f"/api/v1/enclaves/meridian-bank?library={bad}", json=EXAMPLE).status_code, 422, bad)
+
     def test_validate_stores_nothing(self):
         body = self.client.post("/api/v1/slices/meridian-bank/validate", json=EXAMPLE).json()
         self.assertTrue(body["valid"])
