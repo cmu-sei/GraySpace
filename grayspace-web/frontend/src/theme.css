@@ -366,3 +366,27 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-edge dt { color: var(--gs-muted); }
 .gs-edge dd { margin: 0; }
 .gs-host-card-actions { display: flex; gap: 6px; align-items: center; padding: 0.5rem 0.75rem; border-top: 1px solid var(--gs-line); }
+/* An enclave's network diagram (components/topology): monospace throughout, as its layout measures text by the character */
+.gs-topo { overflow-x: auto; }
+.gs-topo > svg { display: block; max-width: 100%; height: auto; font-family: var(--gs-mono); }
+.gs-topo-link { fill: none; stroke: var(--gs-faint); stroke-width: 1.3; }
+/* Uplinks and the edge in the colour of the map's sites and attachment lines */
+.gs-topo-link.uplink { stroke: #ff00aa; stroke-dasharray: 4 3; }
+.gs-topo-addr { font-size: 9.5px; fill: var(--gs-muted); }
+.gs-topo-shape { fill: var(--gs-panel2); stroke: var(--gs-faint); stroke-width: 1.2; }
+.gs-topo-node.edge .gs-topo-shape { stroke: #ff00aa; }
+.gs-topo-rail { stroke: var(--gs-muted); stroke-width: 3; }
+.gs-topo-inner { fill: none; stroke: var(--gs-faint); stroke-width: 1; }
+.gs-topo-label { font-size: 10.5px; font-weight: 600; fill: var(--gs-text); }
+.gs-topo-sub { font-size: 9.5px; fill: var(--gs-muted); }
+/* Running is a filled mark, anything else a ring: not by colour alone */
+.gs-topo-status { fill: none; stroke: var(--gs-muted); stroke-width: 1.6; }
+.gs-topo-node.ok .gs-topo-status { fill: var(--gs-ok); stroke: var(--gs-ok); }
+.gs-topo-node.warn .gs-topo-status { stroke: var(--gs-warn); }
+.gs-topo-node[role="button"] { cursor: pointer; outline: none; }
+.gs-topo-node[role="button"]:hover .gs-topo-shape { stroke: var(--gs-text); }
+.gs-topo-node.selected .gs-topo-shape { fill: var(--gs-selected); stroke: var(--gs-accent); stroke-width: 2; }
+.gs-topo-focus { fill: none; stroke: var(--gs-accent); stroke-width: 1.5; stroke-dasharray: 3 2; visibility: hidden; }
+.gs-topo-node:focus-visible .gs-topo-focus { visibility: visible; }
+.gs-topo-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--gs-muted); }
+.gs-topo-legend span { display: inline-flex; align-items: center; gap: 5px; }
