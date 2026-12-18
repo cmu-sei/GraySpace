@@ -6,7 +6,7 @@ import { API_BASE_URL, APIError, deploymentPath, websocketOrigin } from '../serv
 import { CatalogImage, CatalogRole } from '../types/slices';
 import { authHeaders, reportUnauthorized, withToken } from '../services/auth';
 import {
-  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DesktopAccess, DirectoryEntry, Discovery, LoginResponse, Me,
+  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DesktopAccess, DirectoryEntry, Discovery, ForceCancel, LoginResponse, Me,
   Member, NodeInfo, OidcLogoutResponse, OneTimePassword, Platform, ProxmoxConnectionWrite, PublishedEnclave, PublishedSpec, PublishRequest,
   PublishResult, SwitcherApp, SessionInfo, UpdateDeployment, UseResult, User,
 } from '../types/control';
@@ -70,7 +70,14 @@ export const control = {
 
   updateDeployment: (id: string, body: UpdateDeployment) =>
     call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(body) }),
-  deleteDeployment: (id: string) => call<void>(`/api/v1/deployments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // force (admins): though its backend doesn't answer, when its Terraform state files hold no resources
+  deleteDeployment: (id: string, force = false) =>
+    call<void>(`/api/v1/deployments/${encodeURIComponent(id)}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
+  // Admins: cancel a job, restarting the deployment's backend if the job doesn't stop
+  forceCancelJob: (id: string, job: string) =>
+    call<ForceCancel>(`/api/v1/deployments/${encodeURIComponent(id)}/jobs/${encodeURIComponent(job)}/force-cancel`, { method: 'POST' }),
+  // A deployment's enclave instances and then its core, from the admin area: the jobs, the core's last
+  destroyResources: (id: string) => call<{ id: string }[]>(`${deploymentPath(id)}/api/v1/core?destroy_instances=true`, { method: 'DELETE' }),
   restartDeployment: (id: string) => call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
   directory: () => call<DirectoryEntry[]>('/api/v1/directory'),
 

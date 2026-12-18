@@ -3,6 +3,7 @@
  * it is (memory or storage, whichever is fuller) and opens its capacity, deployments and lock.
  */
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { NodeInfo, ProxmoxConnection } from '../../types/control';
 import { Bar } from '../builder/parts';
 
@@ -33,6 +34,21 @@ export const summary = (n: NodeInfo | undefined): string => {
 export const nodeOf = (nodes: NodeInfo[], c: ProxmoxConnection, name: string): NodeInfo | undefined =>
   nodes.find((n) => n.node === name && (n.connection ? n.connection === c.id : n.host === c.host));
 
+/** Who holds the cluster's lock, by the holder's own record: a deployment's job (linked), or a task run from the command line. */
+export const LockState: React.FC<{ n: NodeInfo }> = ({ n }) => {
+  if (!n.locked) return <>free</>;
+  const lock = n.lock;
+  if (!lock) return <span className="gs-pill info" title="The holder left no record: a task from an older GraySpace tree, or one whose process is gone">held</span>;
+  const since = lock.since && !Number.isNaN(Date.parse(lock.since)) ? ` since ${new Date(lock.since).toLocaleTimeString()}` : '';
+  return (
+    <span className="gs-pill info" title={lock.pid ? `Process ${lock.pid}` : undefined}>
+      held by {lock.deployment || 'an unnamed deployment'}'s{' '}
+      {lock.job && lock.deployment ? <Link to={`/d/${lock.deployment}/jobs/${lock.job}`}>job {lock.job}</Link> : lock.command ? <span className="gs-mono">{lock.command}</span> : 'task'}
+      {!lock.job && ' (command line)'}{since}
+    </span>
+  );
+};
+
 export const NodeCard: React.FC<{ n: NodeInfo }> = ({ n }) => {
   const c = n.capacity;
   return (
@@ -47,9 +63,7 @@ export const NodeCard: React.FC<{ n: NodeInfo }> = ({ n }) => {
       <div className="gs-row" style={{ flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
         <span className="gs-muted">Deployments</span>{n.deployments.length ? n.deployments.map((d) => <span key={d} className="gs-tag">{d}</span>) : <span className="gs-muted">none</span>}
       </div>
-      <div className="gs-muted" style={{ marginTop: 6 }}>
-        Lock: {n.locked ? <span className="gs-pill info">held{n.lock_holder ? ` by ${n.lock_holder}'s job` : ''}</span> : 'free'}
-      </div>
+      <div className="gs-muted" style={{ marginTop: 6 }}>Lock: <LockState n={n} /></div>
     </>
   );
 };

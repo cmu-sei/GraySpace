@@ -4,8 +4,9 @@
 
 AuditMiddleware records each POST, PUT, PATCH and DELETE once its response starts: the user (or
 service), method, path, the deployment it reached and the status, with what the route says it did
-(annotate: the library's publishes, copies and unpublishes). Sign-ins are recorded by the
-auth routes themselves (record()), since a failed one has no user yet and a body is never logged.
+(annotate: the library's publishes, copies and unpublishes, what an admin did to a deployment),
+where the path doesn't tell: a body is never logged. Sign-ins are recorded by the auth routes
+themselves (record()), since a failed one has no user yet.
 """
 import fcntl
 import json
@@ -99,7 +100,7 @@ class AuditMiddleware:
                 noted = scope.get("grayspace.audit") or {}
                 if not noted.get("skip"):
                     record(principal.username if principal else None, scope["method"], scope["path"], message["status"],
-                           noted.get("deployment") or deployment, detail=noted.get("detail") or "", ip=auth.scope_ip(scope))
+                           noted.get("deployment") or deployment, detail=str(noted.get("detail") or "")[:300], ip=auth.scope_ip(scope))
             await send(message)
 
         await self.app(scope, receive, watch)

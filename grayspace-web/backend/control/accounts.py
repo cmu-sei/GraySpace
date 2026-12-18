@@ -15,8 +15,10 @@ import asyncio
 import contextlib
 import fcntl
 import hmac
+import json
 import secrets
 import time
+from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -396,6 +398,21 @@ def _locked(host: Optional[str]) -> bool:
     return False
 
 
+def _lock_holder(host: Optional[str]) -> Optional[Dict]:
+    """Who holds the cluster's lock, by the record they wrote into the file after taking it
+    (services/slices/runner.py node_lock, scripts/with-node-lock.sh). Believed only while its process
+    lives: a holder that was killed leaves its record, and one from before the record (an adopted tree
+    on older code) writes none, so what is there may be the holder before it. Call it while the lock is held."""
+    try:
+        record = json.loads(registry.lock_file(host).read_text())
+        pid = int(record["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not Path(f"/proc/{pid}").exists():
+        return None
+    return {k: record.get(k) or None for k in ("deployment", "job", "command", "since")} | {"pid": pid}
+
+
 async def _worker_summary(deployment_id: str) -> Optional[Dict]:
     if not supervisor.running(deployment_id):
         return None
@@ -448,8 +465,10 @@ async def get_nodes():
     nodes = []
     for (connection, node), cap in zip(keys, capacities, strict=True):
         members = groups[(connection, node)]
-        holder = next((i for i in members if found[i] and (found[i].get("active_job") or {}).get("state") == "running"), None)
         host = hosts.get((connection, node))
+        locked = _locked(host)
+        # Not guessed from the deployments' running jobs: one of those may be waiting for the lock
+        holder = _lock_holder(host) if locked else None
         nodes.append(Node(connection=connection, connection_name=names.get(connection), host=host, node=node, deployments=members,
-                          locked=_locked(host), lock_holder=holder, capacity=cap))
+                          locked=locked, lock_holder=(holder or {}).get("deployment"), lock=holder, capacity=cap))
     return nodes

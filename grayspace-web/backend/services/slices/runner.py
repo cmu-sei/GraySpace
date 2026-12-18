@@ -15,6 +15,7 @@ failed, since every stage is idempotent.
 import asyncio
 import contextlib
 import fcntl
+import json
 import logging
 import os
 import signal
@@ -23,7 +24,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Dict, List, Optional, Sequence
 
+from config import settings
 from models.instances import JobRecord
+from services import commands
 from services import events
 from services import progress
 from services.slices import environment, store
@@ -90,7 +93,8 @@ class JobContext:
         The command runs in its own process group. If the job is cancelled (POST /jobs/{id}/cancel,
         seen within CANCEL_POLL_SECONDS, or the backend stopping) or reading fails, the whole group
         is interrupted, then killed, before this returns, so no Terraform or Ansible keeps running
-        after the job has let go of the node lock. A cancel request raises Cancelled.
+        after the job has let go of the node lock. A cancel request raises Cancelled. A backend that
+        is killed can't do that: the control plane stops the commands it leaves (services/commands.py).
         """
         name = os.path.basename(argv[0])
         self.log(f"$ {' '.join(argv)}  (in {cwd})")
@@ -98,6 +102,8 @@ class JobContext:
             *argv, cwd=str(cwd), env=env or environment.job_env(), start_new_session=True,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL,
         )
+        # For the control plane, should this backend be killed before it can stop the command
+        noted = commands.note(proc.pid, self.job_id, name)
         lines: List[str] = []
         reader = asyncio.ensure_future(self._read(proc, lines, quiet))
         try:
@@ -123,6 +129,8 @@ class JobContext:
             self.log(f"Stopped {name}")
             raise
         finally:
+            if proc.returncode is not None:
+                commands.forget(noted)
             if not reader.done():
                 reader.cancel()
                 with contextlib.suppress(BaseException):
@@ -202,10 +210,14 @@ async def stop_process(proc, grace: float = 60.0):
 
 @contextlib.asynccontextmanager
 async def node_lock(ctx: JobContext):
-    """Hold the Proxmox node lock, waiting for task apply/destroy/configure or another job."""
+    """Hold the Proxmox node lock, waiting for task apply/destroy/configure or another job.
+
+    The holder writes who it is into the file once it has the lock, and empties it before letting
+    go (scripts/with-node-lock.sh does the same), for Admin's nodes (control/accounts.py). The file is
+    opened without truncating: a job that waits would wipe the holder's record otherwise."""
     path = environment.lock_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as fh:
+    with open(path, "a+") as fh:
         waited = False
         while True:
             try:
@@ -220,10 +232,23 @@ async def node_lock(ctx: JobContext):
                 await asyncio.sleep(2)
         if waited:
             ctx.attempt(None)
+        _record_holder(fh, {"deployment": settings.environment_id, "job": ctx.job_id, "pid": os.getpid(), "since": now()})
         try:
             yield
         finally:
+            _record_holder(fh, None)
             fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _record_holder(fh, holder: Optional[Dict]):
+    """A record that can't be written leaves the file as it was: the lock is what counts, and a
+    record is only believed while its process lives (control/accounts.py)."""
+    with contextlib.suppress(OSError):
+        fh.seek(0)
+        fh.truncate()
+        if holder:
+            fh.write(json.dumps(holder) + "\n")
+        fh.flush()
 
 
 # kind -> (stages, run(ctx, job), on_failure(job, message))

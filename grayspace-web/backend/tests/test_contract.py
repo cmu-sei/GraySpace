@@ -62,6 +62,7 @@ PATHS = {
     "/api/v1/deployments",
     "/api/v1/deployments/{deployment_id}",
     "/api/v1/deployments/{deployment_id}/restart",
+    "/api/v1/deployments/{deployment_id}/jobs/{job_id}/force-cancel",
     "/api/v1/deployments/{deployment_id}/desktops/{hostname}",
     "/api/v1/deployments/{deployment_id}/members",
     # Since 1.7 (control/accounts.py)

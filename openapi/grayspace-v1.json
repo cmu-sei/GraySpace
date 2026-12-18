@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "GraySpace Terrain API",
-    "description": "What the simulated internet offers and how it is doing, and the enclaves built at its edge: the\ndeployed core version, its inventory (routers, links and core services with their addresses and status)\nand DNS (every zone and record), shipped versions and their snapshots, capabilities, attachment points, enclaves,\ninstances and their manifests, jobs, images and roles, the CA bundle and the map layer. The core itself is deployed,\nconfigured and destroyed through the API too.\n\nOne GraySpace runs several deployments, each a core and the enclaves on it. `GET /api/v1/deployments` lists them;\nevery other route is a deployment's, under its base URL `/deployments/{deployment}` (so the core is\n`/deployments/abc/api/v1/core`). Without the prefix, a route reaches the default deployment: that alias is\ndeprecated. A client such as GHOSTS takes the deployment's base URL as its GraySpace address.\n\nEvery route needs a bearer token, sent as `Authorization: Bearer <token>`: the server's service token\n(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's: a session token from `POST /api/v1/auth/login`\nor a Keycloak sign-in (`GET /api/v1/auth/oidc/login`), or, where the server trusts a Keycloak realm, that\nrealm's access token for the `grayspace` audience.\nA person sees only the deployments they own or are a member of (others are 404), and may only do what their\naccess there allows (403 otherwise): `GET /api/v1/me` gives their role, and each deployment's `my_access`\nwhat they may do in it.\nLive updates come over the deployment's `/api/v1/events` websocket (`grayspace-events-v1.json`); deployments\nbeing created, changed and removed over `/api/v1/deployments/events` (`grayspace-deployments-events-v1.json`).\n\n**From nothing deployed to a core and a slice** (paths relative to the deployment's base URL):\n\n0. `POST /api/v1/deployments` with `{\"id\": \"abd\"}` (at the server's root), unless the deployment exists. It runs on the\n   default Proxmox connection; `placement` chooses another, or another node (`GET /api/v1/platform`).\n1. `GET /api/v1/core/preflight?version=grayspace/2026.11&scope=tier1`: is the site ready? Fix every `error`.\n2. `POST /api/v1/core/deploy` with `{\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}`: returns a job.\n3. `GET /api/v1/jobs/{id}` (or its streamed `/log`, or `/events`) until it succeeds; then `GET /api/v1/core` is `healthy`.\n4. `PUT /api/v1/enclaves/{slug}` with an enclave spec (`grayspace-enclave-v1.json`); fix any error findings.\n5. `POST /api/v1/instances` with `{\"enclave\": \"<slug>\"}`: returns a job; when it succeeds, `GET /api/v1/instances/{id}` is the manifest.\n\nOr in one job: `PUT /api/v1/draft` with the core and the enclave instances the deployment should have\n(`{\"core\": {\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}, \"enclaves\": [{\"slug\": \"<slug>\", \"prefix\": \"bk\"}]}`),\n`GET /api/v1/deploy/plan` to see what would change, then `POST /api/v1/deploy`: a rollout job that destroys what the\ndraft no longer has, deploys or updates the core, and creates the instances, each as a child job (`GET /api/v1/jobs?parent={id}`).\nChange the draft and deploy again to change the deployment. Since 1.8 the draft's core may name a\npreset (`preset`), a saved set of runtime changes the rollout applies once the core is built. Since 1.10\nthe draft's `player` is the deployment's Player view: its applications, teams, and which core and enclave VMs\neach team sees (`GET /api/v1/player/guests`); the rollout applies it last, in its `player` stage.\nSince 1.11 a Proxmox connection may set `apply_parallelism` and `plan_parallelism`, Terraform's parallelism for the\ndeployments placed on it (applies and destroys: how many guests are created at once; plans).\nSince 1.12 a deployment's `options.use_custom_image` is deprecated and ignored: every deployment's Alpine guests use\nthe GraySpace image.\nSince 1.13 the core has no `grafana` guest (the web app has the dashboards): `GET /api/v1/player/guests` no longer\nlists it, and a draft's Player guest that names it is dropped (since 1.17 without a warning, when the draft is read or saved).\nSince 1.14 `GET /api/v1/player` has the view's `url` in Player's UI.\nSince 1.15 the draft's `player.assign` gives every guest of the core or of an enclave instance to teams; `player.guests`\nlists the guests whose teams differ.\nSince 1.16 `GET /api/v1/core/preview` (then `/api/v1/base/preview`) is a shipped version's map before it is deployed, and a Crucible connection may\nset `player_url`, Player's UI when it isn't the Player API URL without /api.\nSince 1.18 the core has no clients: a core version is ISPs, routers, links, DNS servers and CAs, and hosts on the\nsimulated internet are enclaves (`grayspace/2026.11`; `grayspace/2026.10` is retired). The inventory's `clients`, a\nversion summary's `clients` and the capabilities' `host_features` are deprecated and always empty or 0, `guest.update`\nno longer comes for a `client`, and `client.move` is no longer a core action (a preset that has one lists it in its\n`problems`), and a draft's Player guest that names one is dropped without a warning. An image with the `desktop`\nfeature (`grayspace-desktop`) is a desktop in the browser.\nSince 1.19 enclaves have no presets: an enclave is what its spec builds, and a variant is another enclave. The routes\n`/api/v1/enclaves/{slug}/presets` and `/api/v1/instances/{id}/presets` are gone, a draft's `enclaves[].preset` is\ndeprecated and ignored, an instance and a planned instance no longer have `preset` and `active_preset`, and the plan has\nno `preset:<id>` stages. An instance's actions are live changes its reset undoes. Core presets are unchanged.\nSince 1.20 `POST /api/v1/enclaves/{slug}/validate` takes `instance`, a draft's prefix, to check the spec as that\ninstance: when it is live and built from the enclave, its prefix, DNS names and links are its own, not conflicts.\nSince 1.21 a role can name the image types it runs on (`image_types`, e.g. `[vm]` for `ad-dc`), and a host whose image\nis another type gets `INCOMPATIBLE_ROLE`.\nSince 1.22 a rollout resumes only while the draft is the one it deployed: after the draft changes, retrying it is refused\n(409; deploy instead), and `GET /api/v1/deploy/plan` has `resumable_rollout`, the last rollout when it can still be\nretried. A destroyed instance is no longer managed by the draft, however it was destroyed.\nSince 1.23 a Proxmox connection chooses the proxy its deployments' guests install packages through (`proxy_mode`: `site`,\nthe site file's, by default; `none`; or `custom`, with `proxy` and `no_proxy`).\nSince 1.24 the hosts of a site with a domain controller (an `ad-dc` host) use it as their resolver (an allocated host's\n`resolver`); the DC keeps the core resolver, its DNS's forwarder. A site's `resolver` is still the core's.\nSince 1.25 the core has no GHOSTS VM: enclave hosts run GHOSTS clients (the `ghosts-client` role), which report to a\nGHOSTS server outside the simulated internet. A deployment's `options.deploy_ghosts` is deprecated and ignored,\n`GET /api/v1/player/guests` no longer lists `ghosts`, a draft's Player guest that names it is dropped without a warning,\nand the core preflight has no `ghosts-vm` check.\nSince 1.26 the base is called the core. Its routes are at `/api/v1/core` (`/api/v1/core/presets` and `/actions` too), and\n`/api/v1/base` is their deprecated alias. Responses name it `core` as well as `base`: a draft's and a plan's `core`,\na deployment's `core` and its summary's `last_core_job`, a manifest's `core`, capabilities' `core`, `core_jobs` and\n`core_jobs_unavailable_reason`, and the Player guests' `core`. A draft takes `core` or `base` (both, only if they are the same),\nand enclave validation and presets `?core=` or `?base=`. The `base` names are deprecated and go in 2.0. Values keep their\nnames until then: the `base` rollout stage, job kinds such as `deploy_base`, a job's `base` target, the `base` Player\nscope and DNS origin, and the `base` enclave.\nSince 1.27 the core actions (`POST /api/v1/core/actions`) include `interface.down` and `interface.up`, with a target\n`hostname:interface`: a router's interface on a link between two routers (one end of the link: its peer's interface\nstays up, and the BGP session and OSPF adjacency over the link time out) or on its customer network, which cuts off\nthe enclave instances attached there (the answer's `attached_instances`). Reset changes brings it up, and a preset\nmay hold `interface.down`. A link with an interface shut down is held by the core, like one with conditions: an\ninstance's link actions on it get `LINK_OWNED`, and an enclave can't take it over.\nSince 1.28 a Proxmox connection can put the Proxmox firewall on the management NIC of every guest of its deployments, so\nusers of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with\nthe addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there\n(`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).\nSince 1.29 management isolation is the default: a new Proxmox connection is `enforce` unless it sets `management_firewall`,\nso creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode\n(`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the\ndatacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall\npermissions. The guests' IP filter follows their DHCP leases. Only admins see and use a Proxmox connection that isn't at\n`enforce`: for everyone else `GET /api/v1/platform` leaves it out (its `default_proxmox` is then the first that is), and a\ndeployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where\n`ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a\nmanagement rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).\nSince 1.31 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace-rocky-lxc` and `grayspace-rocky-vm`\nimages), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has\nno domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13\nimages (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.\nSince 1.32 an image's `os_family` may be `kali`: the `grayspace-kali-desktop` image (feature `desktop`), a Kali\nworkstation with its command line tools, Burp Suite and Wireshark, which the `ghosts-client` role supports.\nSince 1.33 an image has an `os_version`, the OS release (e.g. `24.04`; none for application containers), and the\nshipped images' descriptions say what an image adds without repeating its OS release or the roles it supports: a\nrole's `os_families` and `image_types` say which images it runs on.\nSince 1.34 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`\nwith only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,\nand an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from\nthe other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer\n(it was `unknown`, which also means a deployed core whose health can't be read).\nA core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:\nGraySpace uploads no snippets, so the file storage needs only `vztmpl` content.\nSince 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach the guests on the management network\nthrough (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime\nactions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose\nclient runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.\nSince 1.36 Player opens a deployment's desktop hosts in GraySpace's desktop page,\n`/d/{deployment}/desktop/{hostname}` at the server's public address, in a new tab, rather than in Proxmox's console. A\nmember of a Player team that sees a desktop may open it (its websocket, `/ws/desktop/{hostname}`) without being the\ndeployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is\ntheirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and\n`GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).\nSince 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it\ncan't be created. A draft that would create or replace an instance with one has a problem in `GET /api/v1/deploy/plan`\nand can't be rolled out, so no destroy stage runs first. Internet hosts go beside a site, not instead of one. An\nenclave saved without a site is still stored, and gets the finding when it is validated.\nSince 1.38 a core deploy that fails once it has made guests leaves the core deployed (`core.status` is its health, not\n`not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer\nresumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and\n`resumable_rollout` is null, as after a change to the draft.\nSince 1.39 `GET /api/v1/capabilities` offers an enclave only where it can attach: an ISP's `locations` are those where\none of its routers has a customer network, and an ISP without any is left out. Attaching elsewhere was already the\nerror `NO_CUSTOMER_NET`.\nSince 1.40 a deployment's `summary.active_job` is the job as it was started: during a rollout the rollout itself, whose\n`stage` says where it is (`base`, `create:<id>`), not the job that stage runs; an enclave's job only when it was\nstarted on its own; and a queued destroy of the core while its enclaves are destroyed first.\nSince 1.41 each core CA's web app has its own accounts, which users of the simulated internet register themselves: a\nuser issues, sees and revokes their own certificates there and nobody else's. An account is one CA's. The page is\nserved over HTTPS on port 8443, with a certificate the CA issues to itself (step-ca has 443), and port 80 redirects\nthere. What GraySpace issues on a CA (an enclave's certificates, the web UI's CA view) belongs to `grayspace`, a name\nno account can take, so no user of a CA's page sees or revokes an enclave's certificate; GraySpace lists every\ncertificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and\nrevokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked\ncertificate until it expires. A deployed core's CAs change at their next configure.\nSince 1.42 `GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core's ISPs with\ntheir routers and services, an enclave's hosts, and for a rollout a branch for each stage that builds something. A\nguest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and\nAnsible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build\nnothing.\nSince 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management\naddress and image).\nValidating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and\nhosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance\nallocates again.\nThe map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.\nSince 1.44 a deployment can retry a failed rollout by itself: its options `auto_retry` (off unless set) and\n`auto_retry_attempts` (2; at most 5), which change at any time. The retry is a job like one a person asks for\n(`retry_of`, resuming at the failed stage), by `auto-retry`, with `retry_number`, `retry_limit` and `not_before`: it is\nqueued until then (a minute after the first failure, five after later ones), so deploys and core jobs answer 409\nmeanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the\npreflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,\nwhich ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.\nSince 1.45 a host of an enclave may have `role_vars` of its own, shaped like the enclave's: its value for a variable\nreplaces the enclave's for that host, whole (every copy, with `count`). A role's variable with `per_host: false` in\n`GET /api/v1/roles` is the enclave's alone (`ghosts-client`'s `api_url` and `api_host`, `ad-dc`'s), and a host that\nsets one is the error `ENCLAVE_WIDE_ROLE_VAR`. `MISSING_ROLE_VAR` is per host: the enclave's value or its own\nsatisfies it. A host's variables for a role it doesn't have are ignored, with the warning `UNUSED_ROLE_VARS`.\nSince 1.46 a host of an enclave may have a `login`: an account for its users (`user`, optional `password` and\n`ssh_keys`, `sudo` off unless true), made when the host is configured, on Linux hosts (on a Windows or OCI host it is\nthe error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every\nother guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console\nopens as the login user, and a desktop host's session is its own.\nSince 1.47 enclaves are published for every deployment: `/api/v1/library/enclaves`, at the server's root, lists them\nwith their numbered versions (who published each, when, from which deployment, and the core it was valid on) and\nreturns a version's spec to anyone signed in. `POST /api/v1/library/enclaves` publishes a deployment's stored spec\n(builders and admins, who must see the deployment): it must resolve without errors on that deployment's core, and\n`?dry_run=true` reports the findings and the variables that look like secrets or site addresses without publishing.\n`POST /api/v1/library/enclaves/{slug}/versions/{number}/use` copies a version into a deployment's own store (build\naccess), so drafts, rollouts and instances use it as any stored enclave and later changes to the library never reach\nthe deployment; the copy's origin is the enclave's `library` (`GET /api/v1/enclaves`), kept beside the spec, whose\nhash it doesn't change. A slug the deployment has for something else is refused (409): `store_as` names another. A\nslug's publisher and admins publish new versions of it and unpublish it (`DELETE`); copies stay.\nValidating with `core_only=true` checks a spec against the core alone, without what live instances hold or capacity.\n\nTear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a\njob: poll it, read its log, cancel it, or retry it from the stage that failed.",
-    "version": "1.47.0"
+    "description": "What the simulated internet offers and how it is doing, and the enclaves built at its edge: the\ndeployed core version, its inventory (routers, links and core services with their addresses and status)\nand DNS (every zone and record), shipped versions and their snapshots, capabilities, attachment points, enclaves,\ninstances and their manifests, jobs, images and roles, the CA bundle and the map layer. The core itself is deployed,\nconfigured and destroyed through the API too.\n\nOne GraySpace runs several deployments, each a core and the enclaves on it. `GET /api/v1/deployments` lists them;\nevery other route is a deployment's, under its base URL `/deployments/{deployment}` (so the core is\n`/deployments/abc/api/v1/core`). Without the prefix, a route reaches the default deployment: that alias is\ndeprecated. A client such as GHOSTS takes the deployment's base URL as its GraySpace address.\n\nEvery route needs a bearer token, sent as `Authorization: Bearer <token>`: the server's service token\n(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's: a session token from `POST /api/v1/auth/login`\nor a Keycloak sign-in (`GET /api/v1/auth/oidc/login`), or, where the server trusts a Keycloak realm, that\nrealm's access token for the `grayspace` audience.\nA person sees only the deployments they own or are a member of (others are 404), and may only do what their\naccess there allows (403 otherwise): `GET /api/v1/me` gives their role, and each deployment's `my_access`\nwhat they may do in it.\nLive updates come over the deployment's `/api/v1/events` websocket (`grayspace-events-v1.json`); deployments\nbeing created, changed and removed over `/api/v1/deployments/events` (`grayspace-deployments-events-v1.json`).\n\n**From nothing deployed to a core and a slice** (paths relative to the deployment's base URL):\n\n0. `POST /api/v1/deployments` with `{\"id\": \"abd\"}` (at the server's root), unless the deployment exists. It runs on the\n   default Proxmox connection; `placement` chooses another, or another node (`GET /api/v1/platform`).\n1. `GET /api/v1/core/preflight?version=grayspace/2026.11&scope=tier1`: is the site ready? Fix every `error`.\n2. `POST /api/v1/core/deploy` with `{\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}`: returns a job.\n3. `GET /api/v1/jobs/{id}` (or its streamed `/log`, or `/events`) until it succeeds; then `GET /api/v1/core` is `healthy`.\n4. `PUT /api/v1/enclaves/{slug}` with an enclave spec (`grayspace-enclave-v1.json`); fix any error findings.\n5. `POST /api/v1/instances` with `{\"enclave\": \"<slug>\"}`: returns a job; when it succeeds, `GET /api/v1/instances/{id}` is the manifest.\n\nOr in one job: `PUT /api/v1/draft` with the core and the enclave instances the deployment should have\n(`{\"core\": {\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}, \"enclaves\": [{\"slug\": \"<slug>\", \"prefix\": \"bk\"}]}`),\n`GET /api/v1/deploy/plan` to see what would change, then `POST /api/v1/deploy`: a rollout job that destroys what the\ndraft no longer has, deploys or updates the core, and creates the instances, each as a child job (`GET /api/v1/jobs?parent={id}`).\nChange the draft and deploy again to change the deployment. Since 1.8 the draft's core may name a\npreset (`preset`), a saved set of runtime changes the rollout applies once the core is built. Since 1.10\nthe draft's `player` is the deployment's Player view: its applications, teams, and which core and enclave VMs\neach team sees (`GET /api/v1/player/guests`); the rollout applies it last, in its `player` stage.\nSince 1.11 a Proxmox connection may set `apply_parallelism` and `plan_parallelism`, Terraform's parallelism for the\ndeployments placed on it (applies and destroys: how many guests are created at once; plans).\nSince 1.12 a deployment's `options.use_custom_image` is deprecated and ignored: every deployment's Alpine guests use\nthe GraySpace image.\nSince 1.13 the core has no `grafana` guest (the web app has the dashboards): `GET /api/v1/player/guests` no longer\nlists it, and a draft's Player guest that names it is dropped (since 1.17 without a warning, when the draft is read or saved).\nSince 1.14 `GET /api/v1/player` has the view's `url` in Player's UI.\nSince 1.15 the draft's `player.assign` gives every guest of the core or of an enclave instance to teams; `player.guests`\nlists the guests whose teams differ.\nSince 1.16 `GET /api/v1/core/preview` (then `/api/v1/base/preview`) is a shipped version's map before it is deployed, and a Crucible connection may\nset `player_url`, Player's UI when it isn't the Player API URL without /api.\nSince 1.18 the core has no clients: a core version is ISPs, routers, links, DNS servers and CAs, and hosts on the\nsimulated internet are enclaves (`grayspace/2026.11`; `grayspace/2026.10` is retired). The inventory's `clients`, a\nversion summary's `clients` and the capabilities' `host_features` are deprecated and always empty or 0, `guest.update`\nno longer comes for a `client`, and `client.move` is no longer a core action (a preset that has one lists it in its\n`problems`), and a draft's Player guest that names one is dropped without a warning. An image with the `desktop`\nfeature (`grayspace-desktop`) is a desktop in the browser.\nSince 1.19 enclaves have no presets: an enclave is what its spec builds, and a variant is another enclave. The routes\n`/api/v1/enclaves/{slug}/presets` and `/api/v1/instances/{id}/presets` are gone, a draft's `enclaves[].preset` is\ndeprecated and ignored, an instance and a planned instance no longer have `preset` and `active_preset`, and the plan has\nno `preset:<id>` stages. An instance's actions are live changes its reset undoes. Core presets are unchanged.\nSince 1.20 `POST /api/v1/enclaves/{slug}/validate` takes `instance`, a draft's prefix, to check the spec as that\ninstance: when it is live and built from the enclave, its prefix, DNS names and links are its own, not conflicts.\nSince 1.21 a role can name the image types it runs on (`image_types`, e.g. `[vm]` for `ad-dc`), and a host whose image\nis another type gets `INCOMPATIBLE_ROLE`.\nSince 1.22 a rollout resumes only while the draft is the one it deployed: after the draft changes, retrying it is refused\n(409; deploy instead), and `GET /api/v1/deploy/plan` has `resumable_rollout`, the last rollout when it can still be\nretried. A destroyed instance is no longer managed by the draft, however it was destroyed.\nSince 1.23 a Proxmox connection chooses the proxy its deployments' guests install packages through (`proxy_mode`: `site`,\nthe site file's, by default; `none`; or `custom`, with `proxy` and `no_proxy`).\nSince 1.24 the hosts of a site with a domain controller (an `ad-dc` host) use it as their resolver (an allocated host's\n`resolver`); the DC keeps the core resolver, its DNS's forwarder. A site's `resolver` is still the core's.\nSince 1.25 the core has no GHOSTS VM: enclave hosts run GHOSTS clients (the `ghosts-client` role), which report to a\nGHOSTS server outside the simulated internet. A deployment's `options.deploy_ghosts` is deprecated and ignored,\n`GET /api/v1/player/guests` no longer lists `ghosts`, a draft's Player guest that names it is dropped without a warning,\nand the core preflight has no `ghosts-vm` check.\nSince 1.26 the base is called the core. Its routes are at `/api/v1/core` (`/api/v1/core/presets` and `/actions` too), and\n`/api/v1/base` is their deprecated alias. Responses name it `core` as well as `base`: a draft's and a plan's `core`,\na deployment's `core` and its summary's `last_core_job`, a manifest's `core`, capabilities' `core`, `core_jobs` and\n`core_jobs_unavailable_reason`, and the Player guests' `core`. A draft takes `core` or `base` (both, only if they are the same),\nand enclave validation and presets `?core=` or `?base=`. The `base` names are deprecated and go in 2.0. Values keep their\nnames until then: the `base` rollout stage, job kinds such as `deploy_base`, a job's `base` target, the `base` Player\nscope and DNS origin, and the `base` enclave.\nSince 1.27 the core actions (`POST /api/v1/core/actions`) include `interface.down` and `interface.up`, with a target\n`hostname:interface`: a router's interface on a link between two routers (one end of the link: its peer's interface\nstays up, and the BGP session and OSPF adjacency over the link time out) or on its customer network, which cuts off\nthe enclave instances attached there (the answer's `attached_instances`). Reset changes brings it up, and a preset\nmay hold `interface.down`. A link with an interface shut down is held by the core, like one with conditions: an\ninstance's link actions on it get `LINK_OWNED`, and an enclave can't take it over.\nSince 1.28 a Proxmox connection can put the Proxmox firewall on the management NIC of every guest of its deployments, so\nusers of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with\nthe addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there\n(`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).\nSince 1.29 management isolation is the default: a new Proxmox connection is `enforce` unless it sets `management_firewall`,\nso creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode\n(`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the\ndatacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall\npermissions. The guests' IP filter follows their DHCP leases. Only admins see and use a Proxmox connection that isn't at\n`enforce`: for everyone else `GET /api/v1/platform` leaves it out (its `default_proxmox` is then the first that is), and a\ndeployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where\n`ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a\nmanagement rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).\nSince 1.31 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace-rocky-lxc` and `grayspace-rocky-vm`\nimages), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has\nno domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13\nimages (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.\nSince 1.32 an image's `os_family` may be `kali`: the `grayspace-kali-desktop` image (feature `desktop`), a Kali\nworkstation with its command line tools, Burp Suite and Wireshark, which the `ghosts-client` role supports.\nSince 1.33 an image has an `os_version`, the OS release (e.g. `24.04`; none for application containers), and the\nshipped images' descriptions say what an image adds without repeating its OS release or the roles it supports: a\nrole's `os_families` and `image_types` say which images it runs on.\nSince 1.34 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`\nwith only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,\nand an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from\nthe other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer\n(it was `unknown`, which also means a deployed core whose health can't be read).\nA core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:\nGraySpace uploads no snippets, so the file storage needs only `vztmpl` content.\nSince 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach the guests on the management network\nthrough (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime\nactions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose\nclient runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.\nSince 1.36 Player opens a deployment's desktop hosts in GraySpace's desktop page,\n`/d/{deployment}/desktop/{hostname}` at the server's public address, in a new tab, rather than in Proxmox's console. A\nmember of a Player team that sees a desktop may open it (its websocket, `/ws/desktop/{hostname}`) without being the\ndeployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is\ntheirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and\n`GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).\nSince 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it\ncan't be created. A draft that would create or replace an instance with one has a problem in `GET /api/v1/deploy/plan`\nand can't be rolled out, so no destroy stage runs first. Internet hosts go beside a site, not instead of one. An\nenclave saved without a site is still stored, and gets the finding when it is validated.\nSince 1.38 a core deploy that fails once it has made guests leaves the core deployed (`core.status` is its health, not\n`not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer\nresumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and\n`resumable_rollout` is null, as after a change to the draft.\nSince 1.39 `GET /api/v1/capabilities` offers an enclave only where it can attach: an ISP's `locations` are those where\none of its routers has a customer network, and an ISP without any is left out. Attaching elsewhere was already the\nerror `NO_CUSTOMER_NET`.\nSince 1.40 a deployment's `summary.active_job` is the job as it was started: during a rollout the rollout itself, whose\n`stage` says where it is (`base`, `create:<id>`), not the job that stage runs; an enclave's job only when it was\nstarted on its own; and a queued destroy of the core while its enclaves are destroyed first.\nSince 1.41 each core CA's web app has its own accounts, which users of the simulated internet register themselves: a\nuser issues, sees and revokes their own certificates there and nobody else's. An account is one CA's. The page is\nserved over HTTPS on port 8443, with a certificate the CA issues to itself (step-ca has 443), and port 80 redirects\nthere. What GraySpace issues on a CA (an enclave's certificates, the web UI's CA view) belongs to `grayspace`, a name\nno account can take, so no user of a CA's page sees or revokes an enclave's certificate; GraySpace lists every\ncertificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and\nrevokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked\ncertificate until it expires. A deployed core's CAs change at their next configure.\nSince 1.42 `GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core's ISPs with\ntheir routers and services, an enclave's hosts, and for a rollout a branch for each stage that builds something. A\nguest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and\nAnsible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build\nnothing.\nSince 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management\naddress and image).\nValidating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and\nhosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance\nallocates again.\nThe map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.\nSince 1.44 a deployment can retry a failed rollout by itself: its options `auto_retry` (off unless set) and\n`auto_retry_attempts` (2; at most 5), which change at any time. The retry is a job like one a person asks for\n(`retry_of`, resuming at the failed stage), by `auto-retry`, with `retry_number`, `retry_limit` and `not_before`: it is\nqueued until then (a minute after the first failure, five after later ones), so deploys and core jobs answer 409\nmeanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the\npreflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,\nwhich ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.\nSince 1.45 a host of an enclave may have `role_vars` of its own, shaped like the enclave's: its value for a variable\nreplaces the enclave's for that host, whole (every copy, with `count`). A role's variable with `per_host: false` in\n`GET /api/v1/roles` is the enclave's alone (`ghosts-client`'s `api_url` and `api_host`, `ad-dc`'s), and a host that\nsets one is the error `ENCLAVE_WIDE_ROLE_VAR`. `MISSING_ROLE_VAR` is per host: the enclave's value or its own\nsatisfies it. A host's variables for a role it doesn't have are ignored, with the warning `UNUSED_ROLE_VARS`.\nSince 1.46 a host of an enclave may have a `login`: an account for its users (`user`, optional `password` and\n`ssh_keys`, `sudo` off unless true), made when the host is configured, on Linux hosts (on a Windows or OCI host it is\nthe error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every\nother guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console\nopens as the login user, and a desktop host's session is its own.\nSince 1.47 enclaves are published for every deployment: `/api/v1/library/enclaves`, at the server's root, lists them\nwith their numbered versions (who published each, when, from which deployment, and the core it was valid on) and\nreturns a version's spec to anyone signed in. `POST /api/v1/library/enclaves` publishes a deployment's stored spec\n(builders and admins, who must see the deployment): it must resolve without errors on that deployment's core, and\n`?dry_run=true` reports the findings and the variables that look like secrets or site addresses without publishing.\n`POST /api/v1/library/enclaves/{slug}/versions/{number}/use` copies a version into a deployment's own store (build\naccess), so drafts, rollouts and instances use it as any stored enclave and later changes to the library never reach\nthe deployment; the copy's origin is the enclave's `library` (`GET /api/v1/enclaves`), kept beside the spec, whose\nhash it doesn't change. A slug the deployment has for something else is refused (409): `store_as` names another. A\nslug's publisher and admins publish new versions of it and unpublish it (`DELETE`); copies stay.\nValidating with `core_only=true` checks a spec against the core alone, without what live instances hold or capacity.\nSince 1.48 an admin does more to any deployment. `PATCH /api/v1/deployments/{id}` takes `owner`, to hand it to another\nbuilder or admin; the owner before stays as a member, with build access (use for a user).\n`DELETE /api/v1/deployments/{id}?force=true` removes one whose backend doesn't answer, going by the Terraform state files\nin its work tree: refused (409) while any of them has resources, can't be read or is locked by a Terraform run, so no\nguest is left behind. `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel` cancels a job and, if it is still running\na few seconds later, restarts the deployment's backend, which stops the job's Terraform or Ansible and frees the\ncluster's lock. `GET /api/v1/nodes` says who holds a cluster's lock from the holder's own record (`lock`: the\ndeployment, and its job or a command line's task, and since when); `lock_holder` was a guess before, which could name\na job that was waiting for the lock.\n\nTear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a\njob: poll it, read its log, cancel it, or retry it from the stage that failed.",
+    "version": "1.48.0"
   },
   "servers": [
     {
@@ -3268,7 +3268,7 @@
           "deployments"
         ],
         "summary": "Update Deployment",
-        "description": "name and description change any time; placement (a connection and node), options and\nrouter_password only while nothing is deployed, and the worker restarts with them (owners and\nadmins; router_password on its own, members with build access too). The Player options change\nwhile deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default: admins. proxmox\nand credentials are the connection's: refused.",
+        "description": "name and description change any time; placement (a connection and node), options and\nrouter_password only while nothing is deployed, and the worker restarts with them (owners and\nadmins; router_password on its own, members with build access too). The Player options change\nwhile deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default and\nowner: admins. The owner before stays as a member (build access; use for a user). proxmox and\ncredentials are the connection's: refused.",
         "operationId": "update_deployment_api_v1_deployments__deployment_id__patch",
         "security": [
           {
@@ -3324,7 +3324,7 @@
           "deployments"
         ],
         "summary": "Delete Deployment",
-        "description": "Remove a deployment that has nothing deployed. A managed deployment's directory is deleted;\nan adopted tree is only forgotten. Owners and admins.",
+        "description": "Remove a deployment that has nothing deployed. A managed deployment's directory is deleted;\nan adopted tree is only forgotten. Owners and admins.\n\nIts backend says what is deployed, so one that doesn't answer can't be removed. force (admins)\ngoes by the Terraform state files instead: the core's, every enclave instance's workspace, the\nimages' and the Player view's. Any state with resources, one that can't be read, or one a\nTerraform run has locked refuses it (409, naming the file): nothing is removed that would leave\nguests behind. While the backend does answer, what it says is checked as well.",
         "operationId": "delete_deployment_api_v1_deployments__deployment_id__delete",
         "security": [
           {
@@ -3340,11 +3340,26 @@
               "type": "string",
               "title": "Deployment Id"
             }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Admins (since 1.48): remove it though its backend doesn't answer, when every Terraform state in its work tree can be read and has no resources",
+              "default": false,
+              "title": "Force"
+            },
+            "description": "Admins (since 1.48): remove it though its backend doesn't answer, when every Terraform state in its work tree can be read and has no resources"
           }
         ],
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "403": {
+            "description": "force is for admins"
           },
           "409": {
             "description": "Something is still deployed"
@@ -3525,6 +3540,78 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/deployments/{deployment_id}/jobs/{job_id}/force-cancel": {
+      "post": {
+        "tags": [
+          "deployments"
+        ],
+        "summary": "Force Cancel Job",
+        "description": "Stop a job that a cancel doesn't stop (admins, since 1.48). The deployment's backend is asked\nto cancel it (POST /deployments/{id}/api/v1/jobs/{job}/cancel) and gets a few seconds; if the job\nis still running then, or the backend didn't take the cancel, the backend is restarted: it\ninterrupts the job's Terraform or Ansible and kills what doesn't stop, the cluster's lock goes\nwith it, and the job is cancelled when it starts again (failed, as interrupted, when the cancel\nnever reached it). Every other job running in the deployment stops too, as on any restart. A\nqueued job is only cancelled: it never starts.",
+        "operationId": "force_cancel_job_api_v1_deployments__deployment_id__jobs__job_id__force_cancel_post",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deployment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForceCancel"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only admins"
+          },
+          "404": {
+            "description": "No such deployment or job"
+          },
+          "409": {
+            "description": "The job has finished"
           },
           "422": {
             "description": "Validation Error",
@@ -8780,6 +8867,33 @@
         "title": "Finding",
         "description": "A problem or note about a spec. An error blocks an instance; a warning doesn't."
       },
+      "ForceCancel": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job",
+            "description": "The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; null when the deployment's backend hasn't answered since"
+          },
+          "restarted": {
+            "type": "boolean",
+            "title": "Restarted",
+            "description": "Whether the deployment's backend was restarted: the job was still running after the cancel, or the backend didn't take the cancel. Every job running in it stopped with it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "restarted"
+        ],
+        "title": "ForceCancel",
+        "description": "What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."
+      },
       "Guests": {
         "properties": {
           "base": {
@@ -10465,6 +10579,72 @@
         "title": "LinkCondition",
         "description": "Conditions on a core link, applied while the instance exists."
       },
+      "LockHolder": {
+        "properties": {
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment",
+            "description": "The deployment whose job or task it is"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job",
+            "description": "The job (GET /deployments/{deployment}/api/v1/jobs/{job}); null for a task run from the command line (task apply, destroy, configure)"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command",
+            "description": "What a command line's task runs, e.g. `task apply`"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "When it took the lock"
+          }
+        },
+        "type": "object",
+        "title": "LockHolder",
+        "description": "Who holds a cluster's lock, as they wrote into the lock file after taking it (since 1.48)."
+      },
       "Login": {
         "properties": {
           "user": {
@@ -11076,7 +11256,18 @@
               }
             ],
             "title": "Lock Holder",
-            "description": "The deployment whose job is running, when one is"
+            "description": "The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: a deployment on the node with a running job, which could be one waiting for the lock"
+          },
+          "lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LockHolder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who holds the lock; null when nobody does, or the holder left no record that can be believed (its process is gone, or it is an older GraySpace's)"
           }
         },
         "type": "object",
@@ -14118,6 +14309,18 @@
             ],
             "title": "Router Password",
             "description": "Root password of the core's containers: routers, core DNS and CAs, Prometheus (TF_VAR_router_password). Write-only. Set when they are created, so it changes only while nothing is deployed. Members with build access may set it on its own; empty clears it, and the site's TF_VAR_router_password applies"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner",
+            "description": "Admins only (since 1.48): hand the deployment to this builder or admin. The owner before becomes a member, with build access (use for a user), unless they are one already"
           }
         },
         "type": "object",

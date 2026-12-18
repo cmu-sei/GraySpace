@@ -21,6 +21,7 @@ from control import registry, worker_env
 from control.worker_log import WorkerLog
 from control.models import WorkerStatus
 from control.settings import settings
+from services import commands
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,9 @@ LOG_LINE_LIMIT = 1024 * 1024
 # 60, and on Kubernetes terminationGracePeriodSeconds must be 60 or more (its default is 30).
 WORKER_REQUEST_SECONDS = 5
 WORKER_STOP_SECONDS = 45
+# What a command a killed worker left running gets after its interrupt, before it is killed too
+# (runner.SHUTDOWN_GRACE_SECONDS, what the worker would have given it)
+COMMAND_STOP_SECONDS = 25
 
 
 def _die_with_parent():
@@ -62,6 +66,32 @@ def _stop_leftover(pidfile: Path):
             if not Path(f"/proc/{pid}").exists():
                 break
             time.sleep(0.25)
+
+
+async def stop_commands(deployment_id: str) -> int:
+    """Stop the Terraform and Ansible commands a worker that is gone left running, and return how
+    many there were. A worker that stops interrupts its own (services/slices/runner.py), so this
+    finds something only after one was killed or crashed: its commands run in their own sessions and
+    would go on without the node lock, beside the next worker's jobs. Interrupted first, as a job
+    would (Terraform saves its state), then killed."""
+    directory = registry.run_dir(deployment_id) / "commands"
+    entries = await asyncio.to_thread(commands.listed, directory)
+    live = [e for e in entries if commands.signal_group(e, signal.SIGINT)]
+    for entry in live:
+        logger.warning("Worker %s left %s (process group %s, job %s) running; interrupting it", deployment_id,
+                       entry["command"], entry["pgid"], entry["job"])
+    deadline = time.monotonic() + COMMAND_STOP_SECONDS
+    remaining = live
+    while remaining and time.monotonic() < deadline:
+        await asyncio.sleep(0.2)
+        remaining = [e for e in remaining if commands.alive(e)]
+    for entry in remaining:
+        logger.warning("%s (process group %s) of worker %s didn't stop within %s seconds; killing it", entry["command"],
+                       entry["pgid"], deployment_id, COMMAND_STOP_SECONDS)
+        commands.signal_group(entry, signal.SIGKILL)
+    for entry in entries:
+        commands.forget(entry["path"])
+    return len(live)
 
 
 def client(deployment_id: str, timeout=None) -> httpx.AsyncClient:
@@ -156,6 +186,8 @@ class Worker:
         run = registry.run_dir(self.id)
         sock = registry.socket_path(self.id)
         await asyncio.to_thread(_stop_leftover, run / "worker.pid")
+        # Before the next worker's jobs: what a worker that crashed or was killed left running
+        await stop_commands(self.id)
         sock.unlink(missing_ok=True)
         await self._end_log()
         self.log = WorkerLog(self.id, run / "worker.log")
@@ -213,6 +245,8 @@ class Worker:
     async def stop(self):
         self.stopping = True
         await self._kill()
+        if registry.directory(self.id).is_dir():
+            await stop_commands(self.id)
         await self._end_log()
         if self.task is not None:
             self.task.cancel()

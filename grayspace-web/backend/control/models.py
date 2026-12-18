@@ -304,6 +304,8 @@ class UpdateDeployment(BaseModel):
     options: Optional[DeploymentOptions] = None
     router_password: Optional[str] = Field(None, description=ROUTER_PASSWORD + ". Members with build access may set it on its "
                                            "own; empty clears it, and the site's TF_VAR_router_password applies")
+    owner: Optional[str] = Field(None, description="Admins only (since 1.48): hand the deployment to this builder or admin. The owner "
+                                 "before becomes a member, with build access (use for a user), unless they are one already")
 
     @field_validator("router_password")
     @classmethod
@@ -353,6 +355,14 @@ class JobBrief(BaseModel):
 class DraftState(BaseModel):
     saved: bool = Field(..., description="Whether anyone saved a draft (PUT /deployments/{id}/api/v1/draft)")
     changes: Optional[bool] = Field(None, description="Whether deploying the draft would change anything")
+
+
+class ForceCancel(BaseModel):
+    """What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."""
+    job: Optional[Dict[str, Any]] = Field(None, description="The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; "
+                                          "null when the deployment's backend hasn't answered since")
+    restarted: bool = Field(..., description="Whether the deployment's backend was restarted: the job was still running after the "
+                            "cancel, or the backend didn't take the cancel. Every job running in it stopped with it")
 
 
 class DeploymentSummary(BaseModel):
@@ -537,6 +547,16 @@ class Capacity(BaseModel):
     storage_free: Optional[int] = None
 
 
+class LockHolder(BaseModel):
+    """Who holds a cluster's lock, as they wrote into the lock file after taking it (since 1.48)."""
+    deployment: Optional[str] = Field(None, description="The deployment whose job or task it is")
+    job: Optional[str] = Field(None, description="The job (GET /deployments/{deployment}/api/v1/jobs/{job}); null for a task run "
+                               "from the command line (task apply, destroy, configure)")
+    command: Optional[str] = Field(None, description="What a command line's task runs, e.g. `task apply`")
+    pid: Optional[int] = None
+    since: Optional[str] = Field(None, description="When it took the lock")
+
+
 class Node(BaseModel):
     connection: Optional[str] = Field(None, description="The Proxmox connection; null for an adopted tree that matches none")
     connection_name: Optional[str] = None
@@ -545,7 +565,10 @@ class Node(BaseModel):
     deployments: List[str]
     capacity: Optional[Capacity] = Field(None, description="From Proxmox, or a running deployment's capabilities; null when neither answers")
     locked: bool = Field(..., description="Whether a job holds the cluster's lock now (locks/<host>.lock)")
-    lock_holder: Optional[str] = Field(None, description="The deployment whose job is running, when one is")
+    lock_holder: Optional[str] = Field(None, description="The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: "
+                                       "a deployment on the node with a running job, which could be one waiting for the lock")
+    lock: Optional[LockHolder] = Field(None, description="Who holds the lock; null when nobody does, or the holder left no record "
+                                       "that can be believed (its process is gone, or it is an older GraySpace's)")
 
 
 # ----- The enclave library (control/library.py): enclaves published for every deployment -----

@@ -1,6 +1,7 @@
 """scripts/converge.sh and scripts/with-node-lock.sh, with a fake terraform on PATH."""
 
 import fcntl
+import json
 import os
 import subprocess
 import tempfile
@@ -99,6 +100,30 @@ class NodeLock(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - started, 0.9)
         self.assertIn("Waiting for the node lock", result.stdout)
         self.assertTrue(result.stdout.endswith("ran\n"))
+
+    def test_records_itself_as_the_holder_and_a_waiter_leaves_the_record(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(d)])
+        lock = d / "node.lock"
+        env = {**os.environ, "GRAYSPACE_LOCK_FILE": str(lock), "TF_VAR_environment_id": "abc"}
+        held = subprocess.run([str(LOCK), "cat", str(lock)], env=env, capture_output=True, text=True)
+        record = json.loads(held.stdout)
+        self.assertEqual((record["deployment"], record["job"], record["command"]), ("abc", None, "cat node.lock"))
+        self.assertGreater(record["pid"], 1)
+        self.assertEqual(lock.read_text(), "")  # emptied on the way out
+        # A holder's record (an API job's) is still there when a task has started to wait
+        mine = json.dumps({"deployment": "abd", "job": "j1", "pid": os.getpid(), "since": "t"})
+        with open(lock, "a+") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            holder.write(mine)
+            holder.flush()
+            waiter = subprocess.Popen([str(LOCK), "true"], env=env, stdout=subprocess.PIPE, text=True)
+            self.assertIn("Waiting for the node lock", waiter.stdout.readline())
+            self.assertEqual(lock.read_text(), mine)
+            holder.truncate(0)
+            fcntl.flock(holder, fcntl.LOCK_UN)
+        self.assertEqual(waiter.wait(10), 0)
+        waiter.stdout.close()
 
     def test_passes_the_exit_code(self):
         d = Path(tempfile.mkdtemp())
