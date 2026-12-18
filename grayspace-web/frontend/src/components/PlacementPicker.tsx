@@ -63,7 +63,7 @@ export const PlacementPicker: React.FC<Props> = ({ platform, placement, options,
       <label className="gs-row" title={crucible.length ? undefined : 'An admin adds a Crucible connection in Admin > Platform'}>
         <input type="checkbox" disabled={disabled || !crucible.length} checked={Boolean(options.player)}
           onChange={(e) => onChange(placement, { ...options, player: e.target.checked, player_connection: e.target.checked ? options.player_connection ?? (crucible.length === 1 ? crucible[0].id : null) : null })} />
-        Create a Crucible Player view {!crucible.length && <span className="gs-muted">(no Crucible connection yet)</span>}
+        Create a Player view {!crucible.length && <span className="gs-muted">(no Crucible connection yet)</span>}
       </label>
       {options.player && crucible.length > 1 && (
         <div className="gs-field" style={{ marginTop: 6 }}>

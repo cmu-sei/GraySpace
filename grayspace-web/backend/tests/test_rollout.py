@@ -101,7 +101,7 @@ class FromNothing(Simulated):
         with patch.dict(os.environ, {"DEV_SIMULATION_FAIL": "create_instance:configure"}):
             job = self.deploy()
         self.assertEqual((job.state, job.stage), ("failed", "create:mb"))
-        self.assertIn("failed at configure", job.error)
+        self.assertEqual(job.error.split(": ")[0], f'Create enclave mb failed at "Configure the hosts" (enclave create {job.children[-1]})')
         base_child, failed = (store.get_job(c) for c in job.children)
         self.assertEqual((base_child.state, failed.state, store.get_instance("mb").state), ("succeeded", "failed", "failed"))
         retry = runner.new_job(job.kind, job.target, job.stages, resume_from=job.stage, retry_of=job.id, result=job.result)

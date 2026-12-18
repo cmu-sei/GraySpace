@@ -143,6 +143,15 @@ describe('the header', () => {
 });
 
 describe('the deployments home', () => {
+  it('says core, never base: a running job in words, not its kind and stage as stored', async () => {
+    const active = { id: 'j', kind: 'rollout', state: 'running', stage: 'base', attempt: null };
+    renderAt('/', [deployment('ex1', { summary: { instances_live: 0, instances_failed: 0, active_job: active } }),
+      deployment('lab', { summary: { instances_live: 0, instances_failed: 0, active_job: { id: 'k', kind: 'deploy_base', state: 'running', stage: 'apply', attempt: 'apply attempt 2/6' } } })]);
+    expect(await screen.findByText('⟳ Deploy: the core')).toBeInTheDocument();
+    expect(screen.getByText('⟳ Deploy core: apply (apply attempt 2/6)')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bbase\b/i);
+  });
+
   it('lists them, and offers New deployment to builders', async () => {
     renderAt('/', [deployment('ex1', LIVE), deployment('lab')]);
     expect(await screen.findByText('ex1')).toBeInTheDocument();
@@ -164,7 +173,7 @@ describe('the deployments home', () => {
 
   it("doesn't send a deployment whose backend isn't answering away from its map", async () => {
     renderAt('/d/ex1/map', [deployment('ex1', { core: { status: 'unreachable' }, summary: null })]);
-    expect(await screen.findByText(/backend isn't answering/)).toBeInTheDocument();
+    expect(await screen.findByText(/Can't reach ex1's backend\. Its status is unknown until it responds/)).toBeInTheDocument();
     expect(screen.queryByText('workspace ex1 build')).not.toBeInTheDocument();
   });
 

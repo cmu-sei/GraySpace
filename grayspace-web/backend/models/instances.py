@@ -22,6 +22,16 @@ def stage_title(kind: str, stage: str) -> str:
     return pattern.format(target) if pattern else stage
 
 
+# What a job is, in a sentence about it: the kinds keep their names from before the base was the core
+KIND_WORDS = {"rollout": "deploy", "deploy_base": "core deploy", "configure_base": "core configure", "destroy_base": "core destroy",
+              "create_instance": "enclave create", "destroy_instance": "enclave destroy", "plan_slice": "enclave plan"}
+
+
+def job_words(job) -> str:
+    """'core deploy j-1a2b', for messages people read."""
+    return f"{KIND_WORDS.get(job.kind, job.kind)} {job.id}"
+
+
 # --- Allocation: everything GraySpace decided, fully resolved ---
 
 
@@ -54,7 +64,7 @@ class SiteAllocation(BaseModel):
     public_prefix: Optional[str] = Field(None, description="Routed sites: the /24 the edge announces")
     asn: Optional[int] = Field(None, description="Routed sites: the edge's private ASN")
     resolver: str = Field(..., description="Core resolver address of the site: its edge's, and its hosts' unless the site has a domain controller (an ad-dc host)")
-    crucible: bool = Field(False, description="The edge router is registered in the core's Crucible Player view")
+    crucible: bool = Field(False, description="The edge router is registered in the core's Player view")
 
 
 class HostAllocation(BaseModel):
@@ -80,7 +90,7 @@ class HostAllocation(BaseModel):
     memory: int
     disk: int
     managed: bool = Field(..., description="Reached by Ansible over a management NIC (not OCI)")
-    crucible: bool = Field(False, description="Registered in the core's Crucible Player view")
+    crucible: bool = Field(False, description="Registered in the core's Player view")
 
 
 class StaticAddress(BaseModel):

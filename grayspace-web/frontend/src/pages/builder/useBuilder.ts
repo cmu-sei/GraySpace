@@ -27,6 +27,8 @@ export interface Builder {
   setBase: (base: DraftBase | null) => void;
   select: (slug: string, on: boolean, prefix?: string) => void;
   setPrefix: (slug: string, prefix: string) => void;
+  /** The deployment has the Player option, so the draft may have a Player view */
+  playerEnabled: boolean;
   /** The Player view; null: none. Only with the deployment's Player option */
   player: DraftPlayer | null;
   setPlayer: (player: DraftPlayer | null) => void;
@@ -215,6 +217,6 @@ export const useBuilder = (canBuild: boolean, playerEnabled = false): Builder =>
 
   return useMemo(() => ({
     loading, error, versions, base, enclaves, library, specs, validations, capabilities, dirty: draftDirty || dirtySpecs.size > 0, saving,
-    savedAt, adopted, setBase, select, setPrefix, player, setPlayer, updateSpec, remove, save, readOnly,
-  }), [loading, error, versions, base, enclaves, library, specs, validations, capabilities, draftDirty, dirtySpecs, saving, savedAt, adopted, player, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+    savedAt, adopted, setBase, select, setPrefix, playerEnabled, player, setPlayer, updateSpec, remove, save, readOnly,
+  }), [loading, error, versions, base, enclaves, library, specs, validations, capabilities, draftDirty, dirtySpecs, saving, savedAt, adopted, playerEnabled, player, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 };

@@ -38,7 +38,7 @@ The core (the provider network GraySpace builds: ISPs, routers, links and core s
 **Slices** (`docs/slices.md`): additions at the edge of the core (sites, internet hosts, DNS, certificates), built as instances from a spec:
 
 - `grayspace-web/backend/services/slices/` - spec resolution and allocation (`plan.py`), file store (`store.py`), rendering (`render.py`), job runner and stages (`runner.py`, `stages.py`); shared by the API and `slicectl.py` (the CLI behind `task slice:*`)
-- `terraform/slice/` - one workspace per instance (`crucible.tf` registers its guests in the core's Crucible Player view, from the core state's `crucible` output); `terraform/images/` - one download per image across instances
+- `terraform/slice/` - one workspace per instance (`crucible.tf` registers its guests in the core's Player view, from the core state's `crucible` output); `terraform/images/` - one download per image across instances
 - `ansible/slice.yml` (per-instance inventory in `ansible/slice-inventory/`, never `ansible/inventory/`), `ansible/slice-attach.yml` (routed sites' BGP neighbors on core routers), roles in `ansible/roles/` (catalog metadata in `meta/grayspace.yml`)
 - `images/images.csv` - the slice image catalog; `examples/slices/` - example specs, validated against every shipped core version by the backend tests
 - `scripts/with-node-lock.sh` (one flock for apply, destroy, configure and jobs), `scripts/converge.sh` (plan to a file and apply it until `plan -detailed-exitcode` is 0), `scripts/check_slice_attachments.py` (core guard)

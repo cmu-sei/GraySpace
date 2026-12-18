@@ -5,7 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from models.instances import JobAccepted, JobRecord
+from models.instances import JobAccepted, JobRecord, job_words
 from services import base_jobs, rollout
 from services.auth import require_token
 from services.jobs_api import require_base_jobs, require_jobs
@@ -94,7 +94,7 @@ async def retry_job(job_id: str):
     if job.kind == rollout.KIND:
         active = base_jobs.active_base_job()
         if active:
-            raise HTTPException(status_code=409, detail=f"Job {active.id} ({active.kind}) is {active.state}")
+            raise HTTPException(status_code=409, detail=f"The {job_words(active)} is {active.state}")
         stale = rollout.not_resumable(job)
         if stale:
             raise HTTPException(status_code=409, detail=stale)
@@ -106,7 +106,7 @@ async def retry_job(job_id: str):
     if job.kind in base_jobs.KIND_NAMES:
         active = base_jobs.active_base_job()
         if active:
-            raise HTTPException(status_code=409, detail=f"Core job {active.id} ({active.kind}) is {active.state}")
+            raise HTTPException(status_code=409, detail=f"The {job_words(active)} is {active.state}")
         retry = new_job(job.kind, job.target, job.stages, resume_from=job.stage, retry_of=job.id, result=job.result)
         runner.submit(retry)
         return JobAccepted(job=retry)

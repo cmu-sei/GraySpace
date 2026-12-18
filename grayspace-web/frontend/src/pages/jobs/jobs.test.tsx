@@ -90,7 +90,9 @@ describe('a job', () => {
 
   it('retries from the failed stage, for those who build', async () => {
     const { calls, retried } = renderDetail(job({ state: 'failed', error: 'Ansible failed' }), true);
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry from apply' }));
+    // The button says Retry; where it resumes is its hint
+    expect(await screen.findByRole('button', { name: 'Retry' })).toHaveAttribute('title', 'Resumes at "Apply the instance"');
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     await screen.findByText('Ansible failed');
     await new Promise((r) => setTimeout(r, 0));
     expect(calls.some((c) => c.url === '/deployments/ex1/api/v1/jobs/j1/retry' && c.init?.method === 'POST')).toBe(true);
@@ -169,6 +171,16 @@ describe('a job', () => {
     expect(await screen.findByText('Create instance mb')).toBeInTheDocument();
     expect(await screen.findByText('waiting')).toBeInTheDocument();
     expect(screen.getByText('succeeded')).toBeInTheDocument();
+  });
+});
+
+describe('a core job', () => {
+  it('reads as the core: its target is stored as base, its name before 1.26', async () => {
+    renderDetail(job({ id: 'c1', kind: 'deploy_base', target: 'base', state: 'failed', stages: ['apply', 'configure'], stage: 'configure', error: 'Ansible failed',
+      stage_titles: { apply: 'Create the routers and services', configure: 'Configure routing and services' } }), true);
+    expect(await screen.findByText('core')).toHaveClass('gs-tag');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bbase\b/i);
   });
 });
 

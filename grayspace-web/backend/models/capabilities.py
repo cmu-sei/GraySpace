@@ -115,7 +115,7 @@ class Capabilities(BaseModel):
     jobs_unavailable_reason: Optional[str] = None
     base_jobs: bool = Field(False, description="Deprecated (contract 1.26): the same as `core_jobs`", json_schema_extra={"deprecated": True})
     crucible: bool = Field(
-        False, description="Whether the deployment has a Crucible Player view (its Player step decides which guests; crucible: true pre-assigns a host or site to its default team)"
+        False, description="Whether the deployment has a Player view (its Player step decides which guests; crucible: true pre-assigns a host or site to its default team)"
     )
     base_jobs_unavailable_reason: Optional[str] = Field(None, description="Deprecated (contract 1.26): the same as "
                                                         "`core_jobs_unavailable_reason`", json_schema_extra={"deprecated": True})

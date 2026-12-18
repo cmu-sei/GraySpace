@@ -121,6 +121,20 @@ describe('the enclave editor', () => {
     return <EnclaveEditor spec={spec} caps={CAPS as never} readOnly={false} onChange={(s) => { setSpec(s); onChange(s); }} />;
   };
 
+  it('has the Player view checkbox for hosts only when the deployment has a Player view', () => {
+    const marked = { ...BANK, hosts: [{ ...BANK.hosts![0], crucible: true }] };
+    const changes: EnclaveSpec[] = [];
+    const { unmount } = render(<EnclaveEditor spec={marked} caps={CAPS as never} readOnly={false} onChange={(s) => changes.push(s)} />);
+    expect(screen.queryByLabelText('Player view')).not.toBeInTheDocument();
+    // Hidden, not dropped: the spec is shared with deployments that have a view
+    fireEvent.change(screen.getAllByLabelText('Host name')[0], { target: { value: 'web9' } });
+    expect(changes[changes.length - 1].hosts![0]).toMatchObject({ name: 'web9', crucible: true });
+    unmount();
+    render(<EnclaveEditor spec={marked} caps={CAPS as never} readOnly={false} player onChange={() => undefined} />);
+    expect(screen.getAllByLabelText('Player view')[0]).toBeChecked();
+    expect(screen.queryByLabelText('Crucible')).not.toBeInTheDocument();
+  });
+
   it('edits one spec in the form and as YAML, keeping what the form does not show', () => {
     const changes: EnclaveSpec[] = [];
     render(<Harness onChange={(s) => changes.push(s)} />);
@@ -263,7 +277,7 @@ const wizard = (step: string, d = deployment('ex1')) => render(
 describe('the builder', () => {
   it('starts on the shipped versions with their preflight', async () => {
     serve();
-    wizard('base');
+    wizard('core');
     expect(await screen.findByText('grayspace/2026.11')).toBeInTheDocument();
     expect(screen.getByText('134 routers')).toBeInTheDocument();
     expect(await screen.findByText('Ready to deploy')).toBeInTheDocument();
@@ -273,7 +287,7 @@ describe('the builder', () => {
   it('sets the router password, then checks again', async () => {
     const calls = serve((url, init) => (init?.method === 'PATCH' && url.endsWith('/api/v1/deployments/ex1')
       ? { body: deployment('ex1', { secrets: ['router_password'] }) } : undefined));
-    wizard('base');
+    wizard('core');
     expect(await screen.findByText('not set')).toBeInTheDocument();
     const set = screen.getByRole('button', { name: 'Set' });
     fireEvent.change(screen.getByLabelText('Router password'), { target: { value: 'abc' } });
@@ -293,7 +307,7 @@ describe('the builder', () => {
 
   it("locks the router password once the core is deployed, while that can't be told, and without build access", async () => {
     serve();
-    const { unmount } = wizard('base', deployment('ex1', { secrets: ['router_password'], core: { status: 'healthy' } }));
+    const { unmount } = wizard('core', deployment('ex1', { secrets: ['router_password'], core: { status: 'healthy' } }));
     expect(await screen.findByText('set')).toBeInTheDocument();
     expect(screen.getByLabelText('Router password')).toBeDisabled();
     expect(screen.getByText(/destroy it to change the password/)).toBeInTheDocument();
@@ -301,16 +315,17 @@ describe('the builder', () => {
     const { unmount: unmount2 } = wizard('base', deployment('ex1', { my_access: ['read', 'operate'] }));
     expect(await screen.findByLabelText('Router password')).toBeDisabled();
     unmount2();
-    wizard('base', deployment('ex1', { core: { status: 'unreachable' }, summary: null }));
+    wizard('base', deployment('ex1', { name: 'Exercise 1', core: { status: 'unreachable' }, summary: null }));
     expect(await screen.findByLabelText('Router password')).toBeDisabled();
-    expect(screen.getAllByText(/backend isn't answering/).length).toBe(2);
+    expect(screen.getByText("Can't reach Exercise 1's backend. Its status is unknown until it responds. An admin can check the server logs.")).toBeInTheDocument();
+    expect(screen.getByText(/Can't reach the deployment's backend, so the password can't be changed/)).toBeInTheDocument();
   });
 
   it('previews a version: its map, and its ISPs with their routers', async () => {
     const router = (id: string, isp: string, location: string) => ({ type: 'Feature', id, geometry: { type: 'Point', coordinates: [0, 0] }, properties: { id, kind: 'router', isp, asn: 1, location } });
     serve((url) => (url.includes('/api/v1/core/preview?version=grayspace%2F2026.11&scope=full')
       ? { body: { type: 'FeatureCollection', features: [router('lum-chi', 'Lumen', 'Chicago'), router('lum-nyc', 'Lumen', 'New York'), router('ntt-tok', 'NTT', 'Tokyo')] } } : undefined));
-    wizard('base');
+    wizard('core');
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
     expect(await screen.findByTestId('preview-map')).toHaveTextContent('3 features');
     expect(screen.getByText('Lumen').closest('tr')!).toHaveTextContent('Lumen122');
@@ -366,7 +381,7 @@ describe('the builder', () => {
 
     serve(plan('r0'));
     wizard('review');
-    expect(await screen.findByRole('button', { name: 'Retry from create:old' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.getByText('Instance old is destroyed')).toBeInTheDocument();
   });
 

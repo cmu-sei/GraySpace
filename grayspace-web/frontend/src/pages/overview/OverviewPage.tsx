@@ -11,7 +11,7 @@ import { apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
 import { useTopologyStore } from '../../stores/topologyStore';
 import { DeployedBase, InstanceSummary, JobRecord } from '../../types/slices';
-import { ago, kindLabel, stageTitle } from '../jobs/format';
+import { ago, kindLabel, stageTitle, targetLabel } from '../jobs/format';
 import { StatePill } from '../jobs/JobDetail';
 
 const INSTANCE_TONE: Record<string, string> = { ready: 'ok', failed: 'bad', destroying: 'warn', pending: '', provisioning: 'info', configuring: 'info' };
@@ -227,7 +227,7 @@ export const OverviewPage: React.FC<{ deployment: Deployment }> = ({ deployment 
               <table className="gs-table gs-clickable">
                 <tbody>{jobs.map((j) => (
                   <tr key={j.id} onClick={() => navigate(`/d/${id}/jobs/${j.id}`)}>
-                    <td>{j.parent ? '↳ ' : ''}{kindLabel(j.kind)}</td><td><span className="gs-tag">{j.target}</span></td>
+                    <td>{j.parent ? '↳ ' : ''}{kindLabel(j.kind)}</td><td><span className="gs-tag">{targetLabel(j.target)}</span></td>
                     <td><StatePill state={j.state} /></td><td className="gs-muted">{ago(j.created)}</td>
                   </tr>
                 ))}</tbody>

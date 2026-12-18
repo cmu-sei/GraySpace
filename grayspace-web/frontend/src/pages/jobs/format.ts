@@ -19,6 +19,21 @@ export const KIND_LABELS: Record<string, string> = {
 
 export const kindLabel = (kind: string): string => KIND_LABELS[kind] || kind;
 
+/** A job's target as people read it: core jobs are stored with the target "base", its name before 1.26. */
+export const targetLabel = (target: string): string => (target === 'base' ? 'core' : target);
+
+const STAGE_WORDS: Record<string, string> = { base: 'the core', preset: 'the core preset', player: 'the Player view' };
+
+/** A stage's name in words, where the job record's stage_titles aren't at hand: "the core", "create mb", "apply". */
+export const stageLabel = (stage: string): string => {
+  const [step, id] = stage.split(':');
+  return id ? `${step} ${id}` : STAGE_WORDS[stage] ?? stage;
+};
+
+/** A job in a line, from what the deployments list has of it: "Deploy: create mb", "Deploy core: apply (apply attempt 2/6)". */
+export const briefLabel = (job: { kind: string; stage?: string | null; attempt?: string | null }): string =>
+  `${kindLabel(job.kind)}${job.stage ? `: ${stageLabel(job.stage)}` : ''}${job.attempt ? ` (${job.attempt})` : ''}`;
+
 // Terminal color codes, which Terraform writes; stripped from the whole log, as a stream chunk can end mid-code
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;

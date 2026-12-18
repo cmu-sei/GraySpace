@@ -98,7 +98,7 @@ Or in one job: `PUT /api/v1/draft` with the core and the enclave instances the d
 draft no longer has, deploys or updates the core, and creates the instances, each as a child job (`GET /api/v1/jobs?parent={id}`).
 Change the draft and deploy again to change the deployment. Since 1.8 the draft's core may name a
 preset (`preset`), a saved set of runtime changes the rollout applies once the core is built. Since 1.10
-the draft's `player` is the deployment's Crucible Player view: its applications, teams, and which core and enclave VMs
+the draft's `player` is the deployment's Player view: its applications, teams, and which core and enclave VMs
 each team sees (`GET /api/v1/player/guests`); the rollout applies it last, in its `player` stage.
 Since 1.11 a Proxmox connection may set `apply_parallelism` and `plan_parallelism`, Terraform's parallelism for the
 deployments placed on it (applies and destroys: how many guests are created at once; plans).
@@ -211,7 +211,7 @@ TAGS = [
      "and its lifecycle as jobs: preflight, deploy, configure, destroy"},
     {"name": "rollout", "description": "The draft (the core and enclave instances a deployment should have) and the rollout job "
      "that makes the deployment match it"},
-    {"name": "player", "description": "The deployment's Crucible Player view: what the draft's player section can use, and what is applied"},
+    {"name": "player", "description": "The deployment's Player view: what the draft's player section can use, and what is applied"},
     {"name": "capabilities", "description": "What a slice can use on a core version, and where it can attach"},
     {"name": "enclaves", "description": "Stored enclave specs, versioned by content: store, validate, plan"},
     {"name": "instances", "description": "Enclaves built on the core: create, inspect (the manifest), act on at runtime, destroy"},

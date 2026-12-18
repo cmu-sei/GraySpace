@@ -111,7 +111,7 @@ hosts:
     roles: [ghosts-client]
     size: { cores: 1, memory: 1024, disk: 8 }      # default: the image's size
     labels: { ghosts.pool: tellers }               # free-form, returned in the manifest
-    crucible: true                                 # participants see these in Crucible Player (every copy)
+    crucible: true                                 # in the Player view by default (every copy)
   - name: news
     internet: { isp: Arelion, location: Ashburn }
     image: ghosts-pandora
@@ -380,7 +380,7 @@ sessions; without a configured token they return 503. Browsers may call the API 
 - **Core version switches** need the instances destroyed first; the guard enforces it.
 - **Crucible.** `crucible: true` on a host (every copy of a counted host) or a site (its edge router)
   is a hint: in a deployment with a Player view, it puts the guest in the view's default team unless
-  the deployment's Player step assigns it otherwise ([deployments.md, The Player view](deployments.md#the-player-view)).
+  the deployment's Player view step assigns it otherwise ([deployments.md, The Player view](deployments.md#the-player-view)).
   `/capabilities` reports `crucible` when the deployment has a view; without one, marks give a
   `CRUCIBLE_OFF` warning. An adopted tree whose core Terraform module still makes the view
   (`TF_VAR_configure_crucible=true`) registers marked guests in its team as before

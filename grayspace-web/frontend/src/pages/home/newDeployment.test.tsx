@@ -23,7 +23,7 @@ describe('a new deployment', () => {
     expect(screen.getByLabelText('Node')).toHaveValue('pve1');
     fireEvent.change(screen.getByLabelText('ID'), { target: { value: 'ex2' } });
     fireEvent.change(screen.getByLabelText('Node'), { target: { value: 'pve2' } });
-    fireEvent.click(screen.getByLabelText(/Create a Crucible Player view/));
+    fireEvent.click(screen.getByLabelText(/Create a Player view/));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create and open the builder' })); });
     const post = calls.find((c) => c.init?.method === 'POST')!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ id: 'ex2', description: '', placement: { connection: 'site', node: 'pve2' },
@@ -34,7 +34,7 @@ describe('a new deployment', () => {
   it('asks which Crucible when there are two', async () => {
     open(TWO_CRUCIBLES);
     fireEvent.change(await screen.findByLabelText('ID'), { target: { value: 'ex2' } });
-    fireEvent.click(screen.getByLabelText(/Create a Crucible Player view/));
+    fireEvent.click(screen.getByLabelText(/Create a Player view/));
     expect(screen.getByRole('button', { name: 'Create and open the builder' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Crucible connection'), { target: { value: 'cru2' } });
     expect(screen.getByRole('button', { name: 'Create and open the builder' })).toBeEnabled();

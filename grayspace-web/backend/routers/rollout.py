@@ -6,7 +6,7 @@
 """
 from fastapi import APIRouter, Depends, HTTPException
 
-from models.instances import JobAccepted
+from models.instances import JobAccepted, job_words
 from models.rollout import DeployPlan, Draft, DraftUpdate
 from services import base_jobs, rollout
 from services.auth import require_token
@@ -49,7 +49,7 @@ async def deploy():
     that fails. Poll GET /jobs/{id} (its children, and GET /jobs?parent={id}); retry it to resume."""
     active = base_jobs.active_base_job()
     if active:
-        raise HTTPException(409, f"Job {active.id} ({active.kind}) is {active.state}; wait for it or cancel it")
+        raise HTTPException(409, f"The {job_words(active)} is {active.state}; wait for it or cancel it")
     found = rollout.plan()
     if found.problems:
         raise HTTPException(409, {"message": "The draft can't be deployed", "problems": found.problems})

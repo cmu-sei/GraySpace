@@ -9,6 +9,7 @@ import { deploymentState, isLive, STATE_LABELS } from '../../shell/deployments';
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { landing } from '../../shell/sections';
 import { Deployment } from '../../types/control';
+import { briefLabel } from '../jobs/format';
 import { NewDeploymentModal } from './NewDeploymentModal';
 
 const accessOf = (d: Deployment, username: string | undefined, admin: boolean): string | null => {
@@ -52,7 +53,7 @@ const Card: React.FC<{ d: Deployment; username?: string; admin: boolean }> = ({ 
         {d.owner && <span className="gs-tag">owner {d.owner}</span>}
         {access && <span className={`gs-pill ${access === 'use access' ? '' : 'info'}`}>you: {access}</span>}
       </div>
-      {job && <div className="gs-muted" style={{ marginTop: 8, fontSize: 11 }}>⟳ {job.kind}{job.stage ? `: ${job.stage}` : ''}{job.attempt ? ` (${job.attempt})` : ''}</div>}
+      {job && <div className="gs-muted" style={{ marginTop: 8, fontSize: 11 }}>⟳ {briefLabel(job)}</div>}
       {d.warnings.map((w) => <div key={w} className="gs-muted" style={{ marginTop: 6, fontSize: 11 }}>⚠ {w}</div>)}
       <div className="gs-muted" style={{ fontSize: 11, marginTop: 8 }}>{d.summary?.updated ? `updated ${when(d.summary.updated)}` : `created ${when(d.created)}`}</div>
     </Link>

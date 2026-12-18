@@ -240,9 +240,9 @@ leaves runtime changes as they are.
 **Admin > Platform** (admins) holds the Proxmox clusters and Crucible instances deployments run on:
 add a connection with its credentials and the nodes deployments can use (**Discover** fills their
 storage and bridges), **Test** it, and choose the default. A new deployment picks a connection and
-node, and whether it has a **Crucible Player view** ([Platform connections](deployments.md#platform-connections)).
+node, and whether it has a **Player view** ([Platform connections](deployments.md#platform-connections)).
 
-A deployment with a Player view has a **Player** step in its builder, before Review:
+A deployment with a Player view has a **Player view** step in its builder, before Review:
 
 - **View:** its name (`<deployment>-grayspace` unless set) and description.
 - **Applications:** from Player's application templates (VMs, maps, chat…), or a URL of your own.

@@ -8,7 +8,9 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
 import { deploymentState, isLive } from '../../shell/deployments';
+import { Unreachable } from '../../shell/Unreachable';
 import { Deployment } from '../../types/control';
+import { briefLabel } from '../jobs/format';
 import { BaseStep } from './BaseStep';
 import { CertificatesStep } from './CertificatesStep';
 import { DnsStep } from './DnsStep';
@@ -18,11 +20,11 @@ import { ReviewStep } from './ReviewStep';
 import { useBuilder } from './useBuilder';
 
 export const STEPS = [
-  { key: 'base', label: 'Core' },
+  { key: 'core', label: 'Core' },
   { key: 'enclaves', label: 'Enclaves' },
   { key: 'dns', label: 'DNS' },
   { key: 'certificates', label: 'Certificates' },
-  { key: 'player', label: 'Player' },
+  { key: 'player', label: 'Player view' },
   { key: 'review', label: 'Review & deploy' },
 ] as const;
 
@@ -35,9 +37,9 @@ const Banner: React.FC<{ deployment: Deployment; canBuild: boolean }> = ({ deplo
   const id = deployment.id;
   return (
     <>
-      {state === 'unreachable' && <div className="gs-banner warn">{id}'s backend isn't answering, so whether its core is deployed can't be told. Check the server's storage and logs; this page follows when it answers.</div>}
+      {state === 'unreachable' && <Unreachable deployment={deployment} />}
       {state === 'none' && <div className="gs-banner warn">Nothing is deployed on {id} yet. Choose a core and enclaves, then deploy from Review.</div>}
-      {state === 'deploying' && job && <div className="gs-banner info">⟳ {job.kind}{job.stage ? `: ${job.stage}` : ''}{job.attempt ? ` (${job.attempt})` : ''}. <Link to={`/d/${id}/jobs/${job.id}`}>Follow it</Link></div>}
+      {state === 'deploying' && job && <div className="gs-banner info">⟳ {briefLabel(job)}. <Link to={`/d/${id}/jobs/${job.id}`}>Follow it</Link></div>}
       {state === 'failed' && <div className="gs-banner bad">The last core job failed. <Link to={`/d/${id}/jobs/${deployment.summary?.last_core_job?.id}`}>See why</Link>; a retry resumes where it stopped.{isLive(deployment) && <> What it made can be destroyed from the <Link to={`/d/${id}/overview`}>overview</Link>.</>}</div>}
       {isLive(deployment) && state !== 'failed' && <div className="gs-banner info">{id} is live. Core changes run a new deploy; adding or removing enclaves creates or destroys their instances. Review shows what would change first.</div>}
       {!canBuild && <div className="gs-banner warn">You can see the configuration but not change it: building needs build access.</div>}
@@ -51,7 +53,8 @@ export const BuildWizard: React.FC<{ deployment: Deployment; step?: string }> = 
   const b = useBuilder(canBuild, Boolean(deployment.options.player));
   const live = isLive(deployment);
   const steps = stepsFor(deployment);
-  const index = Math.max(0, steps.findIndex((s) => s.key === step));
+  // /build/base was the Core step's address
+  const index = Math.max(0, steps.findIndex((s) => s.key === (step === 'base' ? 'core' : step)));
   const current = steps[index].key;
   const go = async (i: number) => {
     if (b.dirty && canBuild && !(await b.save())) return;
@@ -84,7 +87,7 @@ export const BuildWizard: React.FC<{ deployment: Deployment; step?: string }> = 
       </nav>
       {b.loading ? <div className="gs-empty">Loading the draft…</div> : (
         <>
-          {current === 'base' && <BaseStep b={b} deployment={deployment} readOnly={readOnly} />}
+          {current === 'core' && <BaseStep b={b} deployment={deployment} readOnly={readOnly} />}
           {current === 'enclaves' && <EnclavesStep b={b} readOnly={readOnly} />}
           {current === 'dns' && <DnsStep b={b} readOnly={readOnly} />}
           {current === 'certificates' && <CertificatesStep b={b} readOnly={readOnly} live={live} />}

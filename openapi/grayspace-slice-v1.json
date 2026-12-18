@@ -269,7 +269,7 @@
         },
         "crucible": {
           "default": false,
-          "description": "Register the host (every copy, with count) in the core's Crucible Player view, for participants to see",
+          "description": "Register the host (every copy, with count) in the core's Player view, for participants to see",
           "title": "Crucible",
           "type": "boolean"
         }
@@ -415,7 +415,7 @@
         },
         "crucible": {
           "default": false,
-          "description": "Register the site's edge router in the core's Crucible Player view",
+          "description": "Register the site's edge router in the core's Player view",
           "title": "Crucible",
           "type": "boolean"
         }
