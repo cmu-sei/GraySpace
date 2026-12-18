@@ -8,6 +8,10 @@
   ansible.builtin.include_tasks: windows.yml
   when: gs_family == 'windows'
 
+- name: Write the login message
+  ansible.builtin.include_tasks: motd.yml
+  when: gs_family != 'windows'
+
 - name: Trust the GraySpace CAs
   ansible.builtin.include_tasks: ca.yml
   when: gs_family != 'windows' and slice_ca_bundle | default('', true) | length > 0

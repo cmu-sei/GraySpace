@@ -44,6 +44,11 @@ PRIVATE_ASNS = range(64512, 65535)
 EDGE_SIZE = {"cores": 1, "memory": 256, "disk": 4}
 # Roles GraySpace applies itself; specs can't name them.
 INTERNAL_ROLES = {"grayspace-host", "edge-nat", "edge-bgp"}
+# Role variables an image can stand in for, {(role, variable): the image feature}: required only
+# when a host with the role is on an image without the feature. grayspace-ghosts-lxc has the GHOSTS
+# client built in, so its hosts need no client_url; every other image (Windows ones too) does. The
+# builder's missingRoleVars (RoleVariables.tsx) has the same.
+IMAGE_PROVIDES = {("ghosts-client", "client_url"): "ghosts-client"}
 RFC1918 = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
 
@@ -659,6 +664,18 @@ class Resolver:
             for var, meta in role.variables.items():
                 if meta.required and var not in values:
                     self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}", f"Role '{role_name}' needs {var}: {meta.description}")
+        for (role_name, var), feature in IMAGE_PROVIDES.items():
+            if role_name not in self.roles or var in spec.role_vars.get(role_name, {}):
+                continue
+            # A host whose image is unknown already has its own finding
+            without = [h for h in spec.hosts if role_name in h.roles and h.image in self.images and feature not in self.images[h.image].features]
+            if without:
+                lacking = sorted({h.image for h in without})
+                built_in = sorted(name for name, image in self.images.items() if feature in image.features)
+                self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}",
+                           f"Role '{role_name}' needs {var} for {', '.join(h.name for h in without)}: "
+                           f"{', '.join(lacking)} {'have' if len(lacking) > 1 else 'has'} no built-in {feature}"
+                           + (f" ({', '.join(built_in)} {'have' if len(built_in) > 1 else 'has'})" if built_in else ""))
 
         if any(f.severity == "error" for f in self.findings):
             return None

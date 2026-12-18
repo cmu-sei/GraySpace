@@ -77,13 +77,19 @@ build {
   sources = ["source.docker.alpine"]
 
   provisioner "file" {
-    sources     = ["${path.root}/../../ansible/templates/frr_exporter.service", "${path.root}/../../ansible/templates/node_exporter.service"]
+    sources = [
+      "${path.root}/../../ansible/templates/frr_exporter.service",
+      "${path.root}/../../ansible/templates/node_exporter.service",
+      # The login message and /etc/grayspace/image, as every GraySpace image has them
+      "${path.root}/../../ansible/roles/grayspace-host/files/motd.sh",
+    ]
     destination = "/tmp/"
   }
 
   provisioner "shell" {
     script = "${path.root}/scripts/provision.sh"
     environment_vars = concat(local.proxy_env, [
+      "IMAGE_VERSION=${var.image_version}",
       "FRR_EXPORTER_VERSION=${var.frr_exporter_version}",
       "NODE_EXPORTER_VERSION=${var.node_exporter_version}",
     ])

@@ -12,6 +12,7 @@ import { DnsStep } from './DnsStep';
 import { ReadinessChecks } from './ReadinessChecks';
 import { Builder } from './useBuilder';
 import { EnclaveEditor } from './EnclaveEditor';
+import { missingRoleVars, RoleVariables } from './RoleVariables';
 
 // The preview's map (react-leaflet doesn't load in jest): what it would draw
 jest.mock('../../components/MapView', () => ({
@@ -300,6 +301,39 @@ const serve = (extra: (url: string, init?: RequestInit) => { status?: number; bo
 const wizard = (step: string, d = deployment('ex1')) => render(
   <MemoryRouter future={ROUTER_FUTURE}><DeploymentsProvider><BuildWizard deployment={d} step={step} /></DeploymentsProvider></MemoryRouter>,
 );
+
+describe('the GHOSTS client', () => {
+  // As the server's catalog has them: client_url isn't required, and one image has the client built in
+  const roles = [{ name: 'ghosts-client', description: 'A GHOSTS client', os_families: ['ubuntu'], variables: {
+    client_url: { description: 'URL of the client release archive' },
+    api_url: { description: 'The GHOSTS API root', required: true },
+  } }];
+  const images = [
+    { name: 'grayspace-ubuntu-lxc', type: 'lxc', os_family: 'ubuntu', description: '', features: [] },
+    { name: 'grayspace-ghosts-lxc', type: 'lxc', os_family: 'ubuntu', description: '', features: ['ghosts-client'] },
+  ];
+  const ghosts = (image: string, vars: Record<string, unknown> = { api_url: 'http://ghosts:5000/api' }): EnclaveSpec => ({
+    ...BANK, hosts: [{ name: 'ws', segment: 'hq-lan', image, roles: ['ghosts-client'] }], role_vars: { 'ghosts-client': vars },
+  });
+
+  it('needs client_url only for hosts whose image has no client built in', () => {
+    expect(missingRoleVars(ghosts('grayspace-ghosts-lxc'), roles, images)).toEqual([]);
+    expect(missingRoleVars(ghosts('grayspace-ubuntu-lxc'), roles, images)).toEqual(['ghosts-client.client_url']);
+    expect(missingRoleVars(ghosts('grayspace-ubuntu-lxc', { api_url: 'a', client_url: 'http://x/c.zip' }), roles, images)).toEqual([]);
+    expect(missingRoleVars(ghosts('grayspace-ghosts-lxc', {}), roles, images)).toEqual(['ghosts-client.api_url']);
+    // An image the catalog doesn't have is the server's finding, not this one
+    expect(missingRoleVars(ghosts('gone'), roles, images)).toEqual([]);
+  });
+
+  it('says which image has it built in, while client_url is missing', () => {
+    const { rerender } = render(<RoleVariables spec={ghosts('grayspace-ubuntu-lxc')} roles={roles} images={images} disabled={false} onChange={() => undefined} />);
+    expect(screen.getByText('1 required value not set')).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('Needed for ws. grayspace-ghosts-lxc has it built in: hosts on it need none.');
+    rerender(<RoleVariables spec={ghosts('grayspace-ghosts-lxc')} roles={roles} images={images} disabled={false} onChange={() => undefined} />);
+    expect(screen.getByText('1 role, all set')).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});
 
 describe('the builder', () => {
   it('starts on the shipped versions with their preflight', async () => {

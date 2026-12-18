@@ -1,0 +1,10 @@
+{# A GraySpace guest's login message (/etc/motd): the banner the images' own message has (files/motd.sh;
+   tests/test_motd.py keeps the two in step), then what the guest is. motd_fields: [label, value]
+   pairs, in order; one without a value is left out. #}
+GraySpace
+{% for label, value in motd_fields %}
+{% if value | string | trim | length > 0 %}
+  {{ '%-12s' | format(label ~ ':') }} {{ value | string | trim }}
+{% endif %}
+{% endfor %}
+

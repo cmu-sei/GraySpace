@@ -1,6 +1,8 @@
 ---
 # A GHOSTS client that reports to the GHOSTS API under its hostname: Id.Format other
 # than guestinfo makes the client identify by machine name, which on Proxmox is the slice hostname.
+# The client is the image's (grayspace-ghosts-lxc has one built in) or client_url's; the plan refuses
+# a host that would have neither (services/slices/plan.py, IMAGE_PROVIDES).
 - name: Collect role settings
   ansible.builtin.set_fact:
     ghosts: "{{ slice_role_vars['ghosts-client'] }}"

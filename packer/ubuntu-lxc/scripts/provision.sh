@@ -1,6 +1,8 @@
 #!/bin/bash
 # Provisions the GraySpace Ubuntu LXC template (ubuntu-lxc.pkr.hcl), inside a container made from
 # Proxmox's Ubuntu template. No systemd runs here: units are enabled and disabled, not started.
+# The GraySpace GHOSTS template (packer/ghosts-lxc) runs it too, under its own IMAGE_NAME, and then
+# adds the client.
 set -euo pipefail
 # Packer's Docker provisioner runs this with umask 0: files it writes would be world-writable
 umask 022
@@ -40,8 +42,8 @@ apt-get install -y --no-install-recommends \
 # Every role turns on its own service
 systemctl disable smbd nmbd named nginx postfix dovecot
 
-mkdir -p /etc/grayspace
-printf 'name=grayspace-ubuntu-lxc\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspace/image
+# What the image is, and the login message (the file provisioner put the script in /tmp)
+sh /tmp/motd.sh "$IMAGE_NAME" "$IMAGE_VERSION"
 
 rm -f /usr/sbin/policy-rc.d
 apt-get -y autoremove --purge

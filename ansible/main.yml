@@ -667,6 +667,44 @@
         state: restarted
         daemon_reload: true
 
+# What a core guest is, at login: the same banner and layout as an enclave's guests (the
+# grayspace-host role's motd.yml). The deployment's ID comes from the environment (a job's, or the
+# shell's that task configure runs in) and is left out without one.
+- name: Write the login message
+  hosts: routers:core_dns:core_ca
+  gather_facts: false
+  vars:
+    ansible_ssh_private_key_file: ../.ssh/terraform_key
+  tasks:
+    # Guests made before the GraySpace Alpine image recorded it have no such file
+    - name: Read what the image recorded
+      ansible.builtin.command:
+        cmd: cat /etc/grayspace/image
+      register: motd_image
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Write the login message
+      ansible.builtin.template:
+        src: roles/grayspace-host/templates/motd.j2
+        dest: /etc/motd
+        mode: "0644"
+      vars:
+        motd_router: "{{ inventory_hostname in groups.get('routers', []) }}"
+        motd_fields:
+          - [Image, "{{ motd_image.stdout | default('') | regex_findall('(?m)^(?:name|version)=(.*)$') | join(' ') }}"]
+          - [Deployment, "{{ lookup('ansible.builtin.env', 'TF_VAR_environment_id', default='') }}"]
+          - [Host, "{{ inventory_hostname }}"]
+          - [ISP, "{{ (isp_name ~ ' (AS' ~ asn ~ ')') if motd_router else '' }}"]
+          - [Location, "{{ (location | default({})).name | default('') if motd_router else '' }}"]
+          - - Role
+            - >-
+              {{ ((['core router'] + (roles | default([], true))) | join(', ')) if motd_router
+                 else ('certificate authority ' ~ ca_name | default('')) if inventory_hostname in groups.get('core_ca', [])
+                 else 'core DNS, ' ~ role | default('') }}
+          - [Addresses, "{{ (loopback_ip | default('')) if motd_router else ip_address | default('') }}"]
+
 - name: Remove management default route from simulated resources
   hosts: routers:core_dns:core_ca
   gather_facts: false

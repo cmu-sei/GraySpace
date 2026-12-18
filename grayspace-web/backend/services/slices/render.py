@@ -243,17 +243,30 @@ def _mgmt_routes(role_vars: dict) -> List[str]:
     return [host] if host else []
 
 
+def dns_names(spec) -> Dict[str, List[str]]:
+    """{host name: the names the enclave's DNS records give it}, for ansible_vars."""
+    out: Dict[str, List[str]] = {}
+    for rec in spec.dns.records:
+        if rec.host and rec.name not in out.setdefault(rec.host, []):
+            out[rec.host].append(rec.name)
+    return out
+
+
 def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca_bundle: Optional[str],
                  certificates: Dict[str, dict], neighbors: Optional[Dict[str, list]] = None,
-                 desktop_passwords: Optional[Dict[str, str]] = None) -> dict:
+                 desktop_passwords: Optional[Dict[str, str]] = None, *, deployment: str = "", enclave: str = "",
+                 names: Optional[Dict[str, List[str]]] = None) -> dict:
     """ansible/slice-inventory/<id>.vars.json, passed with -e @: everything roles need per host.
 
     certificates: {hostname: {cert, key}} file paths. neighbors: {edge: [{ip, asn, router}]} for
     routed sites' BGP sessions with base routers. desktop_passwords: {hostname: password} for
-    desktop hosts (services/slices/desktop.py); the vars file is written 0600.
+    desktop hosts (services/slices/desktop.py); the vars file is written 0600. deployment (its ID),
+    enclave (the slug) and names ({host name: its DNS names}, dns_names) are for the guests' login
+    message (grayspace-host's motd.yml).
     """
     neighbors = neighbors or {}
     desktop_passwords = desktop_passwords or {}
+    names = names or {}
     edges = {}
     for site in alloc.sites:
         wans = [{"interface": f"eth{i}", "ip": w.ip, "prefixlen": ipaddress.IPv4Network(w.customer_net).prefixlen, "gateway": w.gateway, "router": w.router}
@@ -285,6 +298,8 @@ def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca
             "gateway": h.gateway,
             "resolver": h.resolver,
             "public_ip": h.public_ip,
+            "image": h.image,
+            "names": names.get(h.name, []),
             "os_family": h.os_family,
             "roles": h.roles,
             "labels": h.labels,
@@ -296,6 +311,8 @@ def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca
             hosts[h.hostname]["desktop_password"] = desktop_passwords[h.hostname]
     return {
         "slice_instance": alloc.prefix,
+        "slice_deployment": deployment,
+        "slice_enclave": enclave,
         "slice_domains": domains,
         "slice_ca_bundle": ca_bundle,
         "slice_mgmt_routes": _mgmt_routes(spec_role_vars),

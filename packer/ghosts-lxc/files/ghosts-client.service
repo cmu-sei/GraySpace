@@ -1,0 +1,19 @@
+# The GHOSTS client the image has (packer/ghosts-lxc), as the ghosts-client role installs it
+# (ansible/roles/ghosts-client/templates/ghosts-client.service.j2, which replaces this file with the
+# instance's). Not enabled: the role writes the client's configuration first, then starts it.
+[Unit]
+Description=GHOSTS client (GraySpace)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ghosts/publish/linux-x64
+ExecStart=/opt/ghosts/publish/linux-x64/Ghosts.Client.Universal
+# The client is self-contained; this avoids needing ICU on minimal images.
+Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

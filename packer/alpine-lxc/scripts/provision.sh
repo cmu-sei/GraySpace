@@ -32,4 +32,7 @@ rm -f /usr/local/bin/LICENSE /usr/local/bin/NOTICE
 install -m 0755 /tmp/frr_exporter.service /etc/init.d/frr_exporter
 install -m 0755 /tmp/node_exporter.service /etc/init.d/node_exporter
 
+# What the image is, and the login message (the file provisioner put the script in /tmp)
+sh /tmp/motd.sh grayspace-alpine "$IMAGE_VERSION"
+
 rm -rf /tmp/* /var/cache/apk/*

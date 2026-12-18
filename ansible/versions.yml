@@ -6,6 +6,13 @@ frr_exporter_version: 1.8.1
 node_exporter_version: 1.9.0
 step_version: 0.28.3
 
+# The GHOSTS client (github.com/cmu-sei/GHOSTS, Ghosts.Client.Universal) the GraySpace GHOSTS image
+# has built in (packer/ghosts-lxc bakes in the same release; its image_version carries it). The
+# ghosts-client role downloads nothing on that image; elsewhere it takes role_vars' client_url.
+ghosts_client_version: 9.9.2
+ghosts_client_url: https://github.com/cmu-sei/GHOSTS/releases/download/{{ ghosts_client_version }}/ghosts-client-universal-linux-x64.zip
+ghosts_client_sha256: f62ee750f4e2aa7c0911ee267440611ad7622de271bcaf0f03a181afa80ce0c5
+
 release_cache: "{{ playbook_dir }}/.cache/downloads"
 release_archives:
   - file: frr_exporter-{{ frr_exporter_version }}.linux-amd64.tar.gz

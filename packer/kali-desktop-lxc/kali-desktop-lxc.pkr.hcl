@@ -83,6 +83,11 @@ build {
     source      = "${path.root}/files/"
     destination = "/tmp/kali"
   }
+  # The login message and /etc/grayspace/image, as every GraySpace image has them
+  provisioner "file" {
+    source      = "${path.root}/../../ansible/roles/grayspace-host/files/motd.sh"
+    destination = "/tmp/motd.sh"
+  }
 
   provisioner "shell" {
     script           = "${path.root}/scripts/provision.sh"

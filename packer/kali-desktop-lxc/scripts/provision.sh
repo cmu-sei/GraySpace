@@ -111,8 +111,8 @@ done
 
 systemctl enable ssh.service xvfb.service fluxbox.service x11vnc.service websockify.service
 
-mkdir -p /etc/grayspace
-printf 'name=grayspace-kali-desktop\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspace/image
+# What the image is, and the login message (the file provisioner put the script in /tmp)
+sh /tmp/motd.sh grayspace-kali-desktop "$IMAGE_VERSION"
 
 # Proxmox makes each container's host keys and machine ID
 rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id

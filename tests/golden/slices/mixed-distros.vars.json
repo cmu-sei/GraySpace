@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/md/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [
     "tidewater-supply.com"
   ],
@@ -41,14 +42,17 @@
       ]
     }
   },
+  "slice_enclave": "mixed-distros",
   "slice_hosts": {
     "md-archive": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-rocky-lxc",
       "ip": "192.168.0.15",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "archive",
+      "names": [],
       "os_family": "rocky",
       "prefixlen": 24,
       "public_ip": null,
@@ -63,10 +67,12 @@
     "md-dc": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-debian-vm",
       "ip": "192.168.0.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "dc",
+      "names": [],
       "os_family": "debian",
       "prefixlen": 24,
       "public_ip": null,
@@ -82,10 +88,12 @@
     "md-files": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-debian-lxc",
       "ip": "192.168.0.11",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "files",
+      "names": [],
       "os_family": "debian",
       "prefixlen": 24,
       "public_ip": null,
@@ -100,10 +108,12 @@
     "md-intranet": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-rocky-vm",
       "ip": "192.168.0.14",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "intranet",
+      "names": [],
       "os_family": "rocky",
       "prefixlen": 24,
       "public_ip": null,
@@ -118,10 +128,14 @@
     "md-mail": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-debian-lxc",
       "ip": "192.168.0.12",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "mail",
+      "names": [
+        "mail.tidewater-supply.com"
+      ],
       "os_family": "debian",
       "prefixlen": 24,
       "public_ip": "209.151.130.3",
@@ -139,10 +153,14 @@
         "key": "/data/instances/md/md-www.key"
       },
       "gateway": "192.168.0.1",
+      "image": "grayspace-debian-lxc",
       "ip": "192.168.0.13",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "www",
+      "names": [
+        "www.tidewater-supply.com"
+      ],
       "os_family": "debian",
       "prefixlen": 24,
       "public_ip": "209.151.130.4",

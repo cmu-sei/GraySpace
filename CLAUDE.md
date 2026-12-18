@@ -161,6 +161,7 @@ The playbook:
 
 - Installs FRR on Alpine routers and configures BGP/OSPF
 - Sets up Prometheus to scrape FRR exporters from all routers
+- Writes each router's, DNS server's and CA's login message (The Login Message, below)
 - Ends by removing the management default route from simulated hosts (routers and core services), so their traffic goes through the simulated internet. It records each host's management gateway in `/etc/grayspace/mgmt_gateway` first, and the playbook's first play restores the route for the run, so re-runs can still install packages
 - Hosts deployed before the gateway was recorded need one run with `-e mgmt_gateway=<gateway>` (the management network's DHCP gateway, e.g. `10.0.0.1`); later runs need nothing extra
 
@@ -238,6 +239,16 @@ The multi-purpose container for enclave hosts (`packer/ubuntu-lxc/`, catalog ima
 - `tests/test_packer.py` checks that it has the packages of every role whose `image_types` allow `lxc`, as it checks the VM image for `vm`
 - The core's Prometheus is made from it too (`terraform/main.tf`, fetched as `routers.tf` fetches the Alpine image, following `TF_VAR_alpine_image_transfer`; `TF_VAR_ubuntu_lxc_image_url` overrides the catalog URL). A Prometheus made before keeps its Proxmox 22.04 template (`ignore_changes`); `terraform apply -replace=proxmox_virtual_environment_container.prometheus` moves it, losing its metrics. Only the deprecated web LXC still downloads 22.04, and only when it exists. `terraform/tests/base_images.tftest.hcl` checks this with mocked providers
 
+### The GraySpace GHOSTS LXC Image
+
+The Ubuntu LXC image with the GHOSTS client built in (`packer/ghosts-lxc/`, catalog image `grayspace-ghosts-lxc`, feature `ghosts-client`), so GHOSTS hosts download nothing at configure and need no `client_url`.
+
+- The client is a release of github.com/cmu-sei/GHOSTS (asset `ghosts-client-universal-linux-x64.zip`, the Universal client the role runs; not the lite one), pinned in `ansible/versions.yml` (`ghosts_client_version`, `ghosts_client_url`, `ghosts_client_sha256`). The template's `ghosts_client_version` and `ghosts_client_sha256` repeat the pin (`tests/test_packer.py` checks), the build verifies the checksum, and `image_version` is `<Ubuntu release>-<GHOSTS release>-<build>` (`24.04-9.9.2-1`): a new GHOSTS release is a new pin, version and build
+- `task image:build:ghosts-lxc` runs the Ubuntu LXC image's provisioning (`packer/ubuntu-lxc/scripts/provision.sh`, with `IMAGE_NAME=grayspace-ghosts-lxc`; not a copy) and then `packer/ghosts-lxc/scripts/provision.sh`: the archive unpacked in `/opt/ghosts` (the role's `ghosts_install_dir`, so `publish/linux-x64/Ghosts.Client.Universal` and its `config/`), the role's unit installed and not enabled, and `/etc/grayspace/ghosts-client` (`version=`, `url=`). Nothing of an instance: the shipped `application.json` is untouched and the client never runs, so there is no client ID. The build machine has to reach GitHub
+- The role (`ansible/roles/ghosts-client/tasks/linux.yml`) skips its download and unpack when `/etc/grayspace/ghosts-client` is there, whatever `client_url` says (an enclave has one `client_url`, which is then its other hosts': Windows clients, hosts on other images), and fails with a message when a host has neither. It reads the shipped `application.json` as `utf-8-sig`: 9.9.2's starts with a byte order mark
+- `client_url` is not `required` in the role's metadata: the plan gives `MISSING_ROLE_VAR` when a host with the role is on an image without the feature and none is set (`plan.IMAGE_PROVIDES`), and the builder's `missingRoleVars` (`RoleVariables.tsx`) has the same rule and names the image that has it built in
+- Unpublished until the `images-2027.01` release
+
 ### The GraySpace Ubuntu VM Image
 
 The multi-purpose VM for enclave hosts (`packer/ubuntu-vm/`, catalog image `grayspace-ubuntu-vm`), first for the `ad-dc` role (Samba's sysvol needs a VM): Ubuntu's minimal Noble cloud image (250 MB, the standard one is 600) with the QEMU guest agent (the stock image has none, and Terraform waits for it to report addresses), cloud-init limited to Proxmox's drive (NoCloud, ConfigDrive), no unattended-upgrades, apt timers or snapd, and the packages of the host roles (ad-dc with `samba-ad-dc` and `samba-ad-provision`, dns, file, mail, web, ghosts-client) with their services off (`samba-ad-dc` also masked until the role provisions a domain). Each role turns on its own service. systemd-resolved has no stub listener (Samba's DNS needs port 53). Nothing is provisioned at build time: a domain's realm, password and SIDs are per instance.
@@ -269,6 +280,15 @@ An attacker workstation for enclaves (`packer/kali-desktop-lxc/`, catalog image 
 
 - `task image:build:kali-desktop` into `packer/kali-desktop-lxc/output/grayspace-kali-desktop-<version>.tar.zst`; about 7 GB installed, so Docker needs about 15 GB free. A GitHub release asset must be under 2 GiB, which the build checks: it compresses with `zstd --ultra -22` and leaves out documentation (but copyrights), translations (but English) and Python bytecode (dpkg `path-exclude` in `/etc/dpkg/dpkg.cfg.d/90-grayspace`, which also applies to what users install later). `image_version` is `<Kali release>-<build>`: bump it for every published build, and the digest with each Kali release
 - Unpublished until the `images-2026.12` release
+
+### The Login Message
+
+A guest's login message is the static `/etc/motd`, and nothing runs or fetches at login: guests have no route to the real internet, and Ubuntu's release check (`91-release-upgrade`) showed "Failed to connect to https://changelogs.ubuntu.com/meta-release-lts" at every login.
+
+- `ansible/roles/grayspace-host/files/motd.sh` is the one script for it. With an image's name and version (every `packer/*/scripts/provision.sh`, from `/tmp/motd.sh`, which each template's file provisioner puts there; in the chroot for Rocky's container) it writes `/etc/grayspace/image` (`name=`, `version=`) and `/etc/motd`; always, it removes the dynamic parts: Ubuntu's `/etc/update-motd.d/*` and `/etc/legal` (with a dpkg `path-exclude` in `/etc/dpkg/dpkg.cfg.d/90-grayspace-motd`, so later packages add none), the release check's and the news' cached messages, `motd-news`, `apt-news`, `esm-cache` and `ua-timer` (masked), Debian's and Kali's `10-uname`, and Kali's `kali-motd` (`/etc/kali-motd/disable-all`). Nothing changes in sshd or PAM: `pam_motd` (sshd without PAM on Alpine) shows `/etc/motd` once
+- The VM images' builds run Packer in the QEMU builder container, which sees only what `image:build:qemu` mounts: the template's directory and that script's
+- Configure writes `/etc/motd` again with what the guest is, from `roles/grayspace-host/templates/motd.j2`: enclave guests in `grayspace-host`'s `motd.yml` (which runs the script first, so guests made from older images are fixed by a configure; not on Windows), from `slice_deployment`, `slice_enclave` and each host's `image` and `names` in the vars file; core routers, DNS servers and CAs in `main.yml`'s "Write the login message" play, with the deployment's ID from `TF_VAR_environment_id` in the environment (left out when unset)
+- Tests: `tests/test_motd.py` (the script against a tree in a temporary directory, and both messages rendered by Ansible), `tests/test_packer.py` `LoginMessage`
 
 ### Proxmox Permissions
 

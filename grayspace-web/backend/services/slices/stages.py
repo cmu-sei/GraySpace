@@ -571,7 +571,8 @@ async def stage_configure(ctx: JobContext, record: InstanceRecord):
     bundle = await write_ca_bundle(ctx, record)
     certs = {c.host: {"cert": c.cert_file, "key": c.key_file} for c in record.certificates}
     variables = render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains], bundle, certs, neighbors_of(record),
-                                    desktop.passwords(record.id, alloc, catalog.images()))
+                                    desktop.passwords(record.id, alloc, catalog.images()),
+                                    deployment=settings.environment_id, enclave=record.slice.slug, names=render.dns_names(spec))
     variables["slice_mgmt_gateway"] = settings.slice_mgmt_gateway or ""
     variables["slice_mgmt_resolver"] = settings.slice_mgmt_resolver or ""
     key = str(environment.codebase() / ".ssh" / "terraform_key")

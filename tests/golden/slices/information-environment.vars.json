@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/ie/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [
     "dailychronicle.com",
     "northwind-trading.com"
@@ -31,6 +32,7 @@
       ]
     }
   },
+  "slice_enclave": "information-environment",
   "slice_hosts": {
     "ie-corp": {
       "certificate": {
@@ -38,10 +40,14 @@
         "key": "/data/instances/ie/ie-corp.key"
       },
       "gateway": "216.239.34.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "216.239.34.2",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "corp",
+      "names": [
+        "www.northwind-trading.com"
+      ],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": "216.239.34.2",
@@ -56,10 +62,12 @@
     "ie-reader-01": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "reader-01",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -72,10 +80,12 @@
     "ie-reader-02": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.11",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "reader-02",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,

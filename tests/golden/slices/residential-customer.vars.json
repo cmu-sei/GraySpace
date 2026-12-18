@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/res/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [],
   "slice_edges": {
     "res-home-edge": {
@@ -28,14 +29,17 @@
       ]
     }
   },
+  "slice_enclave": "residential-customer",
   "slice_hosts": {
     "res-desktop": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-desktop",
       "ip": "192.168.0.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "desktop",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,

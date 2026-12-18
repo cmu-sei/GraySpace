@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/red/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [],
   "slice_edges": {
     "red-base-edge": {
@@ -28,14 +29,17 @@
       ]
     }
   },
+  "slice_enclave": "kali-workstation",
   "slice_hosts": {
     "red-kali": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-kali-desktop",
       "ip": "192.168.0.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "kali",
+      "names": [],
       "os_family": "kali",
       "prefixlen": 24,
       "public_ip": null,
