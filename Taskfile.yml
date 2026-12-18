@@ -216,10 +216,14 @@ tasks:
         vars="-var accelerator=$accel"
         if grep -q 'variable "cpu_model"' *.pkr.hcl; then vars="$vars -var cpu_model=$cpu"; fi
         mkdir -p "$HOME/.cache/grayspace-packer"
-        # The build VM's SSH port and Packer's plugins stay on the builder's network and cache
+        # The build VM's SSH port and Packer's plugins stay on the builder's network and cache. The
+        # template's directory and the login message's script (motd.sh, which every template
+        # provisions) are mounted where the template's relative path finds it
+        shared=ansible/roles/grayspace-host/files
         docker run --rm --network=host $kvm -u "$(id -u):$(id -g)" -e HOME=/tmp \
           -e PACKER_PLUGIN_PATH=/plugins -e PACKER_CACHE_DIR=/plugins/cache -v "$HOME/.cache/grayspace-packer:/plugins" \
-          -e http_proxy -e https_proxy -e no_proxy -v "$PWD:/build" -w /build {{.BUILDER}} \
+          -e http_proxy -e https_proxy -e no_proxy \
+          -v "$PWD:/repo/{{.DIR}}" -v "{{.ROOT_DIR}}/$shared:/repo/$shared:ro" -w "/repo/{{.DIR}}" {{.BUILDER}} \
           sh -c "packer init . && packer build -force $vars ."
 
   dev:

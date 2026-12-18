@@ -161,6 +161,7 @@ The playbook:
 
 - Installs FRR on Alpine routers and configures BGP/OSPF
 - Sets up Prometheus to scrape FRR exporters from all routers
+- Writes each router's, DNS server's and CA's login message (The Login Message, below)
 - Ends by removing the management default route from simulated hosts (routers and core services), so their traffic goes through the simulated internet. It records each host's management gateway in `/etc/grayspace/mgmt_gateway` first, and the playbook's first play restores the route for the run, so re-runs can still install packages
 - Hosts deployed before the gateway was recorded need one run with `-e mgmt_gateway=<gateway>` (the management network's DHCP gateway, e.g. `10.0.0.1`); later runs need nothing extra
 
@@ -269,6 +270,15 @@ An attacker workstation for enclaves (`packer/kali-desktop-lxc/`, catalog image 
 
 - `task image:build:kali-desktop` into `packer/kali-desktop-lxc/output/grayspace-kali-desktop-<version>.tar.zst`; about 7 GB installed, so Docker needs about 15 GB free. A GitHub release asset must be under 2 GiB, which the build checks: it compresses with `zstd --ultra -22` and leaves out documentation (but copyrights), translations (but English) and Python bytecode (dpkg `path-exclude` in `/etc/dpkg/dpkg.cfg.d/90-grayspace`, which also applies to what users install later). `image_version` is `<Kali release>-<build>`: bump it for every published build, and the digest with each Kali release
 - Unpublished until the `images-2026.12` release
+
+### The Login Message
+
+A guest's login message is the static `/etc/motd`, and nothing runs or fetches at login: guests have no route to the real internet, and Ubuntu's release check (`91-release-upgrade`) showed "Failed to connect to https://changelogs.ubuntu.com/meta-release-lts" at every login.
+
+- `ansible/roles/grayspace-host/files/motd.sh` is the one script for it. With an image's name and version (every `packer/*/scripts/provision.sh`, from `/tmp/motd.sh`, which each template's file provisioner puts there; in the chroot for Rocky's container) it writes `/etc/grayspace/image` (`name=`, `version=`) and `/etc/motd`; always, it removes the dynamic parts: Ubuntu's `/etc/update-motd.d/*` and `/etc/legal` (with a dpkg `path-exclude` in `/etc/dpkg/dpkg.cfg.d/90-grayspace-motd`, so later packages add none), the release check's and the news' cached messages, `motd-news`, `apt-news`, `esm-cache` and `ua-timer` (masked), Debian's and Kali's `10-uname`, and Kali's `kali-motd` (`/etc/kali-motd/disable-all`). Nothing changes in sshd or PAM: `pam_motd` (sshd without PAM on Alpine) shows `/etc/motd` once
+- The VM images' builds run Packer in the QEMU builder container, which sees only what `image:build:qemu` mounts: the template's directory and that script's
+- Configure writes `/etc/motd` again with what the guest is, from `roles/grayspace-host/templates/motd.j2`: enclave guests in `grayspace-host`'s `motd.yml` (which runs the script first, so guests made from older images are fixed by a configure; not on Windows), from `slice_deployment`, `slice_enclave` and each host's `image` and `names` in the vars file; core routers, DNS servers and CAs in `main.yml`'s "Write the login message" play, with the deployment's ID from `TF_VAR_environment_id` in the environment (left out when unset)
+- Tests: `tests/test_motd.py` (the script against a tree in a temporary directory, and both messages rendered by Ansible), `tests/test_packer.py` `LoginMessage`
 
 ### Proxmox Permissions
 

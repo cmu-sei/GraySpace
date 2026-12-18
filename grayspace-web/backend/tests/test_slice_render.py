@@ -49,7 +49,9 @@ def rendered(example):
     return {
         f"{example}.tfvars.json": render.dumps(render.instance_tfvars(alloc, IMAGES, ENV)),
         f"{example}.vars.json": render.dumps(render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains],
-                                                                  f"/data/instances/{alloc.prefix}/ca-bundle.pem", certs, neighbors)),
+                                                                  f"/data/instances/{alloc.prefix}/ca-bundle.pem", certs, neighbors,
+                                                                  deployment=ENV.environment_id, enclave=spec.slug,
+                                                                  names=render.dns_names(spec))),
         f"{example}.ini": render.inventory(alloc, mgmt, "/repo/.ssh/terraform_key"),
     }
 
@@ -213,6 +215,17 @@ class Inventory(unittest.TestCase):
         variables = render.ansible_vars(alloc, {}, [], None, {})
         self.assertNotIn("ie-news", variables["slice_hosts"])
         self.assertIn("ie-corp", variables["slice_hosts"])
+
+    def test_what_the_login_message_says(self):
+        """The deployment, the enclave, and each host's image and DNS names (grayspace-host's motd.yml)."""
+        spec, alloc = allocate("meridian-bank")
+        variables = render.ansible_vars(alloc, {}, [], None, {}, deployment="fort", enclave=spec.slug, names=render.dns_names(spec))
+        self.assertEqual((variables["slice_deployment"], variables["slice_enclave"]), ("fort", "meridian-bank"))
+        web, ws = variables["slice_hosts"]["mb-web01"], variables["slice_hosts"]["mb-ws-01"]
+        self.assertEqual((web["image"], web["names"]), ("grayspace-ubuntu-lxc", ["www.meridian-bank.com"]))
+        self.assertEqual(ws["names"], [])
+        # Callers that don't say (older ones, the tests) get empty values, which the message leaves out
+        self.assertEqual(render.ansible_vars(alloc, {}, [], None, {})["slice_deployment"], "")
 
     def test_nat_and_published(self):
         _, alloc = allocate("meridian-bank")

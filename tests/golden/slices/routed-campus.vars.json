@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/rc/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [
     "chicago-tech.org"
   ],
@@ -58,14 +59,17 @@
       ]
     }
   },
+  "slice_enclave": "routed-campus",
   "slice_hosts": {
     "rc-lab-01": {
       "certificate": null,
       "gateway": "6.0.2.129",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "6.0.2.138",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "lab-01",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 25,
       "public_ip": "6.0.2.138",
@@ -78,10 +82,12 @@
     "rc-lab-02": {
       "certificate": null,
       "gateway": "6.0.2.129",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "6.0.2.139",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "lab-02",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 25,
       "public_ip": "6.0.2.139",
@@ -94,10 +100,12 @@
     "rc-lab-03": {
       "certificate": null,
       "gateway": "6.0.2.129",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "6.0.2.140",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "lab-03",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 25,
       "public_ip": "6.0.2.140",
@@ -110,10 +118,14 @@
     "rc-www": {
       "certificate": null,
       "gateway": "6.0.2.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "6.0.2.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "www",
+      "names": [
+        "www.chicago-tech.org"
+      ],
       "os_family": "ubuntu",
       "prefixlen": 25,
       "public_ip": "6.0.2.10",

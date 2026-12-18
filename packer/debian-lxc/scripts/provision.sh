@@ -44,8 +44,8 @@ apt-get install -y --no-install-recommends \
 # Every role turns on its own service (the template's Postfix included)
 systemctl disable smbd nmbd named nginx postfix dovecot
 
-mkdir -p /etc/grayspace
-printf 'name=grayspace-debian-lxc\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspace/image
+# What the image is, and the login message (the file provisioner put the script in /tmp)
+sh /tmp/motd.sh grayspace-debian-lxc "$IMAGE_VERSION"
 
 rm -f /usr/sbin/policy-rc.d
 apt-get -y autoremove --purge

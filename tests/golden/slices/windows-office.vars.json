@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/wo/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [
     "contoso-office.com"
   ],
@@ -36,14 +37,17 @@
       ]
     }
   },
+  "slice_enclave": "windows-office",
   "slice_hosts": {
     "wo-dc": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-vm",
       "ip": "192.168.0.11",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "dc",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -59,10 +63,12 @@
     "wo-files": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.12",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "files",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -77,10 +83,14 @@
     "wo-mail": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "mail",
+      "names": [
+        "mail.contoso-office.com"
+      ],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": "209.151.130.3",
@@ -95,12 +105,14 @@
     "wo-win": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "windows-2022",
       "ip": "192.168.0.13",
       "labels": {
         "ghosts.pool": "office"
       },
       "mgmt_interface": "eth1",
       "name": "win",
+      "names": [],
       "os_family": "windows",
       "prefixlen": 24,
       "public_ip": null,

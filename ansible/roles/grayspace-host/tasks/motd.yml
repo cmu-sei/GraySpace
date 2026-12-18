@@ -1,0 +1,42 @@
+---
+# The login message: /etc/motd alone, saying what the guest is. motd.sh removes what a distribution
+# runs or fetches for its own (Ubuntu's release check, which fails at every login without the real
+# internet), so guests made from images built before they did it themselves are fixed here.
+- name: Remove the distribution's login messages
+  ansible.builtin.script:
+    cmd: motd.sh
+    executable: /bin/sh
+  register: gs_motd_clean
+  changed_when: "'changed:' in gs_motd_clean.stdout | default('')"
+
+# Images built before they recorded it (and a site's own) have no such file
+- name: Read what the image recorded
+  ansible.builtin.command:
+    cmd: cat /etc/grayspace/image
+  register: gs_motd_image
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Write the login message
+  ansible.builtin.template:
+    src: motd.j2
+    dest: /etc/motd
+    mode: "0644"
+  vars:
+    motd_image: >-
+      {{ (gs_motd_image.stdout | default('') | regex_findall('(?m)^(?:name|version)=(.*)$') | join(' '))
+         or ('' if gs_edge else gs.image | default('')) }}
+    motd_addresses: >-
+      {{ (gs.wans | map(attribute='ip') | list + gs.segments | map(attribute='gateway') | list) if gs_edge
+         else ([gs.ip ~ '/' ~ gs.prefixlen] + (['public ' ~ gs.public_ip] if gs.public_ip and gs.public_ip != gs.ip else [])) }}
+    motd_fields:
+      - [Image, "{{ motd_image }}"]
+      - [Deployment, "{{ slice_deployment | default('') }}"]
+      - [Enclave, "{{ slice_enclave | default('') }}"]
+      - [Instance, "{{ slice_instance }}"]
+      - [Host, "{{ inventory_hostname }}"]
+      - [Site, "{{ gs.site | default('', true) }}"]
+      - [Roles, "{{ ('edge router, ' ~ ('routed (AS' ~ gs.bgp.asn ~ ')' if gs.routed else 'NAT')) if gs_edge else gs.roles | join(', ') }}"]
+      - [Addresses, "{{ motd_addresses | join(', ') }}"]
+      - [Names, "{{ gs.names | default([]) | join(', ') }}"]

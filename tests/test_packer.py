@@ -1,6 +1,7 @@
 """packer validate on the Windows slice template (packer/windows/) and the GraySpace images
-(packer/alpine-lxc/, packer/desktop-lxc/, packer/kali-desktop-lxc/, and the enclave host images, one HostImage each), and
-that each host image has its roles' packages."""
+(packer/alpine-lxc/, packer/desktop-lxc/, packer/kali-desktop-lxc/, and the enclave host images, one HostImage each),
+that each host image has its roles' packages, and that every image records what it is and has the
+GraySpace login message."""
 
 import re
 import shutil
@@ -256,6 +257,48 @@ class DockerBuilds(unittest.TestCase):
         for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC, KALI_DESKTOP):
             with self.subTest(image=directory.name):
                 self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
+
+
+class LoginMessage(unittest.TestCase):
+    """Every image runs the script that records it (/etc/grayspace/image), writes /etc/motd and
+    removes what its distribution runs or fetches at login: the one the grayspace-host role runs at
+    configure (tests/test_motd.py)."""
+
+    SCRIPT = ROOT / "ansible" / "roles" / "grayspace-host" / "files" / "motd.sh"
+    SOURCE = "${path.root}/../../ansible/roles/grayspace-host/files/motd.sh"
+    IMAGES = {
+        ALPINE: "grayspace-alpine", DESKTOP: "grayspace-desktop", KALI_DESKTOP: "grayspace-kali-desktop",
+        UBUNTU_LXC: "grayspace-ubuntu-lxc", UBUNTU_VM: "grayspace-ubuntu-vm", DEBIAN_LXC: "grayspace-debian-lxc",
+        DEBIAN_VM: "grayspace-debian-vm", ROCKY_LXC: "grayspace-rocky-lxc", ROCKY_VM: "grayspace-rocky-vm",
+    }
+
+    def test_every_image_is_covered(self):
+        built = {p.parent for p in (ROOT / "packer").glob("*/*.pkr.hcl")} - {WINDOWS}
+        self.assertEqual(sorted(d.name for d in built), sorted(d.name for d in self.IMAGES))
+
+    def test_every_build_runs_the_script(self):
+        self.assertTrue(self.SCRIPT.is_file())
+        for directory, name in self.IMAGES.items():
+            with self.subTest(image=directory.name):
+                template = (directory / f"{directory.name}.pkr.hcl").read_text()
+                # The build puts it in /tmp, with the image's version for it to record
+                self.assertIn(f'"{self.SOURCE}"', template)
+                self.assertRegex(template, r'destination\s*=\s*"/tmp/(motd\.sh)?"')
+                self.assertIn('"IMAGE_VERSION=${var.image_version}"', template)
+                provision = (directory / "scripts" / "provision.sh").read_text()
+                self.assertIn(f'\nsh /tmp/motd.sh {name} "$IMAGE_VERSION"\n', provision)
+                # Nothing else writes the file, so the name in the catalog is the one recorded
+                self.assertNotIn("> /etc/grayspace/image", provision)
+
+    def test_the_rocky_container_gets_it_in_its_chroot(self):
+        build = (ROCKY_LXC / "scripts" / "build-rootfs.sh").read_text()
+        self.assertIn('install -m 0755 /tmp/motd.sh "$root/tmp/motd.sh"\n', build)
+
+    def test_the_qemu_builder_mounts_it(self):
+        """The VM builds run Packer in a container, which sees only what the task mounts."""
+        task = (ROOT / "Taskfile.yml").read_text()
+        self.assertIn("shared=ansible/roles/grayspace-host/files\n", task)
+        self.assertIn('-v "$PWD:/repo/{{.DIR}}" -v "{{.ROOT_DIR}}/$shared:/repo/$shared:ro" -w "/repo/{{.DIR}}"', task)
 
 
 class RpmNames(unittest.TestCase):

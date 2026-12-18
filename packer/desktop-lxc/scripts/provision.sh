@@ -1,6 +1,7 @@
 #!/bin/bash
 # Provisions the GraySpace desktop template (desktop-lxc.pkr.hcl), inside a container made from
-# Proxmox's Ubuntu template. The file provisioner put the files to install in /tmp/files.
+# Proxmox's Ubuntu template. The file provisioners put the files to install in /tmp/files and the
+# login message's script in /tmp/motd.sh.
 set -euo pipefail
 # Packer's Docker provisioner runs this with umask 0: files it writes would be world-writable
 umask 022
@@ -51,6 +52,9 @@ EOF
 useradd --create-home --shell /bin/bash --groups sudo user
 
 systemctl enable xvfb.service fluxbox.service x11vnc.service websockify.service
+
+# What the image is, and the login message
+sh /tmp/motd.sh grayspace-desktop "$IMAGE_VERSION"
 
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/files /tmp/* /root/.cache

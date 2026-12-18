@@ -38,12 +38,13 @@ mount -t proc proc "$root/proc"
 mount -t sysfs sysfs "$root/sys"
 
 install -m 0755 /tmp/provision.sh "$root/tmp/provision.sh"
+install -m 0755 /tmp/motd.sh "$root/tmp/motd.sh"
 chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin IMAGE_VERSION="$IMAGE_VERSION" /bin/bash /tmp/provision.sh
 
 # Lazily if something the chroot started (dnf's gpg-agent) still holds them
 umount "$root/sys" "$root/proc" || umount -l "$root/sys" "$root/proc"
 umount -R "$root/dev" || umount -Rl "$root/dev"
-rm -f "$root/etc/resolv.conf" "$root/tmp/provision.sh"
+rm -f "$root/etc/resolv.conf" "$root/tmp/provision.sh" "$root/tmp/motd.sh"
 if [ -n "$resolv_kept" ]; then mv "$root/etc/resolv.conf.grayspace-build" "$root/etc/resolv.conf"; fi
 sed -i '/^proxy=/d' "$root/etc/dnf/dnf.conf"
 

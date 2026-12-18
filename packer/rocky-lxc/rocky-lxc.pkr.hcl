@@ -124,6 +124,12 @@ build {
     source      = "${path.root}/scripts/provision.sh"
     destination = "/tmp/provision.sh"
   }
+  # The login message and /etc/grayspace/image, as every GraySpace image has them: build-rootfs.sh
+  # puts it in the chroot for provision.sh
+  provisioner "file" {
+    source      = "${path.root}/../../ansible/roles/grayspace-host/files/motd.sh"
+    destination = "/tmp/motd.sh"
+  }
 
   provisioner "shell" {
     script = "${path.root}/scripts/build-rootfs.sh"

@@ -1,5 +1,6 @@
 {
   "slice_ca_bundle": "/data/instances/mb/ca-bundle.pem",
+  "slice_deployment": "abc",
   "slice_domains": [
     "meridian-bank.com"
   ],
@@ -67,16 +68,19 @@
       ]
     }
   },
+  "slice_enclave": "meridian-bank",
   "slice_hosts": {
     "mb-br-ws-01": {
       "certificate": null,
       "gateway": "192.168.1.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.1.10",
       "labels": {
         "ghosts.pool": "branch-staff"
       },
       "mgmt_interface": "eth1",
       "name": "br-ws-01",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -91,12 +95,14 @@
     "mb-br-ws-02": {
       "certificate": null,
       "gateway": "192.168.1.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.1.11",
       "labels": {
         "ghosts.pool": "branch-staff"
       },
       "mgmt_interface": "eth1",
       "name": "br-ws-02",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -111,12 +117,14 @@
     "mb-br-ws-03": {
       "certificate": null,
       "gateway": "192.168.1.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.1.12",
       "labels": {
         "ghosts.pool": "branch-staff"
       },
       "mgmt_interface": "eth1",
       "name": "br-ws-03",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -131,12 +139,14 @@
     "mb-br-ws-04": {
       "certificate": null,
       "gateway": "192.168.1.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.1.13",
       "labels": {
         "ghosts.pool": "branch-staff"
       },
       "mgmt_interface": "eth1",
       "name": "br-ws-04",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -151,12 +161,14 @@
     "mb-br-ws-05": {
       "certificate": null,
       "gateway": "192.168.1.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.1.14",
       "labels": {
         "ghosts.pool": "branch-staff"
       },
       "mgmt_interface": "eth1",
       "name": "br-ws-05",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -174,10 +186,14 @@
         "key": "/data/instances/mb/mb-web01.key"
       },
       "gateway": "192.168.20.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.20.10",
       "labels": {},
       "mgmt_interface": "eth1",
       "name": "web01",
+      "names": [
+        "www.meridian-bank.com"
+      ],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": "209.151.130.3",
@@ -192,12 +208,14 @@
     "mb-ws-01": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.10",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-01",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -212,12 +230,14 @@
     "mb-ws-02": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.11",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-02",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -232,12 +252,14 @@
     "mb-ws-03": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.12",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-03",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -252,12 +274,14 @@
     "mb-ws-04": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.13",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-04",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -272,12 +296,14 @@
     "mb-ws-05": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.14",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-05",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -292,12 +318,14 @@
     "mb-ws-06": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.15",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-06",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -312,12 +340,14 @@
     "mb-ws-07": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.16",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-07",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -332,12 +362,14 @@
     "mb-ws-08": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.17",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-08",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -352,12 +384,14 @@
     "mb-ws-09": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.18",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-09",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -372,12 +406,14 @@
     "mb-ws-10": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.19",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-10",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -392,12 +428,14 @@
     "mb-ws-11": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.20",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-11",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -412,12 +450,14 @@
     "mb-ws-12": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.21",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-12",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -432,12 +472,14 @@
     "mb-ws-13": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.22",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-13",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -452,12 +494,14 @@
     "mb-ws-14": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.23",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-14",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -472,12 +516,14 @@
     "mb-ws-15": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.24",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-15",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -492,12 +538,14 @@
     "mb-ws-16": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.25",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-16",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -512,12 +560,14 @@
     "mb-ws-17": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.26",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-17",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -532,12 +582,14 @@
     "mb-ws-18": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.27",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-18",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -552,12 +604,14 @@
     "mb-ws-19": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.28",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-19",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -572,12 +626,14 @@
     "mb-ws-20": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.29",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-20",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -592,12 +648,14 @@
     "mb-ws-21": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.30",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-21",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -612,12 +670,14 @@
     "mb-ws-22": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.31",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-22",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -632,12 +692,14 @@
     "mb-ws-23": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.32",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-23",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -652,12 +714,14 @@
     "mb-ws-24": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.33",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-24",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -672,12 +736,14 @@
     "mb-ws-25": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.34",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-25",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -692,12 +758,14 @@
     "mb-ws-26": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.35",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-26",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -712,12 +780,14 @@
     "mb-ws-27": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.36",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-27",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -732,12 +802,14 @@
     "mb-ws-28": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.37",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-28",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -752,12 +824,14 @@
     "mb-ws-29": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.38",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-29",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -772,12 +846,14 @@
     "mb-ws-30": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.39",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-30",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -792,12 +868,14 @@
     "mb-ws-31": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.40",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-31",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -812,12 +890,14 @@
     "mb-ws-32": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.41",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-32",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -832,12 +912,14 @@
     "mb-ws-33": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.42",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-33",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -852,12 +934,14 @@
     "mb-ws-34": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.43",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-34",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -872,12 +956,14 @@
     "mb-ws-35": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.44",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-35",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -892,12 +978,14 @@
     "mb-ws-36": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.45",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-36",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -912,12 +1000,14 @@
     "mb-ws-37": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.46",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-37",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -932,12 +1022,14 @@
     "mb-ws-38": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.47",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-38",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -952,12 +1044,14 @@
     "mb-ws-39": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.48",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-39",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,
@@ -972,12 +1066,14 @@
     "mb-ws-40": {
       "certificate": null,
       "gateway": "192.168.0.1",
+      "image": "grayspace-ubuntu-lxc",
       "ip": "192.168.0.49",
       "labels": {
         "ghosts.pool": "tellers"
       },
       "mgmt_interface": "eth1",
       "name": "ws-40",
+      "names": [],
       "os_family": "ubuntu",
       "prefixlen": 24,
       "public_ip": null,

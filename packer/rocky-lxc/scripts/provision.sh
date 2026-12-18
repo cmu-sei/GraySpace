@@ -27,8 +27,8 @@ systemctl disable smb nmb named nginx postfix dovecot dnf-makecache.timer
 # Proxmox makes each container's host keys
 rm -f /etc/ssh/ssh_host_*
 
-mkdir -p /etc/grayspace
-printf 'name=grayspace-rocky-lxc\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspace/image
+# What the image is, and the login message (build-rootfs.sh put the script in the chroot's /tmp)
+sh /tmp/motd.sh grayspace-rocky-lxc "$IMAGE_VERSION"
 
 # No autoremove: dnf install doesn't mark a package already in the template as wanted, so it would
 # take what this asked for (iputils)

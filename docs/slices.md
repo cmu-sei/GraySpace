@@ -244,6 +244,18 @@ The tools' services (PostgreSQL for Metasploit, INetSim) are off until the user 
 image is large (about 7 GB installed, without documentation or translations beyond English): it
 asks for a 24 GB disk and 4 GB of memory.
 
+Every GraySpace image records what it is in `/etc/grayspace/image` (`name=` and `version=`) and has
+one login message, the static `/etc/motd`: GraySpace and the image. Guests have no route to the
+real internet, so what a distribution runs or fetches for its own message is removed (Ubuntu's
+`update-motd.d` scripts, whose release check showed "Failed to connect to
+https://changelogs.ubuntu.com/meta-release-lts" at every login, its news timer, Ubuntu Pro's news
+and ESM services and `/etc/legal`; Debian's and Kali's `10-uname`, and Kali's `kali-motd`), in a way
+package upgrades don't undo. Configure writes `/etc/motd` again with what the guest is (the
+deployment, the enclave and instance, the hostname, its site, roles, addresses and DNS names) and
+removes the same parts, so guests made from images built before this are fixed by configuring them
+again. Image builds and configure run one script for it,
+`ansible/roles/grayspace-host/files/motd.sh`. Windows hosts have no such message.
+
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
 the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
 
@@ -258,7 +270,8 @@ the image types they run on when not every type (`image_types`: `ad-dc` needs a 
 
 GraySpace also applies internal roles: `grayspace-host` on every managed guest (no management
 default route, the simulated route and resolver, the GraySpace CA roots, certificates at
-`/etc/ssl/grayspace/host.{crt,key}`), `edge-nat` on NAT edges and `edge-bgp` on routed edges.
+`/etc/ssl/grayspace/host.{crt,key}`, the login message), `edge-nat` on NAT edges and `edge-bgp` on
+routed edges.
 OCI images (Pandora) take their settings through `env` at creation and have no management NIC;
 images with the `tls-kestrel` feature serve their certificate over HTTPS on 443 (and HTTP on 80).
 

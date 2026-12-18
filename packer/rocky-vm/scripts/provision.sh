@@ -48,5 +48,5 @@ cat > /etc/cloud/cloud.cfg.d/90-grayspace.cfg <<'CFG'
 datasource_list: [NoCloud, ConfigDrive, None]
 CFG
 
-mkdir -p /etc/grayspace
-printf 'name=grayspace-rocky-vm\nversion=%s\n' "$IMAGE_VERSION" > /etc/grayspace/image
+# What the image is, and the login message (the file provisioner put the script in /tmp)
+sh /tmp/motd.sh grayspace-rocky-vm "$IMAGE_VERSION"
