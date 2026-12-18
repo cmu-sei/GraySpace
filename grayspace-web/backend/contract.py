@@ -210,6 +210,11 @@ no account can take, so no user of a CA's page sees or revokes an enclave's cert
 certificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and
 revokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked
 certificate until it expires. A deployed core's CAs change at their next configure.
+Since 1.42 `GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core's ISPs with
+their routers and services, an enclave's hosts, and for a rollout a branch for each stage that builds something. A
+guest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and
+Ansible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build
+nothing.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -242,7 +247,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.41.0",
+        version="1.42.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

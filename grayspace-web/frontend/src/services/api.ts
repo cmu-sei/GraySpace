@@ -41,6 +41,7 @@ import {
   ValidateResult,
   InstanceSummary,
   InstanceView,
+  JobProgress,
   JobRecord,
   JobAccepted,
   JobFilter,
@@ -568,6 +569,11 @@ class APIService {
 
   async getJob(id: string): Promise<JobRecord> {
     return this.fetchJSON<JobRecord>(`/api/v1/jobs/${id}`);
+  }
+
+  /** What the job has made of each guest so far; its tree is null while there is nothing to show. */
+  async getJobProgress(id: string): Promise<JobProgress> {
+    return this.fetchJSON<JobProgress>(`/api/v1/jobs/${id}/progress`);
   }
 
   async cancelJob(id: string): Promise<JobRecord> {

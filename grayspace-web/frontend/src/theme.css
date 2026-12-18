@@ -205,6 +205,25 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-child { border: 1px solid var(--gs-line); border-radius: 7px; padding: 7px 10px; margin: 6px 0; background: #121820; }
 .gs-child.running { border-color: #1f3a55; background: #0f1d2c; }
 .gs-child.failed { border-color: #5a2422; background: #1d1010; }
+/* A job's guests (ProgressTree) */
+.gs-progress-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; font-size: 10.5px; }
+.gs-branch { margin: 2px 0; }
+.gs-branch-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 4px; border: 0; background: none; color: var(--gs-text); font: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
+.gs-branch-head:hover:not(:disabled) { background: var(--gs-accent-soft); }
+.gs-branch-head:disabled { cursor: default; color: var(--gs-muted); }
+.gs-branch-mark { width: 14px; text-align: center; }
+.gs-branch-head.done .gs-branch-mark { color: var(--gs-ok); } .gs-branch-head.failed .gs-branch-mark { color: var(--gs-bad); }
+.gs-branch-head.creating .gs-branch-mark, .gs-branch-head.created .gs-branch-mark, .gs-branch-head.configuring .gs-branch-mark { color: var(--gs-accent); }
+.gs-guests { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 0 5px; }
+.gs-guest { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--gs-line); background: none; color: var(--gs-muted); font: inherit; font-size: 11px; font-family: var(--gs-mono, monospace); cursor: pointer; white-space: nowrap; }
+.gs-guest.creating, .gs-guest.created, .gs-guest.configuring { color: #9cc8f5; border-color: #1f3a55; background: #0f1d2c; }
+.gs-guest.creating:not(.stopped), .gs-guest.configuring:not(.stopped) { animation: gs-working 1.4s ease-in-out infinite; }
+.gs-guest.done { color: var(--gs-ok); border-color: #23462c; background: #10221a; }
+.gs-guest.failed { color: var(--gs-bad); border-color: #5a2422; background: #2a1110; }
+.gs-guest.on { outline: 2px solid var(--gs-accent); outline-offset: 1px; }
+.gs-progress-legend .gs-guest { cursor: default; font-family: inherit; }
+@keyframes gs-working { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .gs-guest { animation: none !important; } }
 .gs-child.shown { box-shadow: inset 3px 0 0 var(--gs-accent, #4c9be8); }
 .gs-chips { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 5px; }
 .gs-chips span { font-size: 10.5px; padding: 0 5px; border-radius: 3px; background: #1d2630; color: var(--gs-muted); font-family: var(--gs-mono); }

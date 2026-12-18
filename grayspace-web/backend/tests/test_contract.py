@@ -50,6 +50,7 @@ PATHS = {
     "/api/v1/jobs",
     "/api/v1/jobs/{job_id}",
     "/api/v1/jobs/{job_id}/log",
+    "/api/v1/jobs/{job_id}/progress",
     "/api/v1/jobs/{job_id}/cancel",
     "/api/v1/jobs/{job_id}/retry",
     "/api/v1/images",

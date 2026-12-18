@@ -20,7 +20,7 @@ from pathlib import Path
 
 from config import settings
 from models.instances import JobRecord
-from services import base_jobs
+from services import base_jobs, progress
 from services.slices import service, stages, store
 from services.slices.runner import FAILURE_HOOKS, KINDS, JobContext, StageError
 
@@ -35,8 +35,9 @@ async def _walk(ctx: JobContext, job: JobRecord, names, do=None):
     fail = os.environ.get("DEV_SIMULATION_FAIL", "")
     for name in names:
         ctx.stage(name)
-        await asyncio.sleep(settings.dev_simulation_stage_seconds)
-        if fail == f"{job.kind}:{name}" and not job.retry_of:
+        failing = fail == f"{job.kind}:{name}" and not job.retry_of
+        await progress.simulate(ctx, job, name, settings.dev_simulation_stage_seconds, failing)
+        if failing:
             raise StageError(f"Simulated failure at {name} (DEV_SIMULATION_FAIL); retry the job")
         ctx.log(f"(simulated) {stages.TITLES.get(name) or base_jobs.TITLES.get(name) or name}")
         if do:

@@ -509,6 +509,18 @@ and `GET /api/v1/jobs?parent=<id>` returns them. It stops at the first child tha
 the rollout resumes there, the child at the stage it failed. Cancelling it cancels the running child.
 The rollout's page (and Review, under Details) shows the log of the step it is at and moves on with
 it; a step's Log button shows that step's log in place, and the deploy's own log lists what it did.
+
+`GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core, its
+ISPs, their routers and services; an enclave and its hosts; for a rollout, a branch for each stage
+that builds something. A guest is `pending`, `creating`, `created`, `configuring`, `done` or
+`error` (with what Terraform or Ansible said). It is read from the job's output as it is printed
+(`services/progress.py`: Terraform's `<address>: Creating...` and `Error:` blocks, Ansible's task
+results and play recap), so it says what the log says: the plays run their hosts freely, so a guest
+being configured has a count of tasks, not a share, and an error can turn into done when the apply
+is tried again. Kept beside the job's log (`<data>/jobs/<id>.progress`).
+A job's page shows it as a tree above the steps: the core and each enclave, an ISP or a site as one
+row with its count until it is opened or one of its guests fails, each guest coloured by its state.
+Choosing a guest shows the lines of its job's log that name it.
 A rollout carries out the plan of the draft it deployed, so it resumes only while the draft is still
 that one (who saved it and when don't count): after the draft changes, a retry is refused and Deploy
 plans the draft as it is. The same goes once the core or an instance has been destroyed since: the

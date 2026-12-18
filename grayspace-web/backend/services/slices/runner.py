@@ -25,6 +25,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Sequence
 
 from models.instances import JobRecord
 from services import events
+from services import progress
 from services.slices import environment, store
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ class JobContext:
     def stage(self, name: str):
         self.check_cancel()
         self.log(f"=== {name} ===")
-        self.update(stage=name, attempt=None)
+        progress.on_stage(self.update(stage=name, attempt=None), name)
 
     def attempt(self, text: Optional[str]):
         if text:
@@ -150,6 +151,11 @@ class JobContext:
         lines.append(line)
         if not quiet:
             self._fh.write(line + "\n")
+            progress.feed(self.job_id, line)
+
+    def output(self, line: str):
+        """A line as a command would print it: the simulation's (services/dev_jobs.py)."""
+        self._line(line.encode(), [], False)
 
 
 # How long an interrupted command gets when the backend itself stops, before it's killed: the
@@ -257,6 +263,7 @@ async def _execute(job_id: str, lock: bool) -> JobRecord:
     if job is None or job.state != "queued":
         return job
     ctx = JobContext(job_id)
+    succeeded = False
     try:
         if job.cancel_requested:
             ctx.log("Cancelled before it started")
@@ -279,8 +286,10 @@ async def _execute(job_id: str, lock: bool) -> JobRecord:
             _fail(job, f"Unexpected error: {e}")
             return ctx.update(state="failed", error=f"Unexpected error: {e}", finished=now())
         ctx.log("Succeeded")
+        succeeded = True
         return ctx.update(state="succeeded", finished=now(), attempt=None)
     finally:
+        progress.finish(job_id, succeeded)
         ctx.close()
 
 
