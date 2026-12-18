@@ -3,12 +3,13 @@
  * changes): one rollout job, shown as it runs, step by step.
  */
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { DeployPlan } from '../../types/build';
 import { Tip } from '../../components/Tip';
 import { JobRecord } from '../../types/slices';
-import { isFinished } from '../jobs/format';
+import { ago, isFinished } from '../jobs/format';
 import { JobDetail } from '../jobs/JobDetail';
 import { Bar } from './parts';
 import { Builder } from './useBuilder';
@@ -83,11 +84,14 @@ export const ReviewStep: React.FC<{ b: Builder; deploymentId: string; canBuild: 
   // can't help, so it isn't shown (it stays in Jobs). Only failures someone can act on are.
   const stale = Boolean(rollout && (rollout.state === 'failed' || rollout.state === 'cancelled') && plan && plan.resumable_rollout !== rollout.id);
 
+  // What is deployed is behind the draft: say so, and don't leave the last deploy's "succeeded" as the status
+  const pending = live && !running && Boolean(plan?.changes || b.dirty);
+
   return (
     <div className="gs-grid2" style={{ gridTemplateColumns: 'minmax(0, 1.4fr) minmax(300px, 1fr)', alignItems: 'start' }}>
       <div>
         <div className="gs-box">
-          <h3>What deploying changes</h3>
+          <h3>What deploying changes{pending && <span className="gs-pill warn" style={{ marginLeft: 8 }}>Changes pending</span>}</h3>
           {b.dirty && <div className="gs-banner warn">Unsaved changes: save them to see what deploying would do.</div>}
           {error && <div className="gs-banner bad">{error}</div>}
           {plan && (
@@ -138,7 +142,10 @@ export const ReviewStep: React.FC<{ b: Builder; deploymentId: string; canBuild: 
             {plan && !plan.changes && !b.dirty && <span className="gs-muted">Nothing to change.</span>}
           </div>
         </div>
-        {rollout && !stale && <JobDetail key={rollout.id} summary deploymentId={deploymentId} jobId={rollout.id} canBuild={canBuild} onRetried={(id) => apiService.getJob(id).then(setRollout)} />}
+        {rollout && pending && rollout.state === 'succeeded' && (
+          <div className="gs-muted" style={{ marginTop: 8 }}>Last deploy succeeded {ago(rollout.finished)} (<Link to={`/d/${deploymentId}/jobs/${rollout.id}`}>job {rollout.id}</Link>), before these changes.</div>
+        )}
+        {rollout && !stale && !(pending && rollout.state === 'succeeded') && <JobDetail key={rollout.id} summary deploymentId={deploymentId} jobId={rollout.id} canBuild={canBuild} onRetried={(id) => apiService.getJob(id).then(setRollout)} />}
       </div>
       <div className="gs-box">
         <h3>Capacity</h3>

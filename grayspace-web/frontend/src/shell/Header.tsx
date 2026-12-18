@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useMatch, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { Deployment } from '../types/control';
-import { deploymentState, isLive, STATE_LABELS } from './deployments';
+import { changesPending, deploymentState, isLive, STATE_LABELS } from './deployments';
 import { useDeployments } from './DeploymentsProvider';
 import { CORE_SERVICES, landing, OPERATE_TABS } from './sections';
 import { ADMIN_TABS } from '../pages/admin/tabs';
@@ -56,7 +56,7 @@ const Switcher: React.FC<{ current: Deployment }> = ({ current }) => {
               <StateDot deployment={d} />
               <span className="gs-mono">{d.id}</span>
               <span>{d.name !== d.id ? d.name : ''}</span>
-              <span className="gs-menu-meta">{STATE_LABELS[deploymentState(d)][1]}</span>
+              <span className="gs-menu-meta">{STATE_LABELS[deploymentState(d)][1]}{changesPending(d) ? ' · changes pending' : ''}</span>
             </button>
           ))}
           <div className="gs-menu-sep" />
@@ -148,6 +148,10 @@ export const Header: React.FC = () => {
       <AppSwitcher />
       <Link className="brand" to="/"><span className="mark" aria-hidden="true" />GraySpace</Link>
       {current && <Switcher current={current} />}
+      {current && changesPending(current) && (
+        <Link className="gs-pill warn" style={{ textDecoration: 'none', whiteSpace: 'nowrap' }} to={`/d/${current.id}/build/review`}
+          title="The saved configuration differs from what is deployed: Review shows what deploying it would change">Changes pending</Link>
+      )}
       {current && (
         <nav className="gs-tabs">
           {live && OPERATE_TABS.map((s) => <NavLink key={s.key} to={`/d/${current.id}/${s.key}`}>{s.label}</NavLink>)}

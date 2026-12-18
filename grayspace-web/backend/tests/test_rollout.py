@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config import settings
-from models.instances import InstanceRecord, SliceRef
+from models.instances import InstanceRecord, JobRecord, SliceRef
 from models.rollout import DraftBase, DraftEnclave, DraftUpdate
 from models.slices import SliceSpec
 from services import dev_jobs, dev_simulation, request_user, rollout
@@ -312,6 +312,28 @@ class Routes(Simulated):
     def test_the_summary_tells_of_the_draft(self):
         body = self.client.get("/api/v1/summary", headers=AUTH).json()
         self.assertEqual(body["draft"], {"saved": False, "changes": False})
+
+    def test_the_summary_names_the_job_someone_started(self):
+        def job(job_id, kind, state, minute, parent=None, stage=None):
+            store.save_job(JobRecord(id=job_id, kind=kind, target="base" if "base" in kind or kind == "rollout" else "mb", state=state,
+                                     stages=[], stage=stage, created=f"2026-12-18T10:{minute:02d}:00+00:00", parent=parent))
+
+        def active():
+            return self.client.get("/api/v1/summary", headers=AUTH).json()["active_job"]
+
+        # A rollout, at its stage: not the job that stage runs
+        job("r1", "rollout", "running", 0, stage="create:mb")
+        job("c1", "create_instance", "running", 1, parent="r1", stage="apply")
+        self.assertEqual((active()["kind"], active()["stage"]), ("rollout", "create:mb"))
+        # What is queued behind it waits its turn
+        job("c2", "create_instance", "queued", 2)
+        self.assertEqual(active()["id"], "r1")
+        # A whole destroy is the core's, from its first enclave on
+        for old in ("r1", "c1", "c2"):
+            store.save_job(store.get_job(old).model_copy(update={"state": "succeeded"}))
+        job("d1", "destroy_instance", "running", 3, stage="destroy")
+        job("d2", "destroy_base", "queued", 4)
+        self.assertEqual(active()["kind"], "destroy_base")
 
 
 class Changes(unittest.TestCase):

@@ -8,7 +8,8 @@ import { ROUTER_FUTURE } from './router';
 import { apiService, websocketBase } from '../services/api';
 import { clearToken, setToken } from '../services/auth';
 import { deployment, fakeServer, me, SilentWebSocket } from '../testing';
-import { deploymentState, isLive, mayHaveDeployed } from './deployments';
+import { busy, changesPending, deploymentState, isLive, mayHaveDeployed, STATE_LABELS } from './deployments';
+import { DeploymentState } from '../types/control';
 import { DeploymentsProvider } from './DeploymentsProvider';
 import { Header } from './Header';
 import { SignInPage } from '../auth/SignInPage';
@@ -38,6 +39,27 @@ describe('deployment state', () => {
     const unreachable = deployment('a', { core: { status: 'unreachable' }, summary: null });
     expect([deploymentState(unreachable), isLive(unreachable), mayHaveDeployed(unreachable)]).toEqual(['unreachable', false, true]);
     expect(mayHaveDeployed(deployment('a'))).toBe(false);
+  });
+
+  it('names the job that is running: destroying, configuring, an enclave added or removed', () => {
+    const during = (kind: string, more = {}) => deploymentState(deployment('a', { ...LIVE, ...more, summary: { instances_live: 0, instances_failed: 0, active_job: { id: 'j', kind, state: 'running' } } }));
+    expect(['rollout', 'deploy_base', 'destroy_base', 'configure_base', 'create_instance', 'destroy_instance'].map((k) => during(k)))
+      .toEqual(['deploying', 'deploying', 'destroying', 'configuring', 'adding', 'removing']);
+    expect(['deploying', 'destroying', 'configuring', 'adding', 'removing'].every((s) => busy(s as DeploymentState))).toBe(true);
+    expect(['live', 'failed', 'draft', 'none'].some((s) => busy(s as DeploymentState))).toBe(false);
+    expect(STATE_LABELS[during('destroy_base')][1]).toBe('Destroying');
+    // A destroy that reached the core: it is no longer live, and its settings stay locked until it is done
+    expect(mayHaveDeployed(deployment('a', { summary: { instances_live: 0, instances_failed: 0, active_job: { id: 'j', kind: 'destroy_base', state: 'running' } } }))).toBe(true);
+  });
+
+  it('says changes are pending once something is deployed, unless a job is applying them', () => {
+    const drafted = (more = {}, core: object = LIVE) => deployment('a', { ...core, summary: { instances_live: 0, instances_failed: 0, draft: { saved: true, changes: true }, ...more } });
+    expect(changesPending(drafted())).toBe(true);
+    expect(changesPending(drafted({ draft: { saved: true, changes: false } }))).toBe(false);
+    expect(changesPending(drafted({ draft: { saved: true, changes: null } }))).toBe(false);
+    expect(changesPending(drafted({ active_job: { id: 'j', kind: 'rollout', state: 'running' } }))).toBe(false);
+    // Never deployed: the whole draft is pending, and "Draft" says so
+    expect(changesPending(drafted({}, {}))).toBe(false);
   });
 
   it('keeps a deploy that failed partway failed, deployed and locked', () => {
@@ -182,6 +204,17 @@ describe('the deployments home', () => {
     expect(await screen.findByText('⟳ Deploy: the core')).toBeInTheDocument();
     expect(screen.getByText('⟳ Deploy core: apply (apply attempt 2/6)')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\bbase\b/i);
+  });
+
+  it('shows a chip for the job and for pending changes', async () => {
+    renderAt('/', [
+      deployment('ex1', { ...LIVE, summary: { instances_live: 1, instances_failed: 0, draft: { saved: true, changes: true } } }),
+      deployment('lab', { ...LIVE, summary: { instances_live: 1, instances_failed: 0, draft: { saved: true, changes: true }, active_job: { id: 'k', kind: 'destroy_instance', state: 'running', stage: 'destroy' } } }),
+    ]);
+    expect(await screen.findByText('Changes pending')).toBeInTheDocument();
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(screen.getByText('⟳ Removing enclave')).toBeInTheDocument();
+    expect(screen.getAllByText('Changes pending')).toHaveLength(1);
   });
 
   it('lists them, and offers New deployment to builders', async () => {

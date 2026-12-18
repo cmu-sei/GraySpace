@@ -7,7 +7,7 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
-import { deploymentState, isLive } from '../../shell/deployments';
+import { busy, deploymentState, isLive } from '../../shell/deployments';
 import { Unreachable } from '../../shell/Unreachable';
 import { Deployment } from '../../types/control';
 import { briefLabel } from '../jobs/format';
@@ -39,7 +39,7 @@ const Banner: React.FC<{ deployment: Deployment; canBuild: boolean }> = ({ deplo
     <>
       {state === 'unreachable' && <Unreachable deployment={deployment} />}
       {state === 'none' && <div className="gs-banner warn">Nothing is deployed on {id} yet. Choose a core and enclaves, then deploy from Review.</div>}
-      {state === 'deploying' && job && <div className="gs-banner info">⟳ {briefLabel(job)}. <Link to={`/d/${id}/jobs/${job.id}`}>Follow it</Link></div>}
+      {busy(state) && job && <div className="gs-banner info">⟳ {briefLabel(job)}. <Link to={`/d/${id}/jobs/${job.id}`}>Follow it</Link></div>}
       {state === 'failed' && <div className="gs-banner bad">The last core job failed. <Link to={`/d/${id}/jobs/${deployment.summary?.last_core_job?.id}`}>See why</Link>; a retry resumes where it stopped.{isLive(deployment) && <> What it made can be destroyed from the <Link to={`/d/${id}/overview`}>overview</Link>.</>}</div>}
       {isLive(deployment) && state !== 'failed' && <div className="gs-banner info">{id} is live. Core changes run a new deploy; adding or removing enclaves creates or destroys their instances. Review shows what would change first.</div>}
       {!canBuild && <div className="gs-banner warn">You can see the configuration but not change it: building needs build access.</div>}
