@@ -7,7 +7,7 @@ import { deployment, fakeServer } from '../../testing';
 import { JobRecord, ProgressNode } from '../../types/slices';
 import { OverviewPage } from '../overview/OverviewPage';
 import { useTopologyStore } from '../../stores/topologyStore';
-import { stageStatuses, stripAnsi } from './format';
+import { briefLabel, retryWait, stageStatuses, stripAnsi } from './format';
 import { JobDetail, logStage } from './JobDetail';
 import { linesAbout } from './ProgressTree';
 
@@ -202,6 +202,26 @@ describe('a job', () => {
     expect(logStage(rollout({ state: 'failed' }))).toBe('create:mb');
     expect(logStage(rollout({ state: 'running', stage: 'player' }))).toBeNull();
     expect(logStage(job({}))).toBeNull();
+  });
+});
+
+describe('an automatic retry', () => {
+  const soon = () => new Date(Date.now() + 250_000).toISOString();
+
+  it('says which attempt it is and counts down to its start, with Cancel', async () => {
+    renderDetail(job({ id: 'r2', kind: 'rollout', target: 'deployment', state: 'queued', stage: null, attempt: null, started: null, stages: ['base'], by: 'auto-retry',
+      retry_of: 'r1', retry_number: 1, retry_limit: 2, not_before: soon(), stage_titles: { base: 'Deploy or update the core' } }), true);
+    expect(await screen.findByText(/Retrying in 4:(10|09)/)).toHaveTextContent('this deployment retries by itself. Cancel stops it.');
+    expect(screen.getByText(/attempt 2 of 3/)).toBeInTheDocument();
+    expect(screen.getByText(/by auto-retry/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('reads in a line where a deployment is listed', () => {
+    expect(briefLabel({ kind: 'rollout', state: 'queued', retry_number: 1, retry_limit: 2, not_before: soon() })).toMatch(/^Deploy · retry 1 of 2 in 4:(10|09)$/);
+    expect(briefLabel({ kind: 'rollout', state: 'running', stage: 'base', retry_number: 2, retry_limit: 2, not_before: soon() })).toBe('Deploy: the core · retry 2 of 2');
+    expect(retryWait({ state: 'queued', not_before: '2026-01-01T00:00:00+00:00' })).toBe(0);
+    expect(retryWait({ state: 'queued' })).toBe(0);
   });
 });
 

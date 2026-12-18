@@ -250,6 +250,34 @@
           "default": null,
           "description": "The Crucible connection; the only one when unset",
           "title": "Player Connection"
+        },
+        "auto_retry": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Retry a rollout that failed without being asked: after a minute, then every five, resuming at the stage that failed. Off unless set. Changes any time, without a restart",
+          "title": "Auto Retry"
+        },
+        "auto_retry_attempts": {
+          "anyOf": [
+            {
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many automatic retries a failed rollout gets (2 unless set)",
+          "title": "Auto Retry Attempts"
         }
       },
       "title": "DeploymentOptions",
@@ -397,6 +425,44 @@
           ],
           "default": null,
           "title": "Finished"
+        },
+        "retry_number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An automatic retry: which one",
+          "title": "Retry Number"
+        },
+        "retry_limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retry Limit"
+        },
+        "not_before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An automatic retry waits until then",
+          "title": "Not Before"
         }
       },
       "required": [

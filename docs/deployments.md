@@ -542,6 +542,20 @@ rollout, not the job of the stage it is at (contract 1.40). Once something is de
 draft differs from it, they add **Changes pending**, and Review says so in place of the last
 deploy's result. The list can lag a change by up to 25 seconds; Review reads the plan itself.
 
+A deployment can retry a failed rollout by itself: its `auto_retry` option (Settings, or when it is
+made; off unless set) and `auto_retry_attempts` (2, at most 5). Both change at any time, also while
+a job runs: they are exported in the deployment's environment file (`GRAYSPACE_AUTO_RETRY`,
+`GRAYSPACE_AUTO_RETRY_ATTEMPTS`, which an adopted tree sets in its own file) and read when a rollout
+fails. The retry is the job a person's Retry would make, by `auto-retry`, with its `retry_number`
+and `retry_limit`, and it waits, queued, until its `not_before`: a minute after the first failure,
+five after later ones. While it waits, deploys and core jobs answer 409 as for any queued rollout,
+the deployment's other jobs wait behind it, and Cancel stops it; its page counts down. Not retried:
+a cancelled rollout; one past its limit (a person's Retry starts the count again); a failure at a
+check (the platform preflight, the guard, an enclave's validation), which needs a change first; and
+a rollout that no longer applies, because the draft changed or something was destroyed since. That
+last one is checked again when the wait is over, and the retry then ends cancelled, saying why. A
+rollout interrupted by a restart of its backend is retried the same way.
+
 A core deploy that fails after it started making guests (at apply or configure) leaves a core that
 is deployed, if incomplete: the deployment opens on its overview, which says the last core job
 failed and leads to the rollout to retry, and Destroy removes what was made. A failure before that

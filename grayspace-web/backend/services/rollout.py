@@ -25,16 +25,17 @@ adopted from. Instances made outside it (by GHOSTS, POST /instances) are left al
     <data>/rollout.json    {"managed": [instance IDs]}
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Set
 
+from config import settings
 from models.instances import STAGE_TITLES, InstanceRecord, JobRecord, SliceRef, job_words, stage_title
 from models.rollout import DeployPlan, Draft, DraftBase, DraftEnclave, DraftUpdate, PlannedBase, PlannedInstance
 from services import base_versions, player, presets, request_user
 from services.mutation_tracker import mutation_tracker
 from services.base_service import version_ref
-from services.slices import service, store
-from services.slices.runner import KINDS, Cancelled, JobContext, StageError, execute_inline, new_job
+from services.slices import environment, service, store
+from services.slices.runner import AFTER_FAILURE, KINDS, Cancelled, JobContext, StageError, execute_inline, new_job
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +246,47 @@ def submit(deploy_plan: DeployPlan) -> JobRecord:
                                                              "draft": draft.model_dump(mode="json")})
 
 
+def retry(job: JobRecord, **automatic) -> JobRecord:
+    """Queue a failed or cancelled rollout again: it resumes at the stage that stopped it, with the jobs its
+    stages ran before. The caller has checked it is resumable and nothing else is active."""
+    from services.slices.runner import runner  # as it is now: the tests stand in for it
+
+    again = new_job(job.kind, job.target, job.stages, resume_from=job.stage, retry_of=job.id, result=job.result, **automatic)
+    with store.update_job(again.id) as r:
+        r.children = list(job.children)
+    runner.submit(again)
+    return store.get_job(again.id)
+
+
+# A child's stages that fail the same way a minute later: what they check is someone's to change
+NO_SECOND_TRY = {"preflight", "parse", "guard", "validate"}
+
+
+def auto_retry(job: JobRecord) -> Optional[JobRecord]:
+    """A rollout failed: queue its retry when the deployment retries by itself (its auto_retry option), after
+    a minute, and five for those after the first. Not past its limit, not a failure a second try can't change,
+    and not when a retry would no longer deploy the draft. A person's retry starts the count again."""
+    limit = environment.auto_retry_attempts()
+    if not limit or job.kind != KIND or job.parent or job.state != "failed":
+        return None
+    number = (job.retry_number or 0) + 1
+    child = _previous(job, job.stage) if job.stage else None
+    why = (f"it was retried {limit} time{'' if limit == 1 else 's'} already" if number > limit
+           else f"its failure at \"{stage_title(child.kind, child.stage)}\" needs a change first" if child is not None and child.stage in NO_SECOND_TRY
+           else not_resumable(job))
+    if why:
+        logger.info("Rollout %s is not retried automatically: %s", job.id, why)
+        return None
+    delay = settings.auto_retry_delay_seconds if number == 1 else settings.auto_retry_later_delay_seconds
+    again = retry(job, by="auto-retry", retry_number=number, retry_limit=limit,
+                  not_before=(datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat(timespec="seconds"))
+    logger.info("Rollout %s failed: retry %s of %s is job %s, in %ss", job.id, number, limit, again.id, int(delay))
+    return again
+
+
+AFTER_FAILURE[KIND] = auto_retry
+
+
 # --- The job ---
 
 def _previous(job: JobRecord, stage: str) -> Optional[JobRecord]:
@@ -337,6 +379,11 @@ async def _apply_player(ctx: JobContext, job: JobRecord) -> None:
 
 
 async def run_rollout(ctx: JobContext, job: JobRecord):
+    if job.retry_number and job.retry_of:
+        # Queued a while ago by itself: the draft may have changed, or something been destroyed, since
+        stale = not_resumable(store.get_job(job.retry_of))
+        if stale:
+            raise Cancelled(f"Not retried: {stale[0].lower()}{stale[1:]}")
     planned = (job.result or {}).get("plan") or {}
     todo = job.stages[job.stages.index(job.resume_from):] if job.resume_from in job.stages else job.stages
     for stage in todo:

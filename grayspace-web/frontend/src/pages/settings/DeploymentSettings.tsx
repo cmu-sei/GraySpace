@@ -9,6 +9,7 @@ import { apiService } from '../../services/api';
 import { canIn } from '../../auth/AuthProvider';
 import { mayHaveDeployed } from '../../shell/deployments';
 import { useDeployments } from '../../shell/DeploymentsProvider';
+import { AutoRetryOption, DEFAULT_ATTEMPTS } from '../../components/AutoRetryOption';
 import { PlacementPicker } from '../../components/PlacementPicker';
 import { Tip } from '../../components/Tip';
 import { Deployment, DeploymentOptions, DirectoryEntry, Member, Placement, Platform } from '../../types/control';
@@ -96,6 +97,18 @@ export const DeploymentSettings: React.FC<{ deployment: Deployment }> = ({ deplo
               </div>
             )}
           </div>
+          {deployment.kind !== 'external' && (
+            <div className="gs-box">
+              <h3>Deploys</h3>
+              <AutoRetryOption options={options} onChange={setOptions} idPrefix="s" />
+              <div className="gs-actions" style={{ marginTop: 6 }}>
+                <button className="gs-btn sm" disabled={Boolean(options.auto_retry) === Boolean(deployment.options.auto_retry)
+                  && (options.auto_retry_attempts ?? DEFAULT_ATTEMPTS) === (deployment.options.auto_retry_attempts ?? DEFAULT_ATTEMPTS)}
+                  onClick={() => act(() => control.updateDeployment(id, { options: { auto_retry: Boolean(options.auto_retry), auto_retry_attempts: options.auto_retry_attempts ?? DEFAULT_ATTEMPTS } }),
+                    'Saved; it applies from the next deploy that fails')}>Save</button>
+              </div>
+            </div>
+          )}
           <div className="gs-box">
             <h3>Remove</h3>
             <div className="gs-row">

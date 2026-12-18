@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -334,6 +335,134 @@ class Routes(Simulated):
         job("d1", "destroy_instance", "running", 3, stage="destroy")
         job("d2", "destroy_base", "queued", 4)
         self.assertEqual(active()["kind"], "destroy_base")
+
+
+class AutoRetry(Simulated):
+    """A deployment that retries by itself (its auto_retry option, exported in its environment file)."""
+
+    def setUp(self):
+        super().setUp()
+        self.queued = []
+        for p in (patch.object(runner.runner, "submit", lambda job: self.queued.append(job.id)),
+                  patch.object(settings, "auto_retry_delay_seconds", 60.0), patch.object(settings, "auto_retry_later_delay_seconds", 300.0)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.option(True, 2)
+
+    def option(self, on, attempts=None):
+        env = {"GRAYSPACE_AUTO_RETRY": "true" if on else "false", **({"GRAYSPACE_AUTO_RETRY_ATTEMPTS": str(attempts)} if attempts else {})}
+        p = patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def failed_deploy(self, stage="deploy_base:configure"):
+        with patch.dict(os.environ, {"DEV_SIMULATION_FAIL": stage}):
+            job = self.deploy(enclaves=())
+        self.assertEqual(job.state, "failed")
+        return job
+
+    def start_now(self, job_id):
+        """Its wait is over."""
+        with store.update_job(job_id) as j:
+            j.not_before = "2026-01-01T00:00:00+00:00"
+        return self.run_job(store.get_job(job_id))
+
+    def test_a_failed_rollout_is_retried_after_a_minute(self):
+        failed = self.failed_deploy()
+        self.assertEqual(len(self.queued), 1)
+        retry = store.get_job(self.queued[0])
+        self.assertEqual((retry.state, retry.by, retry.retry_of, retry.resume_from, retry.retry_number, retry.retry_limit),
+                         ("queued", "auto-retry", failed.id, "base", 1, 2))
+        wait = (datetime.fromisoformat(retry.not_before) - datetime.now(timezone.utc)).total_seconds()
+        self.assertTrue(50 < wait <= 60, wait)
+        # Queued, so a deploy or a core job is refused meanwhile, as for any rollout
+        self.assertEqual(rollout.active_rollout().id, retry.id)
+        done = self.start_now(retry.id)
+        self.assertEqual(done.state, "succeeded", done.error)  # the simulation fails a stage once
+        self.assertEqual(store.get_job(done.children[-1]).resume_from, "configure")
+        self.assertEqual(len(self.queued), 1)
+
+    def test_not_past_its_limit_and_later_ones_wait_five_minutes(self):
+        failed = self.failed_deploy()
+        first = store.get_job(self.queued[0])
+        for job_id in (failed.id, first.id):  # the retry fails as well
+            with store.update_job(job_id) as j:
+                j.state, j.stage = "failed", "base"
+        second = rollout.auto_retry(store.get_job(first.id))
+        self.assertEqual((second.retry_number, second.retry_of), (2, first.id))
+        wait = (datetime.fromisoformat(second.not_before) - datetime.now(timezone.utc)).total_seconds()
+        self.assertTrue(290 < wait <= 300, wait)
+        with store.update_job(second.id) as j:
+            j.state, j.stage = "failed", "base"
+        self.assertIsNone(rollout.auto_retry(store.get_job(second.id)))
+        # A person's retry starts the count again
+        manual = rollout.retry(store.get_job(second.id))
+        self.assertIsNone(manual.retry_number)
+
+    def test_off_unless_the_deployment_says_so(self):
+        self.option(False)
+        self.failed_deploy()
+        self.assertEqual(self.queued, [])
+
+    def test_a_failure_a_second_try_cant_change_isnt_retried(self):
+        self.failed_deploy("deploy_base:guard")
+        self.assertEqual(self.queued, [])
+
+    def test_a_cancelled_rollout_isnt_retried(self):
+        rollout.put_draft(DraftUpdate(base=DraftBase(version=VERSION, scope="full")))
+        job = rollout.submit(rollout.plan())
+        with store.update_job(job.id) as j:
+            j.cancel_requested = True
+        self.assertEqual(self.run_job(job).state, "cancelled")
+        self.assertEqual(self.queued, [])
+
+    def test_a_retry_that_waits_can_be_cancelled(self):
+        self.failed_deploy()
+        retry = store.get_job(self.queued[0])
+        with store.update_job(retry.id) as j:
+            j.cancel_requested = True
+        with patch.object(runner, "CANCEL_POLL_SECONDS", 0.01):
+            done = self.run_job(retry)
+        self.assertEqual((done.state, done.started), ("cancelled", None))
+
+    def test_a_retry_waits_for_its_time(self):
+        self.failed_deploy()
+        retry = store.get_job(self.queued[0])
+        with store.update_job(retry.id) as j:
+            j.not_before = (datetime.now(timezone.utc) + timedelta(seconds=0.3)).isoformat()
+        started = datetime.now(timezone.utc)
+        with patch.object(runner, "CANCEL_POLL_SECONDS", 0.05):
+            done = self.run_job(store.get_job(retry.id))
+        self.assertEqual(done.state, "succeeded", done.error)
+        self.assertGreaterEqual((datetime.now(timezone.utc) - started).total_seconds(), 0.25)
+        self.assertIn("Waiting until", store.job_log(retry.id).read_text())
+
+    def test_a_draft_changed_meanwhile_cancels_the_retry(self):
+        self.failed_deploy()
+        retry = store.get_job(self.queued[0])
+        store.put_slice(BANK)
+        rollout.put_draft(DraftUpdate(base=DraftBase(version=VERSION, scope="full"), enclaves=[DraftEnclave(slug="meridian-bank", prefix="mb")]))
+        done = self.start_now(retry.id)
+        self.assertEqual(done.state, "cancelled")
+        self.assertIn("Not retried: the draft changed", done.error)
+        self.assertEqual(len(self.queued), 1)
+
+    def test_a_rollout_interrupted_by_a_restart_is_retried(self):
+        rollout.put_draft(DraftUpdate(base=DraftBase(version=VERSION, scope="full")))
+        job = rollout.submit(rollout.plan())
+        with store.update_job(job.id) as j:
+            j.state, j.stage = "running", "base"
+
+        async def restart():
+            with patch.object(runner.environment, "base_jobs_available", return_value=(True, None)), patch.object(runner.Runner, "_work", AsyncMock()):
+                fresh = runner.Runner()
+                await fresh.start()
+                await fresh.stop()
+
+        asyncio.run(restart())
+        self.assertEqual(store.get_job(job.id).state, "failed")
+        retry = store.get_job(self.queued[0])
+        self.assertEqual((retry.retry_of, retry.retry_number, retry.by), (job.id, 1, "auto-retry"))
 
 
 class Changes(unittest.TestCase):

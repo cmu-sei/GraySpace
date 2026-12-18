@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 from control import envfile, platform, registry
 from control.models import CreateDeployment, DeploymentOptions
 from control.settings import settings
+from control.supervisor import supervisor
 from tests import AUTH
 from tests.test_control_access import Base
 from tests.test_control_registry import SITE, control_isolate
@@ -862,3 +863,31 @@ class PlayerOption(Base):
         with patch("control.api.worker_get", AsyncMock(return_value={"view_id": None})):
             self.assertEqual(self.client.patch("/api/v1/deployments/d1", json={"options": {"player": False}}, headers=AUTH).status_code, 200)
         self.assertEqual(registry.effective_env(registry.get("d1"))["GRAYSPACE_PLAYER"], "false")
+
+
+class AutoRetryOption(Base):
+    """A deployment's automatic retry changes while it is deployed, and under a running job: the worker reads
+    it from the environment file at each failure, so nothing restarts."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.post("/api/v1/deployments", json={"id": "d1"}, headers=AUTH)
+        p = patch("control.api._nothing_deployed", AsyncMock(side_effect=AssertionError("not for automatic retry")))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_any_time_without_a_restart(self):
+        env = lambda: registry.effective_env(registry.get("d1"))  # noqa: E731
+        self.assertEqual(env()["GRAYSPACE_AUTO_RETRY"], "false")
+        with patch.object(supervisor.worker("d1"), "restart", AsyncMock(side_effect=AssertionError("no restart"))):
+            r = self.client.patch("/api/v1/deployments/d1", json={"options": {"auto_retry": True, "auto_retry_attempts": 3}}, headers=AUTH)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual((r.json()["options"]["auto_retry"], r.json()["options"]["auto_retry_attempts"]), (True, 3))
+            self.assertEqual((env()["GRAYSPACE_AUTO_RETRY"], env()["GRAYSPACE_AUTO_RETRY_ATTEMPTS"]), ("true", "3"))
+            self.assertEqual(self.client.patch("/api/v1/deployments/d1", json={"options": {"auto_retry": False}}, headers=AUTH).status_code, 200)
+        self.assertEqual(env()["GRAYSPACE_AUTO_RETRY"], "false")
+
+    def test_at_most_five(self):
+        for attempts in (0, 6):
+            r = self.client.patch("/api/v1/deployments/d1", json={"options": {"auto_retry_attempts": attempts}}, headers=AUTH)
+            self.assertEqual(r.status_code, 422, attempts)

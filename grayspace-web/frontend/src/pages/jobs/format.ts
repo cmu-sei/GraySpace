@@ -31,8 +31,18 @@ export const stageLabel = (stage: string): string => {
 };
 
 /** A job in a line, from what the deployments list has of it: "Deploy: create mb", "Deploy core: apply (apply attempt 2/6)". */
-export const briefLabel = (job: { kind: string; stage?: string | null; attempt?: string | null }): string =>
-  `${kindLabel(job.kind)}${job.stage ? `: ${stageLabel(job.stage)}` : ''}${job.attempt ? ` (${job.attempt})` : ''}`;
+export const briefLabel = (job: { kind: string; state?: string; stage?: string | null; attempt?: string | null } & Retried): string =>
+  `${kindLabel(job.kind)}${job.stage ? `: ${stageLabel(job.stage)}` : ''}${job.attempt ? ` (${job.attempt})` : ''}`
+  + `${job.retry_number ? ` · retry ${job.retry_number}${job.retry_limit ? ` of ${job.retry_limit}` : ''}${retryWait(job) ? ` in ${countdown(retryWait(job))}` : ''}` : ''}`;
+
+type Retried = { retry_number?: number | null; retry_limit?: number | null; not_before?: string | null };
+
+/** Seconds until an automatic retry starts: it is queued until its not_before. 0 once it may start, or for any other job. */
+export const retryWait = (job: { state?: string; not_before?: string | null }, now: number = Date.now()): number =>
+  (job.not_before && (job.state ?? 'queued') === 'queued' ? Math.max(0, Math.ceil((new Date(job.not_before).getTime() - now) / 1000)) : 0);
+
+/** 250 → "4:10" */
+export const countdown = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 // Terminal color codes, which Terraform writes; stripped from the whole log, as a stream chunk can end mid-code
 // eslint-disable-next-line no-control-regex

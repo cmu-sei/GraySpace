@@ -32,6 +32,17 @@ describe('a new deployment', () => {
     expect(created).toHaveBeenCalled();
   });
 
+  it('retries failed deploys by itself if asked', async () => {
+    const { calls } = open();
+    await screen.findByLabelText('Proxmox connection');
+    fireEvent.change(screen.getByLabelText('ID'), { target: { value: 'ex2' } });
+    expect(screen.queryByLabelText('up to')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Retry a failed deploy automatically'));
+    fireEvent.change(screen.getByLabelText('up to'), { target: { value: '3' } });
+    await create();
+    expect(JSON.parse(String(calls.find((c) => c.init?.method === 'POST')!.init?.body)).options).toEqual({ player: false, auto_retry: true, auto_retry_attempts: 3 });
+  });
+
   it('asks which Crucible when there are two', async () => {
     open(TWO_CRUCIBLES);
     fireEvent.change(await screen.findByLabelText('ID'), { target: { value: 'ex2' } });

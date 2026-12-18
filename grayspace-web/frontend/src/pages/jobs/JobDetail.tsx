@@ -9,7 +9,7 @@ import { CopyButton } from '../../components/CopyButton';
 import { apiService } from '../../services/api';
 import { JobRecord, ProgressNode } from '../../types/slices';
 import { guestHint, linesAbout, ProgressTree } from './ProgressTree';
-import { ago, duration, isFinished, kindLabel, progressShare, progressText, stageStatuses, stageTitle, STATE_TONE, stripAnsi, targetLabel } from './format';
+import { ago, countdown, duration, isFinished, kindLabel, progressShare, progressText, retryWait, stageStatuses, stageTitle, STATE_TONE, stripAnsi, targetLabel } from './format';
 
 const MARK: Record<string, string> = { done: '✓', current: '⟳', failed: '✕', skipped: '↷', pending: '○' };
 
@@ -173,6 +173,15 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
     };
   }, [jobId]);
 
+  // An automatic retry counts down to its start
+  const [, tick] = useState(0);
+  const waiting = job ? retryWait(job) : 0;
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [waiting > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const act = async (fn: () => Promise<void>) => {
     setError(null);
     try {
@@ -240,7 +249,13 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
           {' · '}queued {ago(job.created)}
           {job.started && <> · {finished ? 'took' : 'running for'} {duration(job)}</>}
           {job.retry_of && <> · retry of <Link to={`/d/${deploymentId}/jobs/${job.retry_of}`}>{job.retry_of}</Link></>}
+          {job.retry_number && <> · attempt {job.retry_number + 1}{job.retry_limit ? ` of ${job.retry_limit + 1}` : ''}</>}
         </div>
+        {waiting > 0 && !job.cancel_requested && (
+          <div className="gs-banner info" style={{ marginTop: 8, marginBottom: 0 }}>
+            Retrying in {countdown(waiting)}: the deploy failed, and this deployment retries by itself.{canBuild ? ' Cancel stops it.' : ''}
+          </div>
+        )}
         {job.parent && (
           <div className="gs-banner info" style={{ marginTop: 8, marginBottom: 0 }}>
             Part of deploy <Link to={`/d/${deploymentId}/jobs/${job.parent}`}>{job.parent}</Link>{job.state === 'failed' ? '; retry the deploy to resume it' : ''}.

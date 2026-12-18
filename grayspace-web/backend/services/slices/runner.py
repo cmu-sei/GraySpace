@@ -40,7 +40,7 @@ class StageError(Exception):
 
 
 class Cancelled(Exception):
-    pass
+    """The job was cancelled; with a message when it wasn't someone's request (a retry that no longer applies)."""
 
 
 class JobContext:
@@ -237,13 +237,14 @@ def now() -> str:
 
 
 def new_job(kind: str, target: str, stages: List[str], slice_ref=None, resume_from=None, retry_of=None, result=None,
-            parent: Optional[str] = None, by: Optional[str] = None) -> JobRecord:
-    """by: who submitted it; the request's user (services/request_user.py) unless given."""
+            parent: Optional[str] = None, by: Optional[str] = None, **automatic) -> JobRecord:
+    """by: who submitted it; the request's user (services/request_user.py) unless given.
+    automatic: an automatic retry's retry_number, retry_limit and not_before."""
     from services import request_user
 
     job = JobRecord(id=store.new_job_id(), kind=kind, target=target, slice=slice_ref, state="queued", stages=stages,
                     created=store.now(precise=True), resume_from=resume_from, retry_of=retry_of, result=result, parent=parent,
-                    by=by if by is not None else request_user.current())
+                    by=by if by is not None else request_user.current(), **automatic)
     store.save_job(job)
     return job
 
@@ -258,6 +259,28 @@ async def execute_inline(job_id: str) -> JobRecord:
     return await _execute(job_id, lock=False)
 
 
+# What a kind does after one of its jobs failed and is recorded so (not cancelled): a rollout queues its retry
+AFTER_FAILURE: Dict[str, Callable[[JobRecord], Optional[JobRecord]]] = {}
+
+
+def after_failure(job: JobRecord):
+    hook = AFTER_FAILURE.get(job.kind)
+    if hook:
+        try:
+            hook(job)
+        except Exception:
+            logger.exception("What follows job %s's failure failed", job.id)
+
+
+async def _wait_to_start(ctx: JobContext):
+    """An automatic retry starts at its not_before, queued until then: a cancel is seen within CANCEL_POLL_SECONDS."""
+    until = datetime.fromisoformat(ctx.job.not_before)
+    if datetime.now(timezone.utc) < until:
+        ctx.log(f"Waiting until {until.strftime('%H:%M:%S')} UTC to retry; cancel the job to stop it")
+    while datetime.now(timezone.utc) < until and not ctx.job.cancel_requested:
+        await asyncio.sleep(min(CANCEL_POLL_SECONDS, max(0.0, (until - datetime.now(timezone.utc)).total_seconds())))
+
+
 async def _execute(job_id: str, lock: bool) -> JobRecord:
     job = store.get_job(job_id)
     if job is None or job.state != "queued":
@@ -265,6 +288,9 @@ async def _execute(job_id: str, lock: bool) -> JobRecord:
     ctx = JobContext(job_id)
     succeeded = False
     try:
+        if job.not_before:
+            await _wait_to_start(ctx)
+            job = ctx.job
         if job.cancel_requested:
             ctx.log("Cancelled before it started")
             return ctx.update(state="cancelled", finished=now())
@@ -273,18 +299,22 @@ async def _execute(job_id: str, lock: bool) -> JobRecord:
         try:
             async with node_lock(ctx) if lock else contextlib.nullcontext():
                 await KINDS[job.kind](ctx, store.get_job(job_id))
-        except Cancelled:
-            ctx.log("Cancelled")
+        except Cancelled as e:
+            ctx.log(f"Cancelled: {e}" if str(e) else "Cancelled")
             _fail(job, "Cancelled")
-            return ctx.update(state="cancelled", finished=now())
+            return ctx.update(state="cancelled", finished=now(), error=str(e) or None)
         except StageError as e:
             ctx.log(f"FAILED: {e}")
             _fail(job, str(e))
-            return ctx.update(state="failed", error=str(e), finished=now())
+            failed = ctx.update(state="failed", error=str(e), finished=now())
+            after_failure(failed)
+            return failed
         except Exception as e:  # A bug or an unexpected condition: keep the trace in the log.
             ctx.log("FAILED with an unexpected error:\n" + traceback.format_exc())
             _fail(job, f"Unexpected error: {e}")
-            return ctx.update(state="failed", error=f"Unexpected error: {e}", finished=now())
+            failed = ctx.update(state="failed", error=f"Unexpected error: {e}", finished=now())
+            after_failure(failed)
+            return failed
         ctx.log("Succeeded")
         succeeded = True
         return ctx.update(state="succeeded", finished=now(), attempt=None)
@@ -322,6 +352,7 @@ class Runner:
             logger.info(f"Jobs are unavailable: {why}")
             return
         self.queue = asyncio.Queue()
+        interrupted = []
         for job in store.list_jobs():
             if job.state == "running" and job.cancel_requested:
                 # Stopped while its cancel was interrupting it: what was asked for, not a stage to retry
@@ -333,12 +364,16 @@ class Runner:
                 with store.update_job(job.id) as j:
                     j.state, j.error, j.finished = "failed", message, now()
                 _fail(job, message)
+                interrupted.append(job.id)
             elif job.state == "queued" and job.parent:
                 # A rollout's child runs inside the rollout, never on its own; the rollout's retry makes it again
                 with store.update_job(job.id) as j:
                     j.state, j.error, j.finished = "cancelled", "Its rollout stopped before it ran", now()
             elif job.state == "queued":
                 self.queue.put_nowait(job.id)
+        # Once every job is settled: an interrupted rollout is retried like any that failed, when its deployment says so
+        for job_id in interrupted:
+            after_failure(store.get_job(job_id))
         self.task = asyncio.create_task(self._work())
         logger.info("Job runner started")
 

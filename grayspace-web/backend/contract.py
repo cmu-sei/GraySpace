@@ -221,6 +221,13 @@ Validating a spec that resolves returns a `preview` with the findings: the sites
 hosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance
 allocates again.
 The map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.
+Since 1.44 a deployment can retry a failed rollout by itself: its options `auto_retry` (off unless set) and
+`auto_retry_attempts` (2; at most 5), which change at any time. The retry is a job like one a person asks for
+(`retry_of`, resuming at the failed stage), by `auto-retry`, with `retry_number`, `retry_limit` and `not_before`: it is
+queued until then (a minute after the first failure, five after later ones), so deploys and core jobs answer 409
+meanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the
+preflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,
+which ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -253,7 +260,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.43.0",
+        version="1.44.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

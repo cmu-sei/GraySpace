@@ -106,11 +106,7 @@ async def retry_job(job_id: str):
         stale = rollout.not_resumable(job)
         if stale:
             raise HTTPException(status_code=409, detail=stale)
-        retry = new_job(job.kind, job.target, job.stages, resume_from=job.stage, retry_of=job.id, result=job.result)
-        with store.update_job(retry.id) as r:
-            r.children = list(job.children)
-        runner.submit(retry)
-        return JobAccepted(job=store.get_job(retry.id))
+        return JobAccepted(job=rollout.retry(job))
     if job.kind in base_jobs.KIND_NAMES:
         active = base_jobs.active_base_job()
         if active:

@@ -108,6 +108,17 @@ def job_env() -> Dict[str, str]:
     return env
 
 
+def auto_retry_attempts() -> int:
+    """How many times a failed rollout is retried without being asked: the deployment's auto_retry and
+    auto_retry_attempts options, which its environment file exports (control/registry.py). 0 is off. Read at
+    each failure, so changing the option needs no restart."""
+    env = job_env()
+    if env.get("GRAYSPACE_AUTO_RETRY", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return 0
+    raw = env.get("GRAYSPACE_AUTO_RETRY_ATTEMPTS", "").strip()
+    return min(5, max(1, int(raw))) if raw.isdigit() else 2
+
+
 PARALLELISM_VARS = {"apply": "GRAYSPACE_APPLY_PARALLELISM", "plan": "GRAYSPACE_PLAN_PARALLELISM"}
 
 

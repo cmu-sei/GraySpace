@@ -362,6 +362,10 @@ class JobRecord(BaseModel):
     cancel_requested: bool = False
     resume_from: Optional[str] = Field(None, description="The stage a retried job starts at")
     retry_of: Optional[str] = None
+    retry_number: Optional[int] = Field(None, description="A retry the deployment made itself after a failure (its `auto_retry` "
+                                        "option): which one, 1 for the first. Null for a job someone started or retried")
+    retry_limit: Optional[int] = Field(None, description="With `retry_number`: how many automatic retries the deployment allows")
+    not_before: Optional[str] = Field(None, description="An automatic retry waits until then, queued; cancel it to stop it")
     result: Optional[Dict[str, Any]] = Field(
         None, description="Plan jobs: allocation preview, plan summary and capacity. Core jobs: the request (version, scope) and the final health. "
         "Rollouts: the plan they carry out"

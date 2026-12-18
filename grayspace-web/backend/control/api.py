@@ -227,11 +227,15 @@ async def get_deployment(deployment_id: str, principal: Principal = Depends(auth
     return DeploymentDetail(**data, work_dir=str(registry.work_dir(record)), log=log_tail(deployment_id))
 
 
+RETRY_OPTIONS = {"auto_retry", "auto_retry_attempts"}
+
+
 @router.patch("/{deployment_id}", response_model=Deployment)
 async def update_deployment(deployment_id: str, body: UpdateDeployment, principal: Principal = Depends(auth.current)):
     """name and description change any time; placement (a connection and node), options and
     router_password only while nothing is deployed, and the worker restarts with them (owners and
-    admins; router_password on its own, members with build access too). default: admins. proxmox
+    admins; router_password on its own, members with build access too). The Player options change
+    while deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default: admins. proxmox
     and credentials are the connection's: refused."""
     only_password = body.model_fields_set == {"router_password"}
     record = _get(deployment_id, principal, "build" if only_password else "members:manage")
@@ -240,14 +244,18 @@ async def update_deployment(deployment_id: str, body: UpdateDeployment, principa
     _call(registry.refuse_legacy, body)
     settings_change = any(v is not None for v in (body.placement, body.options, body.router_password))
     options = body.options.model_dump(exclude_none=True) if body.options is not None else {}
-    only_player = body.placement is None and body.router_password is None and set(options) <= {"player", "player_connection"}
+    only_options = body.placement is None and body.router_password is None
+    # What a live deployment may change: its Player view (the worker restarts) and its automatic retry (read from
+    # the environment file at each failure, so the worker, and a job it runs, go on)
+    only_retry = only_options and bool(options) and set(options) <= RETRY_OPTIONS
+    only_player = only_options and set(options) <= {"player", "player_connection"} | RETRY_OPTIONS
     if options.get("player") is False and (record.get("options") or {}).get("player"):
         await _no_player_view(record)
     if settings_change and not only_player:
         await _nothing_deployed(record, "change the router password" if only_password else "change where it runs")
     record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change,
                                      platform.restricted(principal.can("platform:manage")))
-    if settings_change:
+    if settings_change and not only_retry:
         await supervisor.worker(deployment_id).restart()
     publish("deployment.updated", deployment_id)
     return await view(record, principal)
