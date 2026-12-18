@@ -310,6 +310,31 @@ class Findings(unittest.TestCase):
         self.assertFinding(dns(records=[{"name": "www.test-bank.com", "data": "1.2.3.4"}]), "DNS_NAME_TAKEN",
                            taken=plan.Taken.from_instances([instance(None, records=[rec])]))
 
+    def test_a_certificate_name_needs_a_record(self):
+        domains = [{"domain": "test-bank.com", "hosting_server": "dns-cloudflare"}]
+
+        def names(records, cert):
+            s = spec(dns={"domains": domains, "records": records}, tls=[{"host": "ws", "names": cert, "ca": "ca-graytrust"}])
+            return [f for f in resolve(s)[1] if f.code == "UNREACHABLE_RECORD" and f.path.startswith("tls")]
+
+        www = {"name": "www.test-bank.com", "host": "ws"}
+        self.assertEqual(names([www], ["www.test-bank.com"]), [])
+        self.assertEqual(names([{"name": "www.test-bank.com", "type": "CNAME", "data": "ws.test-bank.com"}], ["www.test-bank.com"]), [])
+        # The record has another name (the builder's new certificate used to propose www whatever the records were)
+        f, = names([{"name": "web.test-bank.com", "host": "ws"}], ["www.test-bank.com"])
+        self.assertEqual((f.severity, f.path, f.suggestion), ("warning", "tls[0].names[0]", "web.test-bank.com"))
+        self.assertIn("The certificate for ws names 'www.test-bank.com', but the enclave has no DNS record with that name", f.message)
+        self.assertIn("its records in test-bank.com: web.test-bank.com", f.message)
+        # A wildcard record answers for the names under it, at any depth; a wildcard name is for what the domain has
+        wildcard = {"name": "*.test-bank.com", "host": "ws"}
+        self.assertEqual(names([wildcard], ["www.test-bank.com", "a.b.test-bank.com"]), [])
+        self.assertEqual(names([www], ["*.test-bank.com"]), [])
+        self.assertEqual(len(names([], ["*.test-bank.com"])), 1)
+        self.assertEqual(len(names([{"name": "*.dev.test-bank.com", "host": "ws"}], ["www.test-bank.com"])), 1)
+        # The domain itself resolves only with a record of its own: a new zone has none at its apex
+        self.assertEqual(len(names([www], ["test-bank.com"])), 1)
+        self.assertEqual(names([{"name": "test-bank.com", "host": "ws"}], ["test-bank.com"]), [])
+
     def test_one_certificate_entry_per_host(self):
         tls = [{"host": "ws", "names": ["www.test-bank.com"], "ca": "ca-graytrust"}, {"host": "ws", "names": ["api.test-bank.com"], "ca": "ca-graytrust"}]
         self.assertFinding(spec(tls=tls), "DUPLICATE_NAME", "tls[1].host")

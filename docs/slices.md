@@ -172,7 +172,7 @@ warning doesn't.
 | `HOSTNAME_TAKEN`, `PREFIX_TAKEN` | Used by the core or another live instance |
 | `UNKNOWN_TLD`, `UNKNOWN_HOSTING_SERVER`, `UNKNOWN_CA` | Not in the deployed core |
 | `DNS_NAME_TAKEN` | The domain or name belongs to another instance or the overlay |
-| `UNREACHABLE_RECORD` | A record points at a host with only a private address, or a certificate name has no record (warning) |
+| `UNREACHABLE_RECORD` | A record points at a host with only a private address, or a certificate names something no record of the enclave resolves: a name without a record (a wildcard record covers the names under it, and a wildcard name is covered by any record under its domain), or the domain itself without a record of its own (warning; `suggestion` is a name the enclave has) |
 | `LINK_OWNED` | The link has conditions from another instance or the overlay |
 | `CAPACITY` | The node lacks the memory or storage (errors), or CPUs are oversubscribed or Proxmox is unreachable (warnings) |
 | `GHOSTS_API_NOT_ALLOWED` | With the management firewall on, the `ghosts-client` hosts' GHOSTS API isn't one the Proxmox connection lists in `ghosts_api` (warning): they get no rule to it |

@@ -111,6 +111,18 @@ def _free_blocks(block, used):
     return sorted(free, key=lambda n: int(n.network_address))
 
 
+def _resolves(name: str, records: Set[str]) -> bool:
+    """Whether the enclave's records answer for a certificate's name. A wildcard record answers for
+    the names under it, and a wildcard name is for whatever the enclave has under its domain. The
+    domain itself needs a record of its own: a new zone has none at its apex."""
+    if name in records:
+        return True
+    if name.startswith("*."):
+        return any(r.endswith(name[1:]) for r in records)
+    labels = name.split(".")
+    return any("*." + ".".join(labels[i:]) in records for i in range(1, len(labels) - 1))
+
+
 def canonical_link(ctx: BaseContext, link_id: str) -> Optional[str]:
     """The link ID as the API uses it, accepting either router order."""
     if link_id in ctx.links:
@@ -612,8 +624,16 @@ class Resolver:
                 if h.type == "oci" and (image is None or "tls-kestrel" not in image.features):
                     self.error("UNSUPPORTED_FEATURE", f"{path}.host", f"Image {h.image} can't take a certificate")
             for n, name in enumerate(tls.names):
-                if name not in record_names and not any(name == d for d in domains):
-                    self.warning("UNREACHABLE_RECORD", f"{path}.names[{n}]", f"No DNS record in the enclave for '{name}'")
+                if _resolves(name, record_names):
+                    continue
+                zone = max((d for d in domains if name == d or name.endswith("." + d)), key=len, default=None)
+                others = sorted(r for r in record_names if zone and (r == zone or r.endswith("." + zone)))
+                # A name the host's own record has is the likeliest one meant
+                mine = sorted(r.name for r in spec.dns.records if r.host == tls.host)
+                self.warning("UNREACHABLE_RECORD", f"{path}.names[{n}]",
+                             f"The certificate for {tls.host} names '{name}', but the enclave has no DNS record with that name, so "
+                             "nothing resolves it" + (f" (its records in {zone}: {', '.join(others[:5])}{', …' if len(others) > 5 else ''})" if others else "")
+                             + ": add the record, or name one the enclave has", (mine or others or [None])[0])
 
         # --- Conditions ---
         if spec.conditions.links:
