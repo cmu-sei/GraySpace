@@ -1,14 +1,15 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { apiService } from '../../services/api';
 import { deployment, fakeServer } from '../../testing';
-import { JobRecord } from '../../types/slices';
+import { JobRecord, ProgressNode } from '../../types/slices';
 import { OverviewPage } from '../overview/OverviewPage';
 import { useTopologyStore } from '../../stores/topologyStore';
 import { stageStatuses, stripAnsi } from './format';
 import { JobDetail, logStage } from './JobDetail';
+import { linesAbout } from './ProgressTree';
 
 const job = (extra: Partial<JobRecord>): JobRecord => ({
   id: 'j1', kind: 'create_instance', target: 'mb', slice: null, state: 'running', stages: ['validate', 'allocate', 'apply', 'ready'],
@@ -201,6 +202,70 @@ describe('a job', () => {
     expect(logStage(rollout({ state: 'failed' }))).toBe('create:mb');
     expect(logStage(rollout({ state: 'running', stage: 'player' }))).toBeNull();
     expect(logStage(job({}))).toBeNull();
+  });
+});
+
+describe("a job's progress", () => {
+  const guest = (id: string, state: ProgressNode['state'], more: Partial<ProgressNode> = {}): ProgressNode =>
+    ({ id, label: id, kind: 'router', state, done: state === 'done' ? 1 : 0, total: 1, job: 'c1', children: [], ...more });
+  const group = (label: string, state: ProgressNode['state'], children: ProgressNode[]): ProgressNode =>
+    ({ id: `core/${label}`, label, kind: 'group', state, done: children.filter((c) => c.state === 'done').length, total: children.length, job: 'c1', children });
+  const core: ProgressNode = { id: 'core', label: 'Core grayspace/2026.11', kind: 'core', state: 'error', done: 2, total: 5, job: 'c1', stage: 'base', children: [
+    group('Arelion', 'done', [guest('are-ash', 'done'), guest('are-sto', 'done')]),
+    group('Lumen', 'error', [guest('lum-for', 'configuring', { tasks: 12 }), guest('lum-seo', 'error', { error: 'got lock request timeout' })]),
+    guest('prometheus', 'creating', { kind: 'service' }),
+  ] };
+  const waiting: ProgressNode = { id: 'mb', label: 'Enclave mb', kind: 'enclave', state: 'pending', done: 0, total: 0, job: null, stage: 'create:mb', children: [] };
+  const tree: ProgressNode = { id: 'r1', label: 'Deployment', kind: 'deployment', state: 'error', done: 2, total: 5, job: 'r1', children: [core, waiting] };
+  const rollout = job({ id: 'r1', kind: 'rollout', target: 'deployment', stages: ['base', 'create:mb'], stage: 'base', children: ['c1'],
+    result: { children: { base: 'c1' } }, stage_titles: { base: 'Deploy or update the core', 'create:mb': 'Create instance mb' } });
+  const LOG = ['routers["lum-seo"]: Creating...', 'routers["lum-seo-2"]: Creating...', 'changed: [lum-for]', '│   with proxmox_virtual_environment_container.routers["lum-seo"],'].join('\n');
+
+  const show = () => {
+    const stream = jest.spyOn(apiService, 'streamJobLog').mockImplementation(async (_id, onText) => onText(LOG));
+    fakeServer((url) => (url.endsWith('/progress') ? { body: { job: 'r1', tree } }
+      : url.includes('/api/v1/jobs?') ? { body: [] } : url.endsWith('/api/v1/jobs/r1') ? { body: rollout } : undefined));
+    render(<MemoryRouter future={ROUTER_FUTURE}><JobDetail deploymentId="ex1" jobId="r1" canBuild onRetried={jest.fn()} /></MemoryRouter>);
+    return stream;
+  };
+
+  it('is a tree: the core, its ISPs with a count, their guests; an ISP opens when a guest of it fails', async () => {
+    const stream = show();
+    expect(await screen.findByRole('button', { name: /Core grayspace\/2026.11 2\/5/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('2/5 guests done')).toBeInTheDocument();
+    // An ISP whose guests are fine is one row; the one with a failure shows its guests
+    expect(screen.getByRole('button', { name: /Arelion 2\/2/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^are-ash/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lumen 0\/2/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'lum-seo: failed: got lock request timeout' })).toHaveClass('failed');
+    expect(screen.getByRole('button', { name: 'lum-for: being configured, 12 tasks so far' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Arelion 2\/2/ }));
+    expect(screen.getByRole('button', { name: 'are-ash: done' })).toHaveClass('done');
+    // A stage that hasn't started has no guests yet
+    expect(screen.getByRole('button', { name: /Enclave mb waiting/ })).toBeDisabled();
+    stream.mockRestore();
+  });
+
+  it("shows a chosen guest's lines of its job's log, and the whole log again when it is let go", async () => {
+    const stream = show();
+    fireEvent.click(await screen.findByRole('button', { name: /^lum-seo/ }));
+    expect(await screen.findByText(/The lines that name it/)).toHaveTextContent('lum-seo: failed: got lock request timeout');
+    await waitFor(() => expect(stream).toHaveBeenLastCalledWith('c1', expect.anything(), expect.anything()));
+    const log = document.querySelector('.gs-log') as HTMLElement;
+    await waitFor(() => expect(log.textContent).toBe('routers["lum-seo"]: Creating...\n│   with proxmox_virtual_environment_container.routers["lum-seo"],'));
+    fireEvent.click(screen.getByRole('button', { name: 'The whole log' }));
+    await waitFor(() => expect(document.querySelector('.gs-log')?.textContent).toContain('changed: [lum-for]'));
+    stream.mockRestore();
+  });
+
+  it('finds a hostname as a whole word', () => {
+    expect(linesAbout('ok: [mb-ws-1]\nok: [mb-ws-10]\nmb-ws-1 : ok=2\nws-1', 'mb-ws-1')).toBe('ok: [mb-ws-1]\nmb-ws-1 : ok=2');
+  });
+
+  it('has no tree for a job with nothing to show', async () => {
+    renderDetail(job({}), true);
+    expect(await screen.findByText('Apply the instance')).toBeInTheDocument();
+    expect(screen.queryByText(/guests done/)).not.toBeInTheDocument();
   });
 });
 

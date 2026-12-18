@@ -7,7 +7,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CopyButton } from '../../components/CopyButton';
 import { apiService } from '../../services/api';
-import { JobRecord } from '../../types/slices';
+import { JobRecord, ProgressNode } from '../../types/slices';
+import { guestHint, linesAbout, ProgressTree } from './ProgressTree';
 import { ago, duration, isFinished, kindLabel, progressShare, progressText, stageStatuses, stageTitle, STATE_TONE, stripAnsi, targetLabel } from './format';
 
 const MARK: Record<string, string> = { done: '✓', current: '⟳', failed: '✕', skipped: '↷', pending: '○' };
@@ -138,7 +139,10 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
   const [picked, setPicked] = useState<string | null>(null);
   const following = picked === null;
   const stage = !job ? null : following ? logStage(job) : picked || null;
-  const { log, ref: logRef, onScroll: onLogScroll } = useJobLog(!job ? null : (stage && childIds(job)[stage]) || job.id);
+  // What the job has made of each guest, and the guest whose lines of the log are shown
+  const [tree, setTree] = useState<ProgressNode | null>(null);
+  const [guest, setGuest] = useState<ProgressNode | null>(null);
+  const { log, ref: logRef, onScroll: onLogScroll } = useJobLog(!job ? null : guest?.job || (stage && childIds(job)[stage]) || job.id);
 
   useEffect(() => {
     let stopped = false;
@@ -146,11 +150,16 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
     setJob(null);
     setError(null);
     setPicked(null);
+    setTree(null);
+    setGuest(null);
     const poll = async () => {
       try {
         const current = await apiService.getJob(jobId);
+        // With the job, so the two agree; a server without the route (or a job with nothing to show) has no tree
+        const progress = await apiService.getJobProgress(jobId).catch(() => null);
         if (stopped) return;
         setJob(current);
+        setTree(progress?.tree ?? null);
         if (isFinished(current)) return;
       } catch (err) {
         if (!stopped) setError(err instanceof Error ? err.message : String(err));
@@ -178,10 +187,19 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
   const retryable = (job.state === 'failed' || job.state === 'cancelled') && !job.parent;
   const rollout = job.kind === 'rollout';
   const steps = rollout
-    ? <Children deploymentId={deploymentId} job={job} shown={stage} onShow={(chosen) => setPicked(chosen === picked ? null : chosen)} />
+    ? <Children deploymentId={deploymentId} job={job} shown={guest ? null : stage} onShow={(chosen) => { setGuest(null); setPicked(chosen === picked ? null : chosen); }} />
     : null;
+  // The guest as the tree has it now: its state moves on while its lines are shown
+  const find = (node: ProgressNode | null, id: string): ProgressNode | null =>
+    (!node ? null : node.id === id && node.children.length === 0 ? node : node.children.reduce<ProgressNode | null>((hit, c) => hit ?? find(c, id), null));
+  const chosen = guest && (find(tree, guest.id) ?? guest);
   // Which log this is, for a rollout: its own, or a step's, and a way back to the one that is running
-  const logHead = rollout && (
+  const logHead = chosen ? (
+    <div className="gs-row" style={{ gap: 6, marginBottom: 6 }}>
+      <span className={chosen.state === 'error' ? 'gs-finding bad' : 'gs-muted'} style={{ flex: 1 }}>{guestHint(chosen)}. The lines that name it:</span>
+      <button className="gs-btn ghost sm" onClick={() => setGuest(null)}>The whole log</button>
+    </div>
+  ) : rollout && (
     <div className="gs-row" style={{ gap: 6, marginBottom: 6 }}>
       <span className="gs-muted">{stage ? stageTitle(job, stage) : 'The deploy, step by step'}{following && stage && !finished ? ' (the running step)' : ''}</span>
       <span className="gs-spacer" />
@@ -189,7 +207,16 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
       {!following && logStage(job) !== stage && <button className="gs-btn ghost sm" onClick={() => setPicked(null)}>{finished ? 'Back' : 'Follow the running step'}</button>}
     </div>
   );
-  const logText = <pre ref={logRef} className="gs-log" onScroll={onLogScroll}>{stripAnsi(log) || (finished ? 'No output.' : 'Waiting for output…')}</pre>;
+  const shownLog = chosen ? linesAbout(stripAnsi(log), chosen.id) : stripAnsi(log);
+  const logText = <pre ref={logRef} className="gs-log" onScroll={onLogScroll}>{shownLog || (chosen ? `Nothing names ${chosen.id} yet.` : finished ? 'No output.' : 'Waiting for output…')}</pre>;
+  // A chosen guest's lines are shown with the tree; the log below is the whole one again when it is let go
+  const progress = tree && (
+    <div className="gs-box">
+      <h3>Progress <span className="gs-muted" style={{ fontWeight: 400 }}>{tree.done}/{tree.total} guests done</span></h3>
+      <ProgressTree tree={tree} active={!finished} selected={guest?.id ?? null} onSelect={(node) => setGuest(guest?.id === node.id ? null : node)} />
+      {chosen && <div style={{ marginTop: 8 }}>{logHead}{logText}</div>}
+    </div>
+  );
 
   return (
     <div>
@@ -238,21 +265,24 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
         )}
         {error && <div className="gs-banner bad" style={{ marginTop: 8, marginBottom: 0 }}>{error}</div>}
       </div>
+      {progress}
       {summary ? (
         <details className="gs-box">
           <summary style={{ cursor: 'pointer' }}>Details</summary>
           {steps ?? <StageList job={job} />}
-          {logHead}
-          {logText}
+          {!chosen && logHead}
+          {!chosen && logText}
         </details>
       ) : (
         <>
           {steps ?? <div className="gs-box"><h3>Stages</h3><StageList job={job} /></div>}
-          <div className="gs-box">
-            <h3>Log</h3>
-            {logHead}
-            {logText}
-          </div>
+          {!chosen && (
+            <div className="gs-box">
+              <h3>Log</h3>
+              {logHead}
+              {logText}
+            </div>
+          )}
         </>
       )}
     </div>

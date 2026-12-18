@@ -518,6 +518,9 @@ that builds something. A guest is `pending`, `creating`, `created`, `configuring
 results and play recap), so it says what the log says: the plays run their hosts freely, so a guest
 being configured has a count of tasks, not a share, and an error can turn into done when the apply
 is tried again. Kept beside the job's log (`<data>/jobs/<id>.progress`).
+A job's page shows it as a tree above the steps: the core and each enclave, an ISP or a site as one
+row with its count until it is opened or one of its guests fails, each guest coloured by its state.
+Choosing a guest shows the lines of its job's log that name it.
 A rollout carries out the plan of the draft it deployed, so it resumes only while the draft is still
 that one (who saved it and when don't count): after the draft changes, a retry is refused and Deploy
 plans the draft as it is. The same goes once the core or an instance has been destroyed since: the

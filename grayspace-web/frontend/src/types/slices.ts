@@ -196,6 +196,27 @@ export interface InstanceView {
 
 // --- Jobs ---
 
+/** A guest a job builds, or a group of them, with how far it is (GET /jobs/{id}/progress, contract 1.42). */
+export interface ProgressNode {
+  id: string;
+  label: string;
+  kind: 'deployment' | 'core' | 'enclave' | 'group' | 'router' | 'service' | 'edge' | 'host';
+  state: 'pending' | 'creating' | 'created' | 'configuring' | 'done' | 'error';
+  done: number;
+  total: number;
+  tasks?: number | null;
+  error?: string | null;
+  /** The job whose log has its lines: a rollout's stage's job */
+  job?: string | null;
+  stage?: string | null;
+  children: ProgressNode[];
+}
+
+export interface JobProgress {
+  job: string;
+  tree: ProgressNode | null;
+}
+
 export type JobState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface JobRecord {
