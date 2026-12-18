@@ -792,6 +792,13 @@
   flex-shrink: 0;
 }
 
+/* An enclave in the map's search: the markers' color and shape */
+.isp-color-indicator.enclave-indicator {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.8);
+  background-color: #ff00aa;
+}
+
 .dropdown-item-label {
   flex: 1;
   color: var(--gs-text);

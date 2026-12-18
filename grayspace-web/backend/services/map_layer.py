@@ -141,7 +141,7 @@ def build(tfvars: dict, isp_order: List[str], link_states: Dict[str, dict], rout
                 continue
             spot = _around(position[first], attached, first)
             fid = f"{inst.id}/{site.name}"
-            features.append(_feature(fid, "site", {"type": "Point", "coordinates": spot}, instance=inst.id, name=site.name,
+            features.append(_feature(fid, "site", {"type": "Point", "coordinates": spot}, instance=inst.id, slug=inst.slice.slug, name=site.name,
                                      router=first, routers=[w.router for w in site.wans], wan_ip=site.wans[0].ip,
                                      routed=site.routed, edge=site.edge, color=SLICE_COLOR, state=inst.state))
             for wan in site.wans:
@@ -156,7 +156,7 @@ def build(tfvars: dict, isp_order: List[str], link_states: Dict[str, dict], rout
                 continue
             spot = _around(position[h.router], attached, h.router)
             fid = f"{inst.id}/{h.name}"
-            features.append(_feature(fid, "internet-host", {"type": "Point", "coordinates": spot}, instance=inst.id, name=h.name,
+            features.append(_feature(fid, "internet-host", {"type": "Point", "coordinates": spot}, instance=inst.id, slug=inst.slice.slug, name=h.name,
                                      hostname=h.hostname, router=h.router, ip=h.ip, fqdns=sorted(fqdns.get(h.ip, [])),
                                      color=SLICE_COLOR, state=inst.state))
             features.append(_feature(f"{fid}:{h.router}", "attachment", line_geometry(tuple(spot), position[h.router]),

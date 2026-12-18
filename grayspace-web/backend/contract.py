@@ -220,6 +220,7 @@ address and image).
 Validating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and
 hosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance
 allocates again.
+The map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""

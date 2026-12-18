@@ -57,6 +57,11 @@ and the core routers they attach to, its address on each segment, NAT or routed,
 **Start**), the internet hosts, and the instance's DNS names and certificates. **⚙ Manage** opens
 the instance's Manage panel on the Enclaves page. The pane follows the instance's events.
 
+The **enclave search dropdown** in the sub-bar, beside the routers', lists the instances on the
+map and finds one by its ID, its enclave's slug or the name of a site or internet host. Choosing
+one fits the map to its markers (centers on a single one) and opens its pane. Like the router
+search, it leaves out what the ISP filter hides.
+
 ### ISP filtering
 
 Use the **ISP filter dropdown** in the sub-bar to show or hide specific ISPs on the map.

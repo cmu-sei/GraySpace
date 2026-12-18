@@ -126,10 +126,14 @@ class Properties(unittest.TestCase):
         site = self.by_id["rc/campus"]["properties"]
         self.assertEqual((site["kind"], site["instance"], site["router"], site["routers"], site["wan_ip"]),
                          ("site", "rc", "lum-chi", ["lum-chi", "are-chi"], "209.151.130.2"))
+        # The enclave an instance was built from, for searching the map by it
+        self.assertEqual(site["slug"], "routed-campus")
         self.assertIn("rc/campus:lum-chi", self.by_id)
         self.assertIn("rc/campus:are-chi", self.by_id)
         news = self.by_id["ie/news"]["properties"]
         self.assertEqual((news["kind"], news["router"], news["fqdns"]), ("internet-host", "are-ash", ["www.dailychronicle.com"]))
+        self.assertEqual(news["slug"], "information-environment")
+        self.assertNotIn("slug", self.by_id["ie/news:are-ash"]["properties"])
         self.assertEqual(self.by_id["ie/news:are-ash"]["properties"]["kind"], "attachment")
 
     def test_filter_by_instance(self):

@@ -1,5 +1,5 @@
-import { applyFeatureUpdate, fallbackLayer, featuresOfKind, pointLatLng, readyToFit, toLatLngs, unwrapLine } from './mapLayer';
-import { FeatureCollection, Geometry } from '../types/slices';
+import { applyFeatureUpdate, enclavesAt, fallbackLayer, featuresOfKind, mapEnclaves, pointLatLng, pointsToFit, readyToFit, toLatLngs, unwrapLine } from './mapLayer';
+import { Feature, FeatureCollection, Geometry } from '../types/slices';
 
 describe('unwrapLine', () => {
   it('passes LineStrings through', () => {
@@ -88,5 +88,42 @@ describe('readyToFit', () => {
   it('fits once, and only with routers', () => {
     expect(readyToFit(true, { x: 1400, y: 818 }, 82, true)).toBe(false);
     expect(readyToFit(true, { x: 1400, y: 818 }, 0, false)).toBe(false);
+  });
+});
+
+describe('enclaves on the map', () => {
+  const at = (id: string, kind: 'site' | 'internet-host' | 'attachment' | 'router', lng: number, lat: number, properties: object = {}): Feature => ({
+    type: 'Feature', id, geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id, kind, ...properties },
+  });
+  const layer: FeatureCollection = {
+    type: 'FeatureCollection',
+    features: [
+      at('lum-chi', 'router', -87.6, 41.9),
+      at('mb/hq', 'site', -88, 42, { instance: 'mb', slug: 'meridian-bank', router: 'lum-chi', routers: ['lum-chi', 'are-chi'], state: 'ready' }),
+      at('mb/hq:lum-chi', 'attachment', -88, 42, { instance: 'mb', router: 'lum-chi' }),
+      at('ie/news', 'internet-host', -77, 39, { instance: 'ie', slug: 'information-environment', router: 'lum-chi', state: 'failed' }),
+      at('mb/web', 'internet-host', -74, 40.7, { instance: 'mb', slug: 'meridian-bank', router: 'com-nyc', state: 'ready' }),
+    ],
+  };
+
+  it('are their sites and internet hosts, by instance, with the enclave and state', () => {
+    expect(mapEnclaves(layer).map((e) => [e.instance, e.slug, e.state, e.items.map((f) => f.id)])).toEqual([
+      ['mb', 'meridian-bank', 'ready', ['mb/hq', 'mb/web']],
+      ['ie', 'information-environment', 'failed', ['ie/news']],
+    ]);
+    expect(mapEnclaves(null)).toEqual([]);
+  });
+
+  it('at a router are those with a site uplink or an internet host there', () => {
+    expect(enclavesAt(layer, 'lum-chi').map((e) => [e.instance, e.items.map((f) => f.id)])).toEqual([['mb', ['mb/hq']], ['ie', ['ie/news']]]);
+    expect(enclavesAt(layer, 'are-chi').map((e) => e.instance)).toEqual(['mb']);
+    expect(enclavesAt(layer, 'com-nyc').map((e) => e.items.map((f) => f.id))).toEqual([['mb/web']]);
+  });
+
+  it('fit as [lat, lng] points, across the 180° meridian rather than around the world', () => {
+    expect(pointsToFit([layer.features[1], layer.features[4]])).toEqual([[42, -88], [40.7, -74]]);
+    expect(pointsToFit([at('a', 'site', 170, 35), at('b', 'site', -170, 21)])).toEqual([[35, 170], [21, 190]]);
+    expect(pointsToFit([at('b', 'site', -170, 21), at('a', 'site', 170, 35)])).toEqual([[21, -170], [35, -190]]);
+    expect(pointsToFit([])).toEqual([]);
   });
 });

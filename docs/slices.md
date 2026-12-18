@@ -327,7 +327,8 @@ holds.
 
 `GET /api/v1/map` is the map as GeoJSON (RFC 7946): routers (positions fanned out per city), links
 (great-circle LineStrings split at the 180° meridian), and slice sites, internet hosts and their
-attachment lines, each with a stable `id`, a `kind`, colors and state. The web UI draws it;
+attachment lines, each with a stable `id`, a `kind`, colors and state (sites and internet hosts
+also with their instance and its enclave's `slug`). The web UI draws it;
 GHOSTS draws the same layer on its own map. `?instance=` limits the slice features.
 
 `/api/v1/events` is a websocket (token in the `Authorization` header or `?token=`) of

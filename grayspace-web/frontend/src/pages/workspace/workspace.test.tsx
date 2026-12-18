@@ -10,9 +10,9 @@ import { Workspace } from './Workspace';
 
 // Leaflet doesn't load in jest: the map's markers as buttons, and what it is told is selected
 jest.mock('../../components/MapView', () => ({
-  MapView: ({ onRouterSelect, onLinkSelect, onEnclaveSelect, onMapClick, selectedEnclave, selectedRouterHostname }: {
+  MapView: ({ onRouterSelect, onLinkSelect, onEnclaveSelect, onMapClick, selectedEnclave, selectedRouterHostname, centerOn, fitTo }: {
     onRouterSelect: (h: string) => void; onLinkSelect: (l: object) => void; onEnclaveSelect: (i: string) => void; onMapClick: () => void;
-    selectedEnclave: string | null; selectedRouterHostname: string | null;
+    selectedEnclave: string | null; selectedRouterHostname: string | null; centerOn: object | null; fitTo: object | null;
   }) => (
     <div>
       <button onClick={() => onEnclaveSelect('one')}>site one/hq</button>
@@ -21,6 +21,7 @@ jest.mock('../../components/MapView', () => ({
       <button onClick={() => onLinkSelect({ id: 'lum-chi:are-chi', source_hostname: 'lum-chi', target_hostname: 'are-chi', type: 'PEERS_WITH', subnet: '', source_ip: '', target_ip: '' })}>link</button>
       <button onClick={onMapClick}>empty map</button>
       <div data-testid="highlighted">{selectedEnclave ?? 'none'} {selectedRouterHostname ?? 'none'}</div>
+      <div data-testid="shown">{JSON.stringify(centerOn ?? fitTo)}</div>
     </div>
   ),
 }));
@@ -28,6 +29,14 @@ jest.mock('../../components/MapView', () => ({
 const ref = { slug: 'residential-customer', version: 'sha256:1' };
 const summary = (id: string) => ({ id, slice: ref, enclave: ref, state: 'ready', created: '2026-11-16T00:00:00+00:00', updated: '2026-11-16T00:00:00+00:00', error: null, hosts: 0, sites: 0, last_job: null });
 const instance = (id: string) => ({ ...summary(id), core: null, sites: [], hosts: [], dns: [], certificates: [], stages_done: [], jobs: [] });
+
+const marker = (id: string, kind: string, lng: number, lat: number, properties: object) => (
+  { type: 'Feature', id, geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id, kind, state: 'ready', ...properties } });
+const FEATURES = [
+  marker('one/hq', 'site', -88, 42, { instance: 'one', slug: 'meridian-bank', name: 'hq', router: 'lum-chi', routers: ['lum-chi'] }),
+  marker('one/branch', 'site', -74, 40.5, { instance: 'one', slug: 'meridian-bank', name: 'branch', router: 'com-nyc', routers: ['com-nyc'] }),
+  marker('two/news', 'internet-host', -77, 39, { instance: 'two', slug: 'information-environment', name: 'news', router: 'are-ash' }),
+];
 
 // As the deployment shell does: the section and its item from the path
 const Shell: React.FC = () => {
@@ -50,7 +59,7 @@ const open = (at: string) => {
     const path = url.split('?')[0];
     if (/\/api\/v1\/instances\/(one|two)$/.test(path)) return { body: instance(path.split('/').pop() as string) };
     if (path.endsWith('/api/v1/instances')) return { body: [summary('one'), summary('two')] };
-    if (path.endsWith('/api/v1/map')) return { body: { type: 'FeatureCollection', features: [] } };
+    if (path.endsWith('/api/v1/map')) return { body: { type: 'FeatureCollection', features: FEATURES } };
     if (path.endsWith('/api/v1/changes')) return { body: { preset: null, changes: [] } };
     if (path.endsWith('/api/v1/topology/router/lum-chi')) {
       return { body: { hostname: 'lum-chi', isp_name: 'Lumen', asn: 3356, location: { name: 'Chicago', latitude: 41.9, longitude: -87.6 }, loopback_ip: '10.0.0.1', roles: [], ospf_areas: [], neighbors: [] } };
@@ -171,5 +180,29 @@ describe("the map's selection", () => {
     fireEvent.click(await screen.findByRole('link', { name: '⚙ Manage' }));
     await waitFor(() => expect(at()).toBe('/d/ex1/enclaves/one?view=manage'));
     expect(await screen.findByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
+  });
+});
+
+describe("the map's enclave search", () => {
+  const shown = () => screen.getByTestId('shown').textContent;
+  const choose = async (term: string, instance: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: /2 Enclaves/ }));
+    fireEvent.change(screen.getByPlaceholderText('Search enclaves...'), { target: { value: term } });
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${instance}`) }));
+  };
+
+  it("fits the map to the chosen instance's markers and opens its pane", async () => {
+    open('/d/ex1/map');
+    await choose('bank', 'one');
+    expect(shown()).toBe('[[42,-88],[40.5,-74]]');
+    expect(await screen.findByRole('heading', { level: 2, name: 'one' })).toBeInTheDocument();
+    expect(screen.getByTestId('highlighted').textContent).toBe('one none');
+  });
+
+  it('centers on an instance with one marker, as for a router', async () => {
+    open('/d/ex1/map');
+    await choose('news', 'two');
+    expect(shown()).toBe('{"lat":39,"lng":-77}');
+    expect(await screen.findByRole('heading', { level: 2, name: 'two' })).toBeInTheDocument();
   });
 });

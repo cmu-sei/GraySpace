@@ -29,6 +29,8 @@ export interface FeatureProperties {
   target?: string;
   // site, internet-host, attachment
   instance?: string;
+  /** site, internet-host: the enclave the instance was built from (contract 1.43) */
+  slug?: string;
   name?: string;
   router?: string;
   routers?: string[];

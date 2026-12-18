@@ -13,7 +13,7 @@ import { LatLngBounds } from 'leaflet';
 import { useTopologyStore } from '../stores/topologyStore';
 import { getLinkColor } from '../utils/colors';
 import { formatBGPType } from '../utils/formatters';
-import { featuresOfKind, pointLatLng, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
+import { featuresOfKind, LatLng, pointLatLng, routersOf, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
 import { Link } from '../types';
 import { Feature, FeatureCollection } from '../types/slices';
 
@@ -22,6 +22,8 @@ interface MapViewProps {
   onLinkSelect?: (link: Link) => void;
   onMapClick?: () => void;
   centerOn?: { lat: number; lng: number } | null;
+  /** Several places to show at once (an enclave's markers): the map fits to them */
+  fitTo?: LatLng[] | null;
   selectedRouterHostname?: string | null;
   /** A site's or an internet host's marker was clicked: its instance */
   onEnclaveSelect?: (instance: string) => void;
@@ -40,8 +42,8 @@ const NO_STATES = new Map();
 // Fit the map to the routers once they are known and the map is on screen. A map that starts
 // hidden (display: none) has no size, so Leaflet is told its size when it shows, and the first
 // fit waits for it: fitting a 0x0 map zooms to the street and centers off the routers.
-// centering: the map opened to show one place (a site from Enclaves, a router from the dropdown),
-// which the fit would undo.
+// centering: the map opened to show one place (a site from Enclaves, a router or an enclave from
+// its dropdown), which the fit would undo.
 const MapBoundsSetter: React.FC<{ routers: Feature[]; visible: boolean; centering: boolean }> = ({ routers, visible, centering }) => {
   const map = useMap();
   const fitted = useRef(false);
@@ -62,8 +64,8 @@ const MapBoundsSetter: React.FC<{ routers: Feature[]; visible: boolean; centerin
   return null;
 };
 
-// Component to center map on a specific location
-const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null }> = ({ centerOn }) => {
+// Component to center map on a specific location, or fit it to several
+const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null; fitTo: LatLng[] | null }> = ({ centerOn, fitTo }) => {
   const map = useMap();
 
   useEffect(() => {
@@ -73,6 +75,14 @@ const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null }> =
       map.setView([centerOn.lat, centerOn.lng], 8, { animate: true });
     }
   }, [centerOn, map]);
+
+  useEffect(() => {
+    if (fitTo?.length) {
+      map.invalidateSize();
+      // No closer than one place is shown at
+      map.fitBounds(new LatLngBounds(fitTo), { padding: [80, 80], maxZoom: 8, animate: true });
+    }
+  }, [fitTo, map]);
 
   return null;
 };
@@ -153,7 +163,7 @@ const MapClickHandler: React.FC<{
   return null;
 };
 
-export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, visible = true, layer }) => {
+export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, fitTo, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, visible = true, layer }) => {
   const store = useTopologyStore();
   const mapLayer = layer ?? store.mapLayer;
   const linkStates = layer ? NO_STATES : store.linkStates;
@@ -205,10 +215,7 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       target_ip: '',
     };
 
-  const enclaveVisible = (feature: Feature) => {
-    const routers = feature.properties.routers ?? (feature.properties.router ? [feature.properties.router] : []);
-    return !routers.every((r) => hiddenISPs.has(ispOf.get(r) ?? ''));
-  };
+  const enclaveVisible = (feature: Feature) => !routersOf(feature).every((r) => hiddenISPs.has(ispOf.get(r) ?? ''));
 
   return (
     <MapContainer
@@ -224,8 +231,8 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       />
 
-      <MapBoundsSetter routers={routerFeatures} visible={visible} centering={Boolean(centerOn)} />
-      <MapCenterer centerOn={centerOn || null} />
+      <MapBoundsSetter routers={routerFeatures} visible={visible} centering={Boolean(centerOn || fitTo)} />
+      <MapCenterer centerOn={centerOn || null} fitTo={fitTo || null} />
       <MapClickHandler
         onMapClick={onMapClick}
         clickedFeatureRef={clickedFeatureRef}

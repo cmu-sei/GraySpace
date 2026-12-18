@@ -42,25 +42,46 @@ export const pointLatLng = (feature: Feature, offset = 0): LatLng => {
 export const featuresOfKind = (collection: FeatureCollection | null, kind: FeatureKind): Feature[] =>
   (collection?.features ?? []).filter((f) => f.properties.kind === kind);
 
-/** What one enclave instance has at a router: its sites with an uplink there and its internet hosts there */
-export interface AttachedEnclave {
+/** An enclave instance on the map: its sites and internet hosts (all of them, or those at one router) */
+export interface MapEnclave {
   instance: string;
+  /** The enclave it was built from; not in a layer from before contract 1.43 */
+  slug?: string;
   state: string;
   items: Feature[];
 }
 
-/** The enclave instances attached at a router, in the layer's order */
-export const enclavesAt = (collection: FeatureCollection | null, hostname: string): AttachedEnclave[] => {
-  const out: AttachedEnclave[] = [];
-  (collection?.features ?? []).forEach((f) => {
+const byInstance = (features: Feature[]): MapEnclave[] => {
+  const out: MapEnclave[] = [];
+  features.forEach((f) => {
     const p = f.properties;
-    const here = p.kind === 'site' ? (p.routers ?? [p.router]).includes(hostname) : p.kind === 'internet-host' && p.router === hostname;
-    if (!here || !p.instance) return;
+    if ((p.kind !== 'site' && p.kind !== 'internet-host') || !p.instance) return;
     let entry = out.find((e) => e.instance === p.instance);
-    if (!entry) out.push(entry = { instance: p.instance, state: String(p.state ?? ''), items: [] });
+    if (!entry) out.push(entry = { instance: p.instance, slug: p.slug, state: String(p.state ?? ''), items: [] });
     entry.items.push(f);
   });
   return out;
+};
+
+/** The routers a site or an internet host attaches to */
+export const routersOf = (f: Feature): string[] => f.properties.routers ?? (f.properties.router ? [f.properties.router] : []);
+
+/** The enclave instances on the map, in the layer's order */
+export const mapEnclaves = (collection: FeatureCollection | null): MapEnclave[] => byInstance(collection?.features ?? []);
+
+/** The enclave instances attached at a router: their sites with an uplink there and their internet hosts there */
+export const enclavesAt = (collection: FeatureCollection | null, hostname: string): MapEnclave[] =>
+  byInstance((collection?.features ?? []).filter((f) => routersOf(f).includes(hostname)));
+
+/**
+ * Where to fit the map for these features: each point on the world copy nearest the first, so an
+ * instance on both sides of the 180° meridian fits across it, not around the world.
+ */
+export const pointsToFit = (features: Feature[]): LatLng[] => {
+  const points = features.map((f) => pointLatLng(f));
+  if (!points.length) return [];
+  const first = points[0][1];
+  return points.map(([lat, lng]) => [lat, lng + 360 * Math.round((first - lng) / 360)]);
 };
 
 /** Apply a feature.update (or /ws link_state_update) to the collection without refetching geometry. */

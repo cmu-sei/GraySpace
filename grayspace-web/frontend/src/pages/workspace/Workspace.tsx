@@ -13,6 +13,7 @@ import { ResizablePanel } from '../../components/ResizablePanel';
 import { PresetModal } from '../../components/PresetModal';
 import { ISPDropdown } from '../../components/ISPDropdown';
 import { RouterDropdown } from '../../components/RouterDropdown';
+import { EnclaveDropdown } from '../../components/EnclaveDropdown';
 import { DNSView } from '../../components/DNSView';
 import { CAView } from '../../components/CAView';
 import { EnclavesPage } from '../enclaves/EnclavesPage';
@@ -21,9 +22,9 @@ import { useWebSocket } from '../../hooks/useWebSocket';
 import { useTerrainEvents } from '../../hooks/useTerrainEvents';
 import { APIError, apiService } from '../../services/api';
 import { getISPColor, getLinkColor } from '../../utils/colors';
-import { fallbackLayer } from '../../utils/mapLayer';
+import { fallbackLayer, LatLng, pointsToFit } from '../../utils/mapLayer';
 import { Link } from '../../types';
-import { FeatureCollection } from '../../types/slices';
+import { Feature, FeatureCollection } from '../../types/slices';
 import { Section } from '../../shell/sections';
 import { canIn } from '../../auth/AuthProvider';
 import { Deployment } from '../../types/control';
@@ -76,6 +77,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   const [presetName, setPresetName] = useState<string | null>(null);
   const [changesSince, setChangesSince] = useState(0);
   const [mapCenterOn, setMapCenterOn] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapFitTo, setMapFitTo] = useState<LatLng[] | null>(null);
   const navigate = useNavigate();
   const activeTab = SECTION_TAB[section] ?? null;
   if (activeTab === 'map' && !mapShown) setMapShown(true);
@@ -224,6 +226,19 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
     await handleRouterSelect(hostname);
   };
 
+  // An enclave from the dropdown: the map fits to its markers (centers on a single one, as for a router) and its pane opens
+  const handleEnclaveDropdownSelect = (instance: string, features: Feature[]) => {
+    const points = pointsToFit(features);
+    if (points.length === 1) {
+      setMapCenterOn({ lat: points[0][0], lng: points[0][1] });
+      setTimeout(() => setMapCenterOn(null), 100);
+    } else if (points.length) {
+      setMapFitTo(points);
+      setTimeout(() => setMapFitTo(null), 100);
+    }
+    handleEnclaveSelect(instance);
+  };
+
   // Handle console open
   const handleOpenConsole = (hostname: string) => {
     setConsoleHostname(hostname);
@@ -258,6 +273,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             </span>
             <ISPDropdown />
             <RouterDropdown onRouterSelect={handleRouterDropdownSelect} />
+            <EnclaveDropdown onEnclaveSelect={handleEnclaveDropdownSelect} />
           </div>
           <div className="map-subbar-right">
           </div>
@@ -275,6 +291,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             onLinkSelect={handleLinkSelect}
             onMapClick={handleMapClick}
             centerOn={mapCenterOn}
+            fitTo={mapFitTo}
             selectedRouterHostname={selectedRouter?.hostname ?? null}
             onEnclaveSelect={handleEnclaveSelect}
             selectedEnclave={selectedEnclave}
