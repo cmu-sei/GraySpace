@@ -22,7 +22,7 @@ import { useWebSocket } from '../../hooks/useWebSocket';
 import { useTerrainEvents } from '../../hooks/useTerrainEvents';
 import { APIError, apiService } from '../../services/api';
 import { getISPColor, getLinkColor } from '../../utils/colors';
-import { fallbackLayer, LatLng, pointsToFit } from '../../utils/mapLayer';
+import { fallbackLayer, LatLng, pointsToFit, toggleExpanded } from '../../utils/mapLayer';
 import { Link } from '../../types';
 import { Feature, FeatureCollection } from '../../types/slices';
 import { Section } from '../../shell/sections';
@@ -70,6 +70,9 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   const [selectedLink, setSelectedLink] = useState<Link | null>(null);
   // The map's selection is one of a router, a link or an enclave instance
   const [selectedEnclave, setSelectedEnclave] = useState<string | null>(null);
+  // The sites (instance/site) whose network is open at their diamond: the map draws them, the enclave pane toggles them
+  const [expandedSites, setExpandedSites] = useState<string[]>([]);
+  const toggleSite = useCallback((site: string) => setExpandedSites((sites) => toggleExpanded(sites, site)), []);
   // The router whose detail is being fetched: one that arrives after another selection is dropped
   const wantedRouter = useRef<string | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
@@ -296,6 +299,8 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             onEnclaveSelect={handleEnclaveSelect}
             selectedEnclave={selectedEnclave}
             onOpenConsole={handleOpenConsole}
+            expandedSites={expandedSites}
+            onToggleSite={toggleSite}
           /></Suspense>}
         </div>
 
@@ -320,6 +325,8 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
               deploymentId={deploymentId}
               canOperate={canIn(deployment, 'operate')}
               onClose={() => setSelectedEnclave(null)}
+              expandedSites={expandedSites}
+              onToggleSite={toggleSite}
               onOpenConsole={handleOpenConsole}
               onOpenDesktop={handleOpenDesktop}
             />

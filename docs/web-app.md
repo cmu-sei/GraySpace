@@ -57,6 +57,16 @@ and the core routers they attach to, its address on each segment, NAT or routed,
 **Start**), the internet hosts, and the instance's DNS names and certificates. **⚙ Manage** opens
 the instance's Manage panel on the Enclaves page. The pane follows the instance's events.
 
+A site's diamond expands in place: **Show network** beside the site in the pane, or a double click
+on the diamond, opens the site's part of the [network diagram](#slices-and-instances) (the core
+routers it attaches to, its edge router, segments and hosts) in a panel anchored at the diamond.
+The map moves just enough to show it, and the panel then stays at its diamond while the map is
+panned and zoomed, until its **×**, **Hide network** or another double click closes it; a click on
+the empty map or another selection leaves it open. Each site has its own panel, so several can be
+open, and the one last touched is on top. Selecting a node in it says what it is, with its
+addresses and status; the hosts' cards and actions are the pane's. A double click on a diamond
+doesn't zoom the map.
+
 The **enclave search dropdown** in the sub-bar, beside the routers', lists the instances on the
 map and finds one by its ID, its enclave's slug or the name of a site or internet host. Choosing
 one fits the map to its markers (centers on a single one) and opens its pane. Like the router
