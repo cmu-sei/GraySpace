@@ -119,11 +119,12 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-preview-map { min-height: 0; border: 1px solid var(--gs-line); border-radius: 8px; overflow: hidden; }
 .gs-preview-side { min-height: 0; overflow: auto; }
 .gs-plain { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-.gs-tip { position: relative; display: inline-block; margin-left: 4px; color: var(--gs-muted); font-size: 11px; font-weight: 400; cursor: help; outline: none; }
+.gs-tip { display: inline-block; margin-left: 4px; color: var(--gs-muted); font-size: 11px; font-weight: 400; cursor: help; outline: none; }
 .gs-tip:hover, .gs-tip:focus-visible { color: var(--gs-accent); }
-.gs-tip:hover::after, .gs-tip:focus-visible::after {
-  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 1000;
-  width: max-content; max-width: 280px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--gs-line);
+/* Above modals (2000): Tip.tsx renders it on the body and places it */
+.gs-tip-bubble {
+  position: fixed; z-index: 3000;
+  width: max-content; max-width: min(280px, calc(100vw - 16px)); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--gs-line);
   background: var(--gs-panel2); color: var(--gs-text); font-size: 11px; line-height: 1.4; white-space: normal; text-transform: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); pointer-events: none;
 }
