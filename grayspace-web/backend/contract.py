@@ -217,6 +217,9 @@ Ansible output, so it follows the log; `tree` is null before the stage that make
 nothing.
 Since 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management
 address and image).
+Validating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and
+hosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance
+allocates again.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""

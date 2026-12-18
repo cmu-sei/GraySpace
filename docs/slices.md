@@ -351,7 +351,7 @@ sessions; without a configured token they return 503. Browsers may call the API 
 | `GET /core/dns` | Every zone the simulated DNS serves with its records (all but the SOA), and the resolvers. Each zone and record has an `origin`: `base`, `overlay` (web UI or core preset) or `instance` |
 | `GET /capabilities`, `/attachment-points` | What a slice can use: images, roles, `slice_features`, `jobs` (slice jobs) and `core_jobs`, management subnet, slice pool, DNS, CAs, ISPs, capacity (CPU, memory, storage); routers with free static addresses |
 | `GET /enclaves`, `GET/PUT/DELETE /enclaves/{slug}` | Stored enclaves and versions. `PUT` returns the version and findings. Also at the deprecated `/slices` |
-| `POST /enclaves/{slug}/validate`, `/plan` | Findings only; a plan job |
+| `POST /enclaves/{slug}/validate`, `/plan` | Findings, with a preview of the sites and hosts an instance would get (planned, nothing is held); a plan job |
 | `POST /instances`, `GET /instances`, `GET/DELETE /instances/{id}` | Create (a job), list, manifest, destroy (a job) |
 | `POST /instances/{id}/actions` | Runtime actions |
 | `GET /jobs`, `/jobs/{id}`, `/jobs/{id}/log`; `POST /jobs/{id}/cancel`, `/retry` | Progress, streamed log, cancel, retry |

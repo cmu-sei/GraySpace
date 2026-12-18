@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from models.instances import AllocationPreview
+
 # A name that becomes part of a hostname: lowercase letters, digits and inner hyphens.
 LABEL = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 SLUG = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
@@ -290,3 +292,5 @@ class ValidateResult(BaseModel):
     valid: bool = Field(..., description="No errors (warnings allowed)")
     version: str
     findings: List[Finding]
+    preview: Optional[AllocationPreview] = Field(None, description="When the spec resolves (1.43): the sites and hosts an instance would "
+                                                 "get, with their planned addresses. Planned, not reserved: creating the instance allocates again")

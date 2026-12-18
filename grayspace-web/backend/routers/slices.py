@@ -10,7 +10,7 @@ from models.slices import PREFIX, PutSliceResult, SliceSpec, SliceSummary, Valid
 from services.auth import require_token
 from services.base_service import version_ref
 from services.jobs_api import require_jobs
-from services.slices import service, stages, store
+from services.slices import manifest, service, stages, store
 from services.slices.runner import new_job, runner
 from services.topology_service import topology_service
 
@@ -96,17 +96,19 @@ async def validate_slice(slug: str, spec: SliceSpec = Body(...),
                                                          "with that prefix, and when that instance is live and of this enclave, "
                                                          "what it holds is its own")):
     """Findings for a spec against the deployed core, live instances and the node's capacity; or,
-    with `core`, against that shipped version as it would deploy. Nothing is stored."""
+    with `core`, against that shipped version as it would deploy. Nothing is stored. A spec that
+    resolves also gets a `preview`: the sites and hosts an instance would have, as planned now."""
     _check_slug(slug, spec)
     base = core or base
     if base:
         try:
-            _, findings = await service.validate_on(spec, base, scope, prefix=instance, instance=instance)
+            allocation, findings = await service.validate_on(spec, base, scope, prefix=instance, instance=instance)
         except ValueError as e:
             raise HTTPException(status_code=404 if "No shipped" in str(e) else 422, detail=str(e)) from None
     else:
-        _, findings = await service.validate_as(spec, instance)
-    return ValidateResult(valid=not service.errors(findings), version=spec.version(), findings=findings)
+        allocation, findings = await service.validate_as(spec, instance)
+    return ValidateResult(valid=not service.errors(findings), version=spec.version(), findings=findings,
+                          preview=manifest.preview(spec, allocation) if allocation is not None else None)
 
 
 @routes.post("/{slug}/plan", response_model=JobAccepted, status_code=202, dependencies=[Depends(require_jobs)])

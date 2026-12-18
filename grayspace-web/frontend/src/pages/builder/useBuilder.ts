@@ -1,9 +1,9 @@
 /**
  * The builder's state: the draft (base and enclave instances), the enclave library with each
  * enclave's latest spec, what the deployment's base can offer (capabilities), and each selected
- * enclave's findings against the draft's base, and the Player view (with the deployment's Player
- * option). Nothing is stored until save(): edited specs (each a new version, which the draft then
- * pins) and then the draft.
+ * enclave's findings against the draft's base with the preview of what its instance would get,
+ * and the Player view (with the deployment's Player option). Nothing is stored until save(): edited
+ * specs (each a new version, which the draft then pins) and then the draft.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiService } from '../../services/api';
@@ -112,7 +112,7 @@ export const useBuilder = (canBuild: boolean, playerEnabled = false): Builder =>
       try {
         const prefix = prefixes.current[spec.slug];
         const result = await apiService.validateSlice(spec, base, prefix && /^[a-z][a-z0-9]{0,7}$/.test(prefix) ? prefix : undefined);
-        setValidations((v) => ({ ...v, [spec.slug]: { valid: result.valid, findings: result.findings } }));
+        setValidations((v) => ({ ...v, [spec.slug]: { valid: result.valid, findings: result.findings, version: result.version, preview: result.preview ?? null } }));
       } catch (err) {
         setValidations((v) => ({ ...v, [spec.slug]: { valid: false, findings: [{ code: 'INVALID_SPEC', severity: 'error', path: '', message: err instanceof Error ? err.message : String(err) }] } }));
       }

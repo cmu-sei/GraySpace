@@ -1,5 +1,5 @@
 /** The builder's resources: base versions, preflight, capabilities, the draft and the deploy plan (openapi/grayspace-v1.json). */
-import { Finding } from './slices';
+import { AllocationPreview, Finding } from './slices';
 
 export interface BaseVersion {
   name: string;
@@ -179,4 +179,7 @@ export interface Validation {
   valid: boolean;
   findings: Finding[];
   checking?: boolean;
+  /** The spec version that was checked, and what an instance of it would get (none while it has errors) */
+  version?: string;
+  preview?: AllocationPreview | null;
 }

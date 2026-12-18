@@ -73,6 +73,10 @@ and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An ins
 yet (being built, or failed) opens on Manage.
 An instance has its own address, `/d/<deployment>/enclaves/<instance>`, and `?view=manage` opens
 its Manage panel; an address that names no instance says so beside the list.
+Before an enclave is built, the builder's **Review** step lists what its instance will be made of
+(each site's edge router, the hosts with their roles and planned addresses, DNS domains and
+records, certificates), under its row in the plan; see
+[Building a deployment](deployments.md#building-a-deployment-the-draft-and-the-rollout).
 Creating and destroying instances runs jobs where the API runs (the GraySpace container); see
 [Slices](slices.md#jobs).
 
