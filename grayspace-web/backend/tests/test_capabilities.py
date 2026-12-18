@@ -1,5 +1,6 @@
 """GET /api/v1/capabilities and /attachment-points, against the real bases/ directory."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from routers import capabilities as capabilities_router
 from services import base_versions, capabilities
+from services.slices import base, plan
 from tests import AUTH, REPO
 
 SHIPPED = "grayspace/2026.11"
@@ -95,6 +97,24 @@ class GetCapabilities(Api):
         self.assertEqual(len(body["cas"]), 1)
         for server in body["dns"]["hosting"] + body["dns"]["resolvers"] + body["cas"]:
             self.assertIn(server["isp"], {"Lumen", "NTT", "Arelion"})
+
+    def test_isps_offer_only_locations_with_a_customer_network(self):
+        """Elsewhere an attachment is NO_CUSTOMER_NET: the offer is the plan's rule, on the same core's tfvars."""
+        body = self.get("/api/v1/capabilities").json()
+        offered = {(i["name"], loc) for i in body["isps"] for loc in i["locations"]}
+        lumen = next(i for i in body["isps"] if i["name"] == "Lumen")
+        self.assertIn("Chicago", lumen["locations"])
+        self.assertNotIn("Portland", lumen["locations"])  # lum-por has no customer network
+        ctx = base.from_tfvars(json.loads((REPO / "tests" / "golden" / "tfvars-full.json").read_text()))
+        self.assertEqual(offered, {(r.isp, r.location) for r in ctx.routers.values() if plan.Resolver._usable(None, r)})
+        self.assertEqual(offered, {(p["isp"], p["location"]) for p in self.get("/api/v1/attachment-points").json()})
+
+    def test_an_isp_with_no_customer_network_is_not_offered(self):
+        with patch.object(capabilities, "_attachable", lambda router: not router.id.startswith("lum-")):
+            body = self.get("/api/v1/capabilities").json()
+        self.assertEqual(len(body["isps"]), 14)
+        self.assertNotIn("Lumen", {i["name"] for i in body["isps"]})
+        self.assertTrue(all(i["locations"] for i in body["isps"]))
 
     def test_proxmox_unavailable(self):
         body = self.get("/api/v1/capabilities", node=None).json()

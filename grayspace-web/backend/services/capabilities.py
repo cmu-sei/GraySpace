@@ -25,6 +25,12 @@ def _one(topo, node_id, rel_type):
     return rels[0].end if rels else None
 
 
+def _attachable(router) -> bool:
+    """Whether sites and internet hosts can join a router: the plan's rule (Resolver._usable) on
+    the topology, where a customer network always gets its bridge (scripts/generate_tfvars.py)."""
+    return bool(router.props.get("customer_net"))
+
+
 def _server(topo, node, cls, **extra):
     hosted = topo.out(node.id, "HOSTED_BY")
     router = hosted[0].end if hosted else None
@@ -71,9 +77,11 @@ async def capabilities(name, directory, topo, scope) -> Capabilities:
     for isp in topo.of("ISP"):
         if not in_scope(isp.id, scope):
             continue
-        routers = [r.start for r in topo.into(isp.id, "OPERATED_BY")]
+        routers = [r.start for r in topo.into(isp.id, "OPERATED_BY") if _attachable(topo.nodes["Router"][r.start])]
         locations = sorted({loc for loc in (_one(topo, r, "LOCATED_IN") for r in routers) if loc})
-        isps.append(IspCapability(name=isp.id, asn=isp.props.get("asn"), locations=locations))
+        # An enclave can't attach where no router has a customer network (NO_CUSTOMER_NET)
+        if locations:
+            isps.append(IspCapability(name=isp.id, asn=isp.props.get("asn"), locations=locations))
     jobs, why_not = environment.jobs_available()
     base_jobs, base_why_not = environment.base_jobs_available()
     return Capabilities(
@@ -172,7 +180,7 @@ def attachment_points(topo, scope, isp: Optional[str] = None, location: Optional
     for router in topo.of("Router"):
         router_isp = _one(topo, router.id, "OPERATED_BY")
         router_loc = _one(topo, router.id, "LOCATED_IN")
-        if not router.props.get("customer_net"):
+        if not _attachable(router):
             continue
         if not in_scope(router_isp, scope) or (isp and router_isp != isp) or (location and router_loc != location):
             continue
