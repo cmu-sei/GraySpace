@@ -1527,7 +1527,7 @@
   font-style: italic;
 }
 
-/* Attached tab (in the router panel): DNS servers and CAs */
+/* The router panel's Enclaves tab: one card per attached instance */
 .attached-tab {
   padding: 1rem;
 }
@@ -1541,16 +1541,9 @@
 .attached-tab-card {
   background-color: var(--gs-panel);
   border: 1px solid var(--gs-line);
+  border-left: 3px solid #ff00aa;
   border-radius: 6px;
   overflow: hidden;
-}
-
-.attached-tab-card.category-dns {
-  border-left: 3px solid #f39c12;
-}
-
-.attached-tab-card.category-ca {
-  border-left: 3px solid #9b59b6;
 }
 
 .attached-tab-card-header {
@@ -1562,6 +1555,15 @@
   border-bottom: 1px solid var(--gs-line);
 }
 
+.attached-tab-card-header a {
+  color: var(--gs-accent);
+  text-decoration: none;
+}
+
+.attached-tab-card-header a:hover {
+  text-decoration: underline;
+}
+
 .attached-tab-card-body {
   padding: 0.6rem 0.75rem;
   font-size: 0.85rem;
@@ -1570,24 +1572,6 @@
 
 .attached-tab-card-body p {
   margin: 0.2rem 0;
-}
-
-.category-badge {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 10px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: white;
-}
-
-.category-badge.dns {
-  background-color: var(--gs-warn);
-}
-
-.category-badge.ca {
-  background-color: var(--gs-purple);
 }
 
 /* Loading spinner for views */

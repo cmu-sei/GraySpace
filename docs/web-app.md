@@ -68,6 +68,8 @@ each with its hosts as cards (address, image, management address, DNS names and 
 **⚙ Manage** has the rest: **Reset actions**, DNS records, certificates, the jobs (stage
 and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An instance with no hosts
 yet (being built, or failed) opens on Manage.
+An instance has its own address, `/d/<deployment>/enclaves/<instance>`, and `?view=manage` opens
+its Manage panel; an address that names no instance says so beside the list.
 Creating and destroying instances runs jobs where the API runs (the GraySpace container); see
 [Slices](slices.md#jobs).
 
@@ -98,10 +100,13 @@ With operate access, the port button next to the state shuts a backbone interfac
 - **Shutdown** — The same port button as on backbone interfaces (operate access). The customer network goes offline: BGP withdraws it, and the enclaves attached to the router (listed on the card as **Enclaves**) lose the simulated internet, with routed sites' BGP sessions dropping. With enclaves attached, a confirmation names those that will lose connectivity; with none, the interface goes down without asking.
 - **Traffic stats** — View live RX/TX byte counts and rates.
 
-### Attached tab
+### Enclaves tab
 
-Shows the DNS servers and CAs on this router (hostname, type, IP, subnet, and a DNS server's zones),
-each with a console button.
+Lists the enclave instances attached at this router, with how many in the tab's name: each
+instance's ID and state, and what it has here (a NAT or routed site with its uplink address, an
+internet host with its address). The ID opens the instance on the Enclaves page. The core's DNS
+servers and CAs on the router aren't listed here: they are in the marker's badge and summary on
+the map, and on their own pages under **Core Services**.
 
 ## Link Traffic Panel
 

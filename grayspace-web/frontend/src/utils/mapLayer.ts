@@ -42,6 +42,27 @@ export const pointLatLng = (feature: Feature, offset = 0): LatLng => {
 export const featuresOfKind = (collection: FeatureCollection | null, kind: FeatureKind): Feature[] =>
   (collection?.features ?? []).filter((f) => f.properties.kind === kind);
 
+/** What one enclave instance has at a router: its sites with an uplink there and its internet hosts there */
+export interface AttachedEnclave {
+  instance: string;
+  state: string;
+  items: Feature[];
+}
+
+/** The enclave instances attached at a router, in the layer's order */
+export const enclavesAt = (collection: FeatureCollection | null, hostname: string): AttachedEnclave[] => {
+  const out: AttachedEnclave[] = [];
+  (collection?.features ?? []).forEach((f) => {
+    const p = f.properties;
+    const here = p.kind === 'site' ? (p.routers ?? [p.router]).includes(hostname) : p.kind === 'internet-host' && p.router === hostname;
+    if (!here || !p.instance) return;
+    let entry = out.find((e) => e.instance === p.instance);
+    if (!entry) out.push(entry = { instance: p.instance, state: String(p.state ?? ''), items: [] });
+    entry.items.push(f);
+  });
+  return out;
+};
+
 /** Apply a feature.update (or /ws link_state_update) to the collection without refetching geometry. */
 export const applyFeatureUpdate = (
   collection: FeatureCollection | null,

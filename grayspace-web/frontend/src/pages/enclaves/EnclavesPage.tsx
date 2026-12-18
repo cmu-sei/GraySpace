@@ -2,26 +2,21 @@
  * The deployment's enclave instances. An instance opens on its sites and their hosts (cards with
  * Desktop, Console, Stop); Manage has its reset, DNS records, certificates, jobs and
  * Destroy. Which enclaves are built is the builder's (Configuration); here they are used.
+ * The open instance is the URL's (/d/:dep/enclaves/:id), and ?view=manage its Manage panel.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
+import { ACTIVE, InstanceState } from '../../components/InstanceState';
 import { Tip } from '../../components/Tip';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
-import { apiService } from '../../services/api';
+import { APIError, apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
 import { ActionRequest, InstanceSummary, InstanceView, JobRecord, ManifestHost, ManifestSite } from '../../types/slices';
 import { ago, kindLabel } from '../jobs/format';
 import { JobDetail, StatePill } from '../jobs/JobDetail';
 
-const ACTIVE = ['pending', 'provisioning', 'configuring', 'destroying'];
-const TONE: Record<string, string> = { ready: 'ok', failed: 'bad', destroying: 'warn', destroyed: '', pending: '', provisioning: 'info', configuring: 'info' };
-
 const enclaveOf = (i: { enclave?: { slug: string; version: string }; slice: { slug: string; version: string } }) => i.enclave ?? i.slice;
-
-export const InstanceState: React.FC<{ state: string }> = ({ state }) => (
-  <span className={`gs-pill ${TONE[state] ?? ''}`}>{ACTIVE.includes(state) ? '⟳ ' : ''}{state}</span>
-);
 
 type Panel = 'hosts' | 'manage';
 
@@ -73,14 +68,16 @@ const HostCard: React.FC<{
 
 interface Props {
   deployment: Deployment;
+  /** The instance in the URL; none opens lastId when it is still listed, else the first */
   selectedId: string | null;
+  lastId?: string | null;
   onSelect: (id: string | null) => void;
   onShowOnMap: (lat: number, lng: number) => void;
   onOpenConsole: (hostname: string) => void;
   onOpenDesktop: (hostname: string) => void;
 }
 
-export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect, onShowOnMap, onOpenConsole, onOpenDesktop }) => {
+export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, onSelect, onShowOnMap, onOpenConsole, onOpenDesktop }) => {
   const [instances, setInstances] = useState<InstanceSummary[]>([]);
   const [showDestroyed, setShowDestroyed] = useState(false);
   const [view, setView] = useState<InstanceView | null>(null);
@@ -91,8 +88,13 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
   const [busy, setBusy] = useState<string | null>(null);
   // Images with a desktop in the browser (the `desktop` feature, e.g. grayspace-desktop)
   const [desktopImages, setDesktopImages] = useState<Set<string>>(new Set());
-  // Hosts (sites and their hosts) or Manage (actions, records, jobs, Destroy); null follows the state
-  const [panel, setPanel] = useState<Panel | null>(null);
+  // The URL names an instance there isn't
+  const [missing, setMissing] = useState(false);
+  // Hosts (sites and their hosts) or Manage (actions, records, jobs, Destroy), from ?view=; without it, it follows the state
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('view');
+  const panel: Panel | null = asked === 'manage' || asked === 'hosts' ? asked : null;
+  const setPanel = useCallback((view: Panel) => setParams({ view }, { replace: true }), [setParams]);
   const canBuild = canIn(deployment, 'build');
   const canOperate = canIn(deployment, 'operate');
 
@@ -112,7 +114,8 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
       setJobs(j);
       setJobId((current) => current ?? j[0]?.id ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof APIError && err.status === 404) setMissing(true);
+      else setError(err instanceof Error ? err.message : String(err));
     }
   }, [selectedId]);
 
@@ -126,10 +129,10 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
       .catch(() => undefined);
   }, []);
 
-  // Open the first instance when none is chosen
+  // Open the last instance, or the first, when the URL names none
   useEffect(() => {
-    if (!selectedId && instances.length) onSelect(instances[0].id);
-  }, [selectedId, instances, onSelect]);
+    if (!selectedId && instances.length) onSelect((instances.find((i) => i.id === lastId) ?? instances[0]).id);
+  }, [selectedId, lastId, instances, onSelect]);
 
   useEffect(() => {
     setView(null);
@@ -137,7 +140,7 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
     setJobId(null);
     setError(null);
     setMessage(null);
-    setPanel(null);
+    setMissing(false);
     loadSelected();
   }, [selectedId, loadSelected]);
 
@@ -227,6 +230,7 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
         </div>
 
         <div>
+          {missing && <div className="gs-box"><div className="gs-muted">No enclave <span className="gs-mono">{selectedId}</span>.</div></div>}
           {view && (
             <>
               <div className="gs-box">

@@ -1,9 +1,10 @@
 /**
  * A deployment's views: the map, enclave instances, DNS, certificates, and the enclave
- * library under Build. The section comes from the route (/d/:dep/:section); the deployment shell
- * remounts this for each deployment, with the API pointed at it.
+ * library under Build. The section comes from the route (/d/:dep/:section[/:item], the item a job,
+ * a build step or an enclave instance); the deployment shell remounts this for each deployment,
+ * with the API pointed at it.
  */
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RouterDetailPanel } from '../../components/RouterDetailPanel';
 import { LinkTrafficPanel } from '../../components/LinkTrafficPanel';
@@ -77,7 +78,12 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   const [consoleHostname, setConsoleHostname] = useState<string | null>(null);
   const [desktopHostname, setDesktopHostname] = useState<string | null>(null);
   const [mapBanner, setMapBanner] = useState<string | null>(null);
-  const [selectedInstance, setSelectedInstance] = useState<string | null>(null);
+  // The open enclave is the URL's (/d/:dep/enclaves/:id). Choosing one replaces the entry, so Back
+  // leaves the page; a bare /enclaves goes back to the last one opened.
+  const selectedInstance = section === 'enclaves' ? item ?? null : null;
+  const lastInstance = useRef<string | null>(null);
+  useEffect(() => { if (selectedInstance) lastInstance.current = selectedInstance; }, [selectedInstance]);
+  const selectInstance = useCallback((id: string | null) => navigate(`/d/${deploymentId}/enclaves${id ? `/${id}` : ''}`, { replace: true }), [navigate, deploymentId]);
 
   // The map layer (GET /api/v1/map), or the one already requested. Without it (no token yet, or
   // none configured) the map is built from the topology routes, with a banner saying why.
@@ -260,6 +266,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
           <ResizablePanel defaultWidth={400} minWidth={350} maxWidth={900}>
             <RouterDetailPanel
               router={selectedRouter}
+              deploymentId={deploymentId}
               onClose={handleClosePanel}
               onOpenConsole={handleOpenConsole}
               canOperate={canIn(deployment, 'operate')}
@@ -296,7 +303,8 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
           <EnclavesPage
             deployment={deployment}
             selectedId={selectedInstance}
-            onSelect={setSelectedInstance}
+            lastId={lastInstance.current}
+            onSelect={selectInstance}
             onOpenConsole={handleOpenConsole}
             onOpenDesktop={handleOpenDesktop}
             onShowOnMap={(lat, lng) => {

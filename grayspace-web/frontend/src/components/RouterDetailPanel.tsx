@@ -9,9 +9,13 @@ import { ConsoleButton } from './ConsoleButton';
 import { formatBGPType } from '../utils/formatters';
 import { getStateColor } from '../utils/colors';
 import { apiService } from '../services/api';
+import { useTopologyStore } from '../stores/topologyStore';
+import { enclavesAt } from '../utils/mapLayer';
 
 interface RouterDetailPanelProps {
   router: RouterDetail | null;
+  /** The open deployment, for links to its enclaves */
+  deploymentId: string;
   onClose: () => void;
   onOpenConsole: (hostname: string) => void;
   /** May shut down and bring up interfaces (operate access) */
@@ -20,11 +24,12 @@ interface RouterDetailPanelProps {
 
 type ActivePanel = 'info' | 'interfaces' | 'attached';
 
-export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, onClose, onOpenConsole, canOperate = false }) => {
+export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, deploymentId, onClose, onOpenConsole, canOperate = false }) => {
   const [activePanel, setActivePanel] = useState<ActivePanel>('info');
   const [routerState, setRouterState] = useState<RouterLiveState | null>(null);
   const [bgpExpanded, setBgpExpanded] = useState(false);
   const [ospfExpanded, setOspfExpanded] = useState(false);
+  const mapLayer = useTopologyStore((s) => s.mapLayer);
 
   useEffect(() => {
     if (!router || activePanel !== 'info') return;
@@ -89,7 +94,7 @@ export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, on
           className={`tab-button ${activePanel === 'attached' ? 'active' : ''}`}
           onClick={() => setActivePanel('attached')}
         >
-          Attached
+          Enclaves ({enclavesAt(mapLayer, router.hostname).length})
         </button>
       </div>
 
@@ -235,9 +240,9 @@ export const RouterDetailPanel: React.FC<RouterDetailPanelProps> = ({ router, on
         <InterfacesTab hostname={router.hostname} canOperate={canOperate} />
       )}
 
-      {/* Attached Tab */}
+      {/* Enclaves tab */}
       {activePanel === 'attached' && (
-        <AttachedTab hostname={router.hostname} onOpenConsole={onOpenConsole} />
+        <AttachedTab hostname={router.hostname} deploymentId={deploymentId} />
       )}
     </div>
   );

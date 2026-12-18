@@ -27,9 +27,11 @@ const view: InstanceView = {
 beforeEach(() => apiService.setDeployment('ex1'));
 afterEach(() => apiService.setDeployment(null));
 
-const renderPage = (access = ['read', 'operate', 'build']) => {
+const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves/rc') => {
+  const selected = at.split('?')[0].split('/')[4] ?? null;
   fakeServer((url) => {
     if (url.includes('/api/v1/instances/rc')) return { body: view };
+    if (url.includes('/api/v1/instances/')) return { status: 404, body: { detail: 'No such instance' } };
     if (url.includes('/api/v1/instances')) return { body: [{ id: 'rc', slice: ref, enclave: ref, state: 'ready', created: view.created, updated: view.updated, error: null, hosts: 4, sites: 1, last_job: null }] };
     if (url.includes('/api/v1/jobs')) return { body: [] };
     if (url.endsWith('/api/v1/images')) return {
@@ -42,8 +44,8 @@ const renderPage = (access = ['read', 'operate', 'build']) => {
   });
   const onOpenDesktop = jest.fn();
   render(
-    <MemoryRouter future={ROUTER_FUTURE}>
-      <EnclavesPage deployment={deployment('ex1', { my_access: access })} selectedId="rc" onSelect={() => undefined}
+    <MemoryRouter future={ROUTER_FUTURE} initialEntries={[at]}>
+      <EnclavesPage deployment={deployment('ex1', { my_access: access })} selectedId={selected} onSelect={() => undefined}
         onShowOnMap={() => undefined} onOpenConsole={() => undefined} onOpenDesktop={onOpenDesktop} />
     </MemoryRouter>,
   );
@@ -82,5 +84,21 @@ describe('an instance', () => {
     expect(screen.getByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Destroy' })).toBeInTheDocument();
     expect(screen.queryByText('rc-ws-01')).toBeNull();
+  });
+
+  it('opens on Manage with ?view=manage', async () => {
+    renderPage(undefined, '/d/ex1/enclaves/rc?view=manage');
+    expect(await screen.findByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '⚙ Manage' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Hosts' }));
+    expect(await screen.findByText('rc-ws-01')).toBeInTheDocument();
+  });
+
+  it("says so when the URL's enclave doesn't exist, and keeps the list", async () => {
+    renderPage(undefined, '/d/ex1/enclaves/gone');
+    expect(await screen.findByText('gone')).toBeInTheDocument();
+    expect(screen.getByText(/^No enclave/)).toHaveTextContent('No enclave gone.');
+    expect(screen.getByRole('cell', { name: 'rc' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '⚙ Manage' })).toBeNull();
   });
 });

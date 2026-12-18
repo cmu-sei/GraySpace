@@ -1,5 +1,5 @@
 /**
- * One deployment: /d/:dep/:section[/:item] (item: a job on the Jobs page). Points the API at the deployment and forgets the last one's
+ * One deployment: /d/:dep/:section[/:item] (item: a job on the Jobs page, an instance on the Enclaves page). Points the API at the deployment and forgets the last one's
  * topology before anything mounts, and remounts the workspace when the deployment changes, so its
  * map, websockets and store start fresh. Operate views need a live base; until there is one they
  * lead to Build.
