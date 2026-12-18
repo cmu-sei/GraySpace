@@ -335,6 +335,34 @@ class JobRecord(BaseModel):
         return {s: stage_title(self.kind, s) for s in self.stages}
 
 
+GuestState = Literal["pending", "creating", "created", "configuring", "done", "error"]
+
+
+class ProgressNode(BaseModel):
+    """A guest a job builds, or a group of them: the deployment, the core, an ISP, an enclave, a site."""
+    id: str = Field(..., description="A guest's hostname; `core`, an instance ID, or a group's path otherwise")
+    label: str
+    kind: Literal["deployment", "core", "enclave", "group", "router", "service", "edge", "host"] = Field(
+        ..., description="`group` is an ISP of the core or a site of an enclave; `service` a core DNS server, CA or Prometheus")
+    state: GuestState = Field(..., description="A guest: `pending`, `creating` (Terraform is making or changing it), `created`, "
+                              "`configuring` (Ansible has run a task on it), `done`, or `error` (with `error`). A retry of the "
+                              "stage can turn an error into done. A group: `error` when any of its guests is, else how far they are")
+    done: int = Field(..., description="Guests under it that are done (itself, for a guest)")
+    total: int = Field(..., description="Guests under it; 0 for a rollout's stage that hasn't started, whose guests aren't known yet")
+    tasks: Optional[int] = Field(None, description="A guest: the Ansible tasks run on it so far. The plays run hosts freely, so "
+                                 "it is a count, not a share")
+    error: Optional[str] = Field(None, description="A guest in `error`: what Terraform or Ansible said of it")
+    job: Optional[str] = Field(None, description="The job whose log has its lines: for a rollout, the job of its stage")
+    stage: Optional[str] = Field(None, description="A rollout's branch: the stage that builds it (`base`, `create:<id>`)")
+    children: List["ProgressNode"] = Field(default_factory=list)
+
+
+class JobProgress(BaseModel):
+    job: str
+    tree: Optional[ProgressNode] = Field(None, description="Null while the job has nothing to show: before the stage that makes "
+                                         "or configures its guests, and for jobs that build nothing (destroys, plans)")
+
+
 class JobAccepted(BaseModel):
     instance: Optional[str] = None
     job: JobRecord

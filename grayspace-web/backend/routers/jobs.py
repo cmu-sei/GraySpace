@@ -5,8 +5,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from models.instances import JobAccepted, JobRecord, job_words
-from services import base_jobs, rollout
+from models.instances import JobAccepted, JobProgress, JobRecord, job_words
+from services import base_jobs, progress, rollout
 from services.auth import require_token
 from services.jobs_api import require_base_jobs, require_jobs
 from services.slices import stages, store
@@ -40,6 +40,14 @@ async def list_jobs(target: Optional[str] = Query(None, description="Only jobs f
 async def get_job(job_id: str):
     """State, current stage and attempt (e.g. "apply attempt 3/6"), error, and plan results."""
     return _job(job_id)
+
+
+@router.get("/{job_id}/progress", response_model=JobProgress)
+async def get_job_progress(job_id: str):
+    """What the job has made of each guest so far, as a tree: the core's ISPs with their routers and services, an
+    enclave's hosts; for a rollout, a branch for each stage that builds something. Read from the job's Terraform and
+    Ansible output as it runs. Poll it while the job runs."""
+    return JobProgress(job=job_id, tree=progress.tree(_job(job_id)))
 
 
 @router.get("/{job_id}/log", response_class=StreamingResponse,
