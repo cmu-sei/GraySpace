@@ -128,6 +128,38 @@ class FromNothing(Simulated):
         self.assertFalse(rollout.resumable(store.get_job(job.id)))
         self.assertIsNone(rollout.plan().resumable_rollout)
 
+    def test_a_deploy_that_fails_after_apply_shows_as_deployed(self):
+        """Its guests exist, so the core is deployed (degraded, perhaps) and the overview, with Destroy, opens:
+        not only after the worker restarts and reads the tfvars."""
+        from services.base_service import get_deployed_base
+
+        with patch.dict(os.environ, {"DEV_SIMULATION_FAIL": "deploy_base:configure"}):
+            job = self.deploy(enclaves=())
+        self.assertEqual((job.state, job.stage), ("failed", "base"))
+        self.assertEqual(topology_service.tfvars_data["base"]["name"], VERSION)
+        self.assertNotEqual(asyncio.run(get_deployed_base(bgp_wait=0)).status, "not_deployed")
+        self.assertIn("part of the core made", store.job_log(job.children[0]).read_text())
+
+    def test_a_deploy_that_fails_before_apply_deploys_nothing(self):
+        with patch.dict(os.environ, {"DEV_SIMULATION_FAIL": "deploy_base:guard"}):
+            job = self.deploy(enclaves=())
+        self.assertEqual(job.state, "failed")
+        self.assertEqual(topology_service.tfvars_data, {})
+
+    def test_a_rollout_doesnt_resume_after_a_destroy(self):
+        """Its retry would start at configure, on a core that is gone."""
+        from services import base_jobs
+
+        with patch.dict(os.environ, {"DEV_SIMULATION_FAIL": "deploy_base:configure"}):
+            job = self.deploy(enclaves=())
+        self.assertTrue(rollout.resumable(job))
+        destroyed = self.run_job(base_jobs.submit("destroy_base", {}))
+        self.assertEqual(destroyed.state, "succeeded", destroyed.error)
+        self.assertEqual(topology_service.tfvars_data, {})
+        self.assertFalse(rollout.resumable(store.get_job(job.id)))
+        self.assertIn("The core was destroyed since rollout", rollout.not_resumable(store.get_job(job.id)))
+        self.assertIsNone(rollout.plan().resumable_rollout)
+
     def test_a_destroyed_instance_is_no_longer_managed(self):
         self.assertEqual(self.deploy().state, "succeeded")
         self.assertEqual(rollout.managed(), {"mb"})

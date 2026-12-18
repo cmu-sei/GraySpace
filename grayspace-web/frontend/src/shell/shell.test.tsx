@@ -39,6 +39,17 @@ describe('deployment state', () => {
     expect([deploymentState(unreachable), isLive(unreachable), mayHaveDeployed(unreachable)]).toEqual(['unreachable', false, true]);
     expect(mayHaveDeployed(deployment('a'))).toBe(false);
   });
+
+  it('keeps a deploy that failed partway failed, deployed and locked', () => {
+    // The core is there (the overview opens, with Destroy), and the failure isn't hidden behind "Live"
+    const failed = { id: 'j', kind: 'deploy_base', state: 'failed' };
+    const partly = deployment('a', { ...LIVE, core: { ...LIVE.core, status: 'degraded' }, summary: { instances_live: 0, instances_failed: 0, last_core_job: failed } });
+    expect([deploymentState(partly), isLive(partly), mayHaveDeployed(partly)]).toEqual(['failed', true, true]);
+    // A failure before anything was made: not live, but its settings stay locked until it is destroyed or deployed
+    const early = deployment('a', { summary: { instances_live: 0, instances_failed: 0, last_core_job: failed } });
+    expect([deploymentState(early), isLive(early), mayHaveDeployed(early)]).toEqual(['failed', false, true]);
+    expect(mayHaveDeployed(deployment('a', { summary: { instances_live: 0, instances_failed: 1 } }))).toBe(true);
+  });
 });
 
 describe('the deployment API', () => {

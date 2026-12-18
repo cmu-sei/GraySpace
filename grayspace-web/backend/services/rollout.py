@@ -203,19 +203,30 @@ def _content(draft: Draft) -> Dict:
     return draft.model_dump(mode="json", exclude={"updated", "updated_by", "adopted"})
 
 
-def resumable(job: JobRecord, draft: Optional[Draft] = None) -> bool:
-    """Whether retrying a rollout still deploys the draft: its stages were planned from the draft it
-    recorded, so after the draft changes a retry would carry out the old plan (create an enclave the
-    draft no longer has, say)."""
-    if job.kind != KIND or job.state not in ("failed", "cancelled"):
-        return False
+def not_resumable(job: JobRecord, draft: Optional[Draft] = None) -> Optional[str]:
+    """Why retrying a failed or cancelled rollout would no longer deploy the draft, or None when it would.
+    Its stages were planned from the draft it recorded, so after the draft changes a retry would carry
+    out the old plan (create an enclave the draft no longer has, say). And it resumes where it stopped,
+    so after a destroy it would configure a core, or finish an instance, that is gone."""
     recorded = (job.result or {}).get("draft")
-    if recorded is None:
-        return True  # rollouts before 1.22 kept no copy of their draft
-    try:
-        return _content(Draft.model_validate(recorded)) == _content(draft or get_draft())
-    except ValueError:
-        return False
+    if recorded is not None:  # rollouts before 1.22 kept no copy of their draft
+        try:
+            same = _content(Draft.model_validate(recorded)) == _content(draft or get_draft())
+        except ValueError:
+            same = False
+        if not same:
+            return f"The draft changed since rollout {job.id}; deploy again to apply it"
+    destroyed = next((j for j in store.list_jobs() if j.kind in ("destroy_base", "destroy_instance") and not j.parent
+                      and j.state == "succeeded" and j.created > job.created), None)
+    if destroyed is not None:
+        what = "The core" if destroyed.kind == "destroy_base" else f"Instance {destroyed.target}"
+        return f"{what} was destroyed since rollout {job.id}; deploy again"
+    return None
+
+
+def resumable(job: JobRecord, draft: Optional[Draft] = None) -> bool:
+    """Whether retrying a rollout still deploys the draft (not_resumable says why not)."""
+    return job.kind == KIND and job.state in ("failed", "cancelled") and not_resumable(job, draft) is None
 
 
 def last_rollout() -> Optional[JobRecord]:

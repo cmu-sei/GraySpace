@@ -59,7 +59,11 @@ async def deploy_base(ctx: JobContext, job: JobRecord):
         elif name == "player":
             await base_jobs.stage_player(ctx, remove=False)
 
-    await _walk(ctx, job, job.stages, do)
+    try:
+        await _walk(ctx, job, job.stages, do)
+    except Exception:
+        await base_jobs.show_partial(ctx, made=True)  # the simulation's guests are its tfvars'
+        raise
 
 
 async def configure_base(ctx: JobContext, job: JobRecord):

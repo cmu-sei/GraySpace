@@ -15,6 +15,7 @@ holds its request (version, scope, configure, mgmt_gateway) and, after check, th
 """
 import asyncio
 import ipaddress
+import json
 import re
 import sys
 from pathlib import Path
@@ -283,18 +284,44 @@ async def _run(ctx: JobContext, job: JobRecord, handlers: Dict):
         await handlers[name](request)
 
 
+def core_has_resources() -> bool:
+    """Whether the core's Terraform state records anything it made."""
+    try:
+        state = json.loads((environment.base_module() / "terraform.tfstate").read_text())
+    except (OSError, ValueError):
+        return False
+    return any(r.get("mode") == "managed" for r in state.get("resources") or [])
+
+
+async def show_partial(ctx: JobContext, made: bool):
+    """A deploy that stopped between apply and refresh has made guests the backend doesn't know of:
+    the tfvars are read at startup and by the refresh stage, so the core would stay not_deployed
+    (no overview, and so no Destroy) until the worker restarts. Read them as that restart would."""
+    if ctx.job.stage not in ("apply", "configure") or not made:
+        return
+    try:
+        ctx.log("The deploy stopped with part of the core made: reading the tfvars, so it shows as deployed and can be retried or destroyed")
+        await refresh(ctx)
+    except Exception as e:  # the job's own failure is what matters
+        ctx.log(f"Could not reload the tfvars: {e}")
+
+
 async def run_deploy(ctx: JobContext, job: JobRecord):
-    await _run(ctx, job, {
-        "preflight": lambda r: stage_preflight(ctx, r),
-        "parse": lambda r: stage_parse(ctx, r),
-        "guard": lambda r: stage_guard(ctx, "apply"),
-        "init": lambda r: stage_init(ctx),
-        "apply": lambda r: stage_apply(ctx),
-        "configure": lambda r: stage_configure(ctx, r),
-        "refresh": lambda r: refresh(ctx),
-        "check": lambda r: stage_check(ctx, r),
-        "player": lambda r: stage_player(ctx, remove=False),
-    })
+    try:
+        await _run(ctx, job, {
+            "preflight": lambda r: stage_preflight(ctx, r),
+            "parse": lambda r: stage_parse(ctx, r),
+            "guard": lambda r: stage_guard(ctx, "apply"),
+            "init": lambda r: stage_init(ctx),
+            "apply": lambda r: stage_apply(ctx),
+            "configure": lambda r: stage_configure(ctx, r),
+            "refresh": lambda r: refresh(ctx),
+            "check": lambda r: stage_check(ctx, r),
+            "player": lambda r: stage_player(ctx, remove=False),
+        })
+    except Exception:
+        await show_partial(ctx, core_has_resources())
+        raise
 
 
 async def run_configure(ctx: JobContext, job: JobRecord):

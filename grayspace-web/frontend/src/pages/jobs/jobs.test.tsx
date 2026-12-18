@@ -175,10 +175,10 @@ describe('a job', () => {
 describe('the overview', () => {
   const base = { version: { name: 'grayspace/2026.11', csv_sha256: 'x', scope: 'full' }, status: 'degraded',
     routers: { expected: 134, running: 133, not_running: ['lum-chi'] }, bgp: { total: 10, established: 9, not_established: [{ router: 'ntt-tok', peer_address: '1.2.3.4', state: 'down' }] } };
-  const serve = () => fakeServer((url) => {
+  const serve = (jobs: JobRecord[] = []) => fakeServer((url) => {
     if (url.endsWith('/api/v1/core')) return { body: base };
     if (url.endsWith('/api/v1/instances')) return { body: [] };
-    if (url.includes('/api/v1/jobs')) return { body: [] };
+    if (url.includes('/api/v1/jobs')) return { body: jobs };
     return undefined;
   });
 
@@ -194,6 +194,18 @@ describe('the overview', () => {
     expect(screen.getByRole('button', { name: 'Destroy' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: 'ex1' } });
     expect(screen.getByRole('button', { name: 'Destroy' })).toBeEnabled();
+  });
+
+  it('says when the last core job failed, and leads to the rollout a retry resumes', async () => {
+    // A deploy that failed at configure: the core is partly there, so this page opens, with Destroy
+    const child = job({ id: 'c1', kind: 'deploy_base', target: 'base', state: 'failed', stages: ['apply', 'configure'], stage: 'configure', parent: 'r1',
+      stage_titles: { apply: 'Create the routers and services', configure: 'Configure routing and services' } });
+    serve([child]);
+    const summary = { instances_live: 0, instances_failed: 0, last_core_job: { id: 'c1', kind: 'deploy_base', state: 'failed', stage: 'configure' } };
+    render(<MemoryRouter future={ROUTER_FUTURE}><OverviewPage deployment={deployment('ex1', { summary })} /></MemoryRouter>);
+    expect(await screen.findByText(/Deploy core failed at "Configure routing and services"/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See why and retry' })).toHaveAttribute('href', '/d/ex1/jobs/r1');
+    expect(screen.getByRole('button', { name: 'Destroy deployment…' })).toBeInTheDocument();
   });
 
   it('offers users neither', async () => {

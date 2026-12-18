@@ -95,8 +95,9 @@ async def retry_job(job_id: str):
         active = base_jobs.active_base_job()
         if active:
             raise HTTPException(status_code=409, detail=f"Job {active.id} ({active.kind}) is {active.state}")
-        if not rollout.resumable(job):
-            raise HTTPException(status_code=409, detail=f"The draft changed since rollout {job_id}; deploy again to apply it")
+        stale = rollout.not_resumable(job)
+        if stale:
+            raise HTTPException(status_code=409, detail=stale)
         retry = new_job(job.kind, job.target, job.stages, resume_from=job.stage, retry_of=job.id, result=job.result)
         with store.update_job(retry.id) as r:
             r.children = list(job.children)
