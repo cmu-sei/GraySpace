@@ -248,7 +248,7 @@ export interface DeploymentEvent {
 }
 
 /** What the switcher and the home page say about a deployment. */
-export type DeploymentState = 'none' | 'draft' | 'deploying' | 'live' | 'degraded' | 'failed' | 'down' | 'unreachable';
+export type DeploymentState = 'none' | 'draft' | 'deploying' | 'destroying' | 'configuring' | 'adding' | 'removing' | 'live' | 'degraded' | 'failed' | 'down' | 'unreachable';
 
 export interface DirectoryEntry {
   username: string;

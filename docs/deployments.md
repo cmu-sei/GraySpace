@@ -514,6 +514,13 @@ retry would resume at a stage whose work is gone. The plan's `resumable_rollout`
 rollout while it can be retried. Review shows a failed rollout only then: one Retry can't help is
 left to Jobs.
 
+The deployments list and the header say what a deployment is doing: Deploying (a rollout or a core
+deploy), Destroying, Configuring, Adding enclave or Removing enclave (an instance's job started on
+its own), from the summary's `active_job`, which is the job as it was started: during a rollout the
+rollout, not the job of the stage it is at (contract 1.40). Once something is deployed and the saved
+draft differs from it, they add **Changes pending**, and Review says so in place of the last
+deploy's result. The list can lag a change by up to 25 seconds; Review reads the plan itself.
+
 A core deploy that fails after it started making guests (at apply or configure) leaves a core that
 is deployed, if incomplete: the deployment opens on its overview, which says the last core job
 failed and leads to the rollout to retry, and Destroy removes what was made. A failure before that

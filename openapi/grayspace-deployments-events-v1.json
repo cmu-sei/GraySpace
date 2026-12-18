@@ -278,7 +278,7 @@
             }
           ],
           "default": null,
-          "description": "The newest queued or running job"
+          "description": "The job that is queued or running, as it was started: a rollout and not the job of the stage it is at (its `stage` says which: `base`, `create:<id>`), an enclave's job only when started on its own"
         },
         "last_base_job": {
           "anyOf": [

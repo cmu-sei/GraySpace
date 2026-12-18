@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthProvider';
-import { deploymentState, isLive, STATE_LABELS } from '../../shell/deployments';
+import { busy, changesPending, deploymentState, isLive, STATE_LABELS } from '../../shell/deployments';
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { landing } from '../../shell/sections';
 import { Deployment } from '../../types/control';
@@ -41,7 +41,8 @@ const Card: React.FC<{ d: Deployment; username?: string; admin: boolean }> = ({ 
         <span className="gs-mono">{d.id}</span>
         {d.name !== d.id && <span style={{ fontWeight: 500, fontSize: 13 }}>{d.name}</span>}
         <span className="gs-spacer" />
-        <span className={`gs-pill ${tone}`}>{state === 'deploying' ? '⟳ ' : ''}{label}</span>
+        {changesPending(d) && <span className="gs-pill warn" title="The saved configuration differs from what is deployed: Review shows what deploying it would change">Changes pending</span>}
+        <span className={`gs-pill ${tone}`}>{busy(state) ? '⟳ ' : ''}{label}</span>
       </div>
       <div className="gs-muted" style={{ margin: '6px 0' }}>
         {d.core?.version?.name || 'no core yet'}{d.core?.scope ? ` · ${d.core.scope}` : ''}{d.proxmox.node ? ` · ${d.proxmox.node}` : ''}

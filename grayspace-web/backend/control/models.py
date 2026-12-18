@@ -351,7 +351,8 @@ class DeploymentSummary(BaseModel):
     """What the deployments list shows of each: its enclave instances and jobs (GET /deployments/{id}/api/v1/summary)."""
     instances_live: int = 0
     instances_failed: int = 0
-    active_job: Optional[JobBrief] = Field(None, description="The newest queued or running job")
+    active_job: Optional[JobBrief] = Field(None, description="The job that is queued or running, as it was started: a rollout and not the job of the stage it is at "
+                                           "(its `stage` says which: `base`, `create:<id>`), an enclave's job only when started on its own")
     last_base_job: Optional[JobBrief] = Field(None, description="Deprecated (contract 1.26): the same as `last_core_job`", json_schema_extra={"deprecated": True})
     updated: Optional[str] = Field(None, description="When its newest job changed")
     draft: Optional[DraftState] = None

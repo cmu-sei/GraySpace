@@ -412,6 +412,29 @@ describe('the builder', () => {
     expect(screen.getByText('Instance old is destroyed')).toBeInTheDocument();
   });
 
+  it('says changes are pending instead of the last deploy\'s "succeeded"', async () => {
+    const done = { id: 'r0', kind: 'rollout', target: 'deployment', state: 'succeeded', stages: ['base'], stage: null, created: new Date().toISOString(),
+      finished: new Date().toISOString(), children: [], result: { children: {} }, stage_titles: { base: 'Deploy or update the core' } };
+    const plan = (changes: boolean) => (url: string) => (url.includes('/api/v1/jobs?') ? { body: [done] }
+      : url.endsWith('/api/v1/jobs/r0') ? { body: done }
+        : url.endsWith('/api/v1/deploy/plan') ? { body: { core: { action: 'none', deployed: { name: 'grayspace/2026.11', scope: 'full' }, version: 'grayspace/2026.11', scope: 'full', configure: true },
+          instances: changes ? [{ id: 'mb', slug: 'meridian-bank', action: 'create', version: 'sha256:1', state: null }] : [], unmanaged: [], problems: [],
+          stages: changes ? ['create:mb'] : [], changes, capacity: CAPS.capacity, resumable_rollout: null } } : undefined);
+    serve(plan(true));
+    const view = wizard('review');
+    expect(await screen.findByText('Changes pending')).toBeInTheDocument();
+    expect(screen.getByText(/Last deploy succeeded just now/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'job r0' })).toHaveAttribute('href', '/d/ex1/jobs/r0');
+    expect(screen.queryByText('succeeded')).not.toBeInTheDocument();
+    view.unmount();
+
+    serve(plan(false));
+    wizard('review');
+    expect(await screen.findByText('Nothing to change.')).toBeInTheDocument();
+    expect(screen.queryByText('Changes pending')).not.toBeInTheDocument();
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
   it('deletes an enclave from the library and the draft', async () => {
     const calls = serve((url, init) => (init?.method === 'DELETE' ? { status: 204 }
       : url.endsWith('/api/v1/enclaves') ? { body: [{ slug: 'meridian-bank', kind: 'slice', description: 'A bank', versions: [{ version: 'sha256:1', created: '' }], instances: [] }] }
