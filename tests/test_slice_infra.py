@@ -328,6 +328,24 @@ class LoginUser(unittest.TestCase):
         self.assertEqual(grant["ansible.builtin.copy"]["dest"], tasks["Keep sudo from a login user without it"]["ansible.builtin.file"]["path"])
         self.assertEqual(tasks["Keep sudo from a login user without it"]["ansible.builtin.file"]["state"], "absent")
 
+    def test_every_unit_of_the_desktop_runs_as_the_login_user(self):
+        """desktop.yml names the login user in a drop-in for each unit the desktop images run as
+        their own user: a unit added to the image must be added there."""
+        import yaml
+
+        units = sorted(p.stem for p in (ROOT / "packer" / "desktop-lxc" / "files" / "etc" / "systemd" / "system").glob("*.service")
+                       if "\nUser=user\n" in p.read_text())
+        self.assertEqual(units, ["fluxbox", "websockify", "x11vnc", "xvfb"])
+        tasks = yaml.safe_load((ROOT / "ansible" / "roles" / "grayspace-host" / "tasks" / "desktop.yml").read_text())
+        block = next(t for t in tasks if t["name"] == "Run the desktop as the login user")
+        self.assertEqual(block["when"], "gs.login is defined")
+        self.assertEqual(sorted(block["vars"]["gs_desktop_units"]), units)
+        drop_in = next(t for t in block["block"] if t["name"] == "Name the login user in the desktop's units")
+        self.assertIn("[Service]\nUser={{ gs.login.user }}\n", drop_in["ansible.builtin.copy"]["content"])
+        self.assertEqual(drop_in["loop"], "{{ gs_desktop_units }}")
+        # The Kali desktop installs the same units
+        self.assertIn("cp -a /tmp/files/etc/systemd/system/. /etc/systemd/system/", (ROOT / "packer" / "kali-desktop-lxc" / "scripts" / "provision.sh").read_text())
+
     def test_prepare_makes_the_login_user_before_the_desktop(self):
         prepare = (ROOT / "ansible" / "roles" / "grayspace-host" / "tasks" / "prepare.yml").read_text()
         self.assertLess(prepare.index("include_tasks: login.yml"), prepare.index("include_tasks: desktop.yml"))

@@ -211,8 +211,8 @@ class Host(SpecModel):
         "Variables a role marks per_host: false (in /roles) are the enclave's alone",
     )
     login: Optional[Login] = Field(
-        None, description="An account for the host's users (since 1.46; every copy, with count): the web console opens as it. "
-        "Linux hosts; not Windows or OCI images")
+        None, description="An account for the host's users (since 1.46; every copy, with count): the web console opens as it, "
+        "and on a desktop image the desktop is its session. Linux hosts; not Windows or OCI images")
 
     @model_validator(mode="after")
     def _placement(self):

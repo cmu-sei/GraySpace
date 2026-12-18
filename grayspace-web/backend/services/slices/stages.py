@@ -671,6 +671,10 @@ def _tail(detail: str) -> str:
     return " ".join((detail or "").split())[-200:]
 
 
+# Run as a desktop host's login user: the display and the session are that account's processes
+DESKTOP_SESSION = 'pgrep -u "$(id -u)" -x Xvfb >/dev/null && pgrep -u "$(id -u)" -x fluxbox >/dev/null'
+
+
 async def desktop_probe(ip: str, header: Optional[str]) -> Optional[int]:
     return await desktop.probe(ip, header)
 
@@ -785,7 +789,9 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         if not ok:
             problems.append(f"{h.hostname} ({h.public_ip}) doesn't answer from {router}")
 
-    # Each login user (the spec's login) logs in with the core's key, as the web console will
+    # Each login user (the spec's login) logs in with the core's key, as the web console will; on a
+    # desktop host the session is its own too (grayspace-host's desktop.yml)
+    desktops = set(desktop.desktop_hosts(alloc, catalog.images()))
     for h in alloc.hosts:
         if not (h.login and h.managed):
             continue
@@ -799,6 +805,14 @@ async def stage_check(ctx: JobContext, record: InstanceRecord):
         ctx.log(f"{h.hostname} login as {h.login}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
         if not ok:
             problems.append(f"{h.login} can't log in to {h.hostname}")
+        elif h.hostname in desktops:
+            async def session(ip=ips[h.hostname], user=render.console_user(h)):
+                code, out = await ssh(ip, DESKTOP_SESSION, username=user)
+                return code == 0, out
+            ok, detail = await _retrying(session)
+            ctx.log(f"{h.hostname} desktop session as {h.login}: {'ok' if ok else 'FAILED ' + _tail(detail)}")
+            if not ok:
+                problems.append(f"{h.hostname}'s desktop isn't running as {h.login}")
 
     for hostname in desktop.desktop_hosts(alloc, catalog.images()):
         if hostname not in ips:

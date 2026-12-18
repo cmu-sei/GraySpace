@@ -1,9 +1,9 @@
 /**
  * A host's login user (the spec's login, contract 1.46), under its row in the hosts table: an
- * account for the people who use the host, which the web console opens as. Its name, an optional
- * password and sudo are set here; its SSH keys in YAML. Without a password the account takes the
- * deployment's router password, so nothing secret is in the enclave; one typed here is stored in
- * the enclave as written.
+ * account for the people who use the host, which the web console opens as and a desktop host's
+ * session runs as. Its name, an optional password and sudo are set here; its SSH keys in YAML.
+ * Without a password the account takes the deployment's router password, so nothing secret is in
+ * the enclave; one typed here is stored in the enclave as written.
  */
 import React, { useState } from 'react';
 import { Capabilities, Host, Login } from '../../types/build';
@@ -68,7 +68,7 @@ export const HostLogin: React.FC<{ host: Host; disabled: boolean; onChange: (h: 
         <div className="gs-finding bad" style={{ marginTop: 4 }}>A name of lowercase letters, digits, - and _, starting with a letter (at most 32 characters)</div>
       )}
       <div className="gs-muted" style={{ fontSize: 11, marginTop: 4 }}>
-        An account for the host's users{copies}, which the web console opens as; root stays GraySpace's. Without a password it takes
+        An account for the host's users{copies}, which the web console opens as and a desktop runs as; root stays GraySpace's. Without a password it takes
         the deployment's router password. A password typed here is stored in the enclave as written, for everyone who can read it.
         SSH keys are added in YAML (login.ssh_keys).
       </div>

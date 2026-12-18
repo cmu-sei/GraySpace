@@ -291,7 +291,7 @@
             }
           ],
           "default": null,
-          "description": "An account for the host's users (since 1.46; every copy, with count): the web console opens as it. Linux hosts; not Windows or OCI images"
+          "description": "An account for the host's users (since 1.46; every copy, with count): the web console opens as it, and on a desktop image the desktop is its session. Linux hosts; not Windows or OCI images"
         }
       },
       "required": [

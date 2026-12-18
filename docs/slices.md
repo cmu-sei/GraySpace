@@ -180,7 +180,14 @@ login:
   and the usual system accounts (`daemon`, `www-data`, `sshd`, `postfix`, …) are refused when the
   spec is read (`INVALID_SPEC`); configure fails on any other account the guest already has below
   UID 1000. A mailbox of the host's `mail` role can't be the login user (`DUPLICATE_NAME`).
-- The check stage logs in as the account with the core's key and fails if it can't.
+- **Desktops.** On a host whose image has the `desktop` feature (`grayspace-desktop`,
+  `grayspace-kali-desktop`) the desktop is the login user's: configure names it in a drop-in for
+  each of the image's units (the display, the session, VNC and websockify, which otherwise run as
+  `user`) and restarts them, and its home has the desktop's settings and icons from the image's
+  `/etc/skel`, as `user`'s has. `user` stays on the host, unused, with no password. The desktop's
+  credential and proxy don't change.
+- The check stage logs in as the account with the core's key and fails if it can't, or if a
+  desktop's display and session aren't running as it.
 - A spec is pinned by its instance, so an account changes with a new instance. A configure that
   runs again applies the password, keys and sudo as the spec has them; it never removes an account.
 
@@ -250,7 +257,8 @@ desktop to its own credential, which only the proxy sends: an HMAC of the instan
 under the deployment's key (`desktop.key` in its data directory, made on first use; replacing it
 changes every password at the next configure). The browser never sees it, and the check stage
 fails if a desktop answers without it. Desktops made before this keep answering anyone until
-their instance is created again.
+their instance is created again. The session is `user`'s, or the host's login user's when the spec
+gives it one (Login users).
 
 `grayspace-ubuntu-lxc` (`packer/ubuntu-lxc/`) is the container for Ubuntu hosts: Proxmox's Ubuntu
 24.04 template with the packages of the roles that run in a container (`dns`, `file`, `mail`, `web`,

@@ -237,7 +237,7 @@ Since 1.46 a host of an enclave may have a `login`: an account for its users (`u
 `ssh_keys`, `sudo` off unless true), made when the host is configured, on Linux hosts (on a Windows or OCI host it is
 the error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every
 other guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console
-opens as the login user.
+opens as the login user, and a desktop host's session is its own.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
