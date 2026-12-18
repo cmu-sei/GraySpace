@@ -36,7 +36,7 @@ All DNS servers run BIND on Alpine Linux. The delegation chain works like the re
 
 ### Creating Domains
 
-Domains can be created through the GraySpace web application (DNS tab → Create Domain). This:
+Domains can be created through the GraySpace web application (Core Services → DNS → Create Domain). This:
 
 1. Selects a hosting provider (random if not specified)
 2. Adds NS delegation records to the appropriate TLD server
@@ -76,7 +76,7 @@ Certificates can be requested through two interfaces:
 - Enter a domain name and click "Issue Certificate"
 - Download the `.crt` and `.key` files
 
-**GraySpace management web app** (CAs tab):
+**GraySpace management web app** (Core Services → Certificate Authorities):
 
 - Click a CA card to open the detail modal
 - Enter a domain name in the "Issue Certificate" form

@@ -56,6 +56,8 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
   const hosts = spec.hosts || [];
   const segments = sites.flatMap((s) => s.segments.map((g) => g.name));
   const isps = caps?.isps || [];
+  // The core offers only places with a customer network; a spec's own stays, marked, until changed
+  const gone = caps ? ' (no customer network)' : '';
   const images = caps?.images || [];
   const setSite = (i: number, site: Site) => onChange({ ...spec, sites: sites.map((s, j) => (j === i ? site : s)) });
   const setHost = (i: number, host: Host) => onChange({ ...spec, hosts: hosts.map((h, j) => (j === i ? host : h)) });
@@ -85,14 +87,16 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
                       <select aria-label="ISP" disabled={disabled} value={attach.isp || ''} onChange={(e) => setSite(i, { ...site, attach: { isp: e.target.value, location: undefined } })}>
                         <option value="">Any</option>
                         {isps.map((p) => <option key={p.name}>{p.name}</option>)}
-                        {attach.isp && !isps.some((p) => p.name === attach.isp) && <option>{attach.isp}</option>}
+                        {attach.isp && !isps.some((p) => p.name === attach.isp) && <option value={attach.isp}>{attach.isp}{gone}</option>}
                       </select>
                     </td>
                     <td>
                       <select aria-label="Location" disabled={disabled} value={attach.location || ''} onChange={(e) => setSite(i, { ...site, attach: { ...attach, location: e.target.value || undefined } })}>
                         <option value="">Any</option>
                         {locations.map((l) => <option key={l}>{l}</option>)}
-                        {attach.location && !locations.includes(attach.location) && <option>{attach.location}</option>}
+                        {attach.location && !locations.includes(attach.location) && (
+                          <option value={attach.location}>{attach.location}{(attach.isp ? locations : isps.flatMap((p) => p.locations)).includes(attach.location) ? '' : gone}</option>
+                        )}
                       </select>
                     </td>
                   </>

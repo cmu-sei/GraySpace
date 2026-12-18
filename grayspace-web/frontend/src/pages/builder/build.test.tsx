@@ -250,6 +250,33 @@ describe('the enclave editor', () => {
     expect((screen.getByLabelText('Location') as HTMLSelectElement).value).toBe('');
     expect(Array.from((screen.getByLabelText('Location') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['', 'New York']);
   });
+
+  it('keeps a place the core no longer offers, marked, until it is changed', () => {
+    const options = (label: string) => Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((o) => [o.value, o.text]);
+    const at = (attach: { isp?: string; location?: string }): EnclaveSpec => ({ ...BANK, sites: [{ ...BANK.sites![0], attach }] });
+    const { unmount } = render(<EnclaveEditor spec={at({ isp: 'Lumen', location: 'Portland' })} caps={CAPS as never} readOnly={false} onChange={() => undefined} />);
+    expect(screen.getByLabelText('Location')).toHaveValue('Portland');
+    expect(options('Location')).toEqual([['', 'Any'], ['Chicago', 'Chicago'], ['New York', 'New York'], ['Portland', 'Portland (no customer network)']]);
+    expect(options('ISP').map(([, text]) => text)).toEqual(['Any', 'Lumen', 'Comcast']);
+    unmount();
+
+    const changes: EnclaveSpec[] = [];
+    const gone = render(<EnclaveEditor spec={at({ isp: 'Telia', location: 'Chicago' })} caps={CAPS as never} readOnly={false} onChange={(s) => changes.push(s)} />);
+    expect(screen.getByLabelText('ISP')).toHaveValue('Telia');
+    expect(options('ISP')).toContainEqual(['Telia', 'Telia (no customer network)']);
+    expect(options('Location')).toEqual([['', 'Any'], ['Chicago', 'Chicago (no customer network)']]);
+    fireEvent.change(screen.getByLabelText('ISP'), { target: { value: 'Comcast' } });
+    expect(changes[0].sites![0].attach).toEqual({ isp: 'Comcast', location: undefined });
+    gone.unmount();
+
+    // Any ISP: a location some ISP offers is fine; nothing is known before the capabilities load
+    const any = render(<EnclaveEditor spec={at({ location: 'Chicago' })} caps={CAPS as never} readOnly={false} onChange={() => undefined} />);
+    expect(options('Location')).toEqual([['', 'Any'], ['Chicago', 'Chicago']]);
+    any.unmount();
+    render(<EnclaveEditor spec={at({ isp: 'Lumen', location: 'Chicago' })} caps={null} readOnly={false} onChange={() => undefined} />);
+    expect(options('ISP')).toEqual([['', 'Any'], ['Lumen', 'Lumen']]);
+    expect(options('Location')).toEqual([['', 'Any'], ['Chicago', 'Chicago']]);
+  });
 });
 
 const serve = (extra: (url: string, init?: RequestInit) => { status?: number; body?: unknown } | undefined = () => undefined) =>

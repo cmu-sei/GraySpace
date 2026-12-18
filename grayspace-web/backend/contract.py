@@ -196,6 +196,9 @@ Since 1.38 a core deploy that fails once it has made guests leaves the core depl
 `not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer
 resumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and
 `resumable_rollout` is null, as after a change to the draft.
+Since 1.39 `GET /api/v1/capabilities` offers an enclave only where it can attach: an ISP's `locations` are those where
+one of its routers has a customer network, and an ISP without any is left out. Attaching elsewhere was already the
+error `NO_CUSTOMER_NET`.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -228,7 +231,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.38.0",
+        version="1.39.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

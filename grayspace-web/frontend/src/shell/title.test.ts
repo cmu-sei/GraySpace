@@ -12,6 +12,7 @@ describe('pageTitle', () => {
     expect(pageTitle('/admin/catalog', find)).toBe('Images & roles · Admin · GraySpace');
     expect(pageTitle('/d/dev/map', find)).toBe('Map · Exercise · GraySpace');
     expect(pageTitle('/d/dev/jobs/abc', find)).toBe('Jobs · Exercise · GraySpace');
+    expect(pageTitle('/d/dev/certificates', find)).toBe('Certificate Authorities · Exercise · GraySpace');
   });
 
   it('calls Build Configuration once the deployment is live, and falls back to the ID', () => {

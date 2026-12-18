@@ -1,6 +1,7 @@
 /**
  * The header: the app switcher, the logo (home), the deployment switcher and the deployment's tabs, and the user
- * menu. Before a deployment is live only Build shows; the operate tabs appear once it is.
+ * menu. Before a deployment is live only Build shows; the operate tabs appear once it is, the core's services
+ * as one menu.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useMatch, useNavigate } from 'react-router-dom';
@@ -8,7 +9,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { Deployment } from '../types/control';
 import { deploymentState, isLive, STATE_LABELS } from './deployments';
 import { useDeployments } from './DeploymentsProvider';
-import { landing, OPERATE_SECTIONS } from './sections';
+import { CORE_SERVICES, landing, OPERATE_TABS } from './sections';
 import { ADMIN_TABS } from '../pages/admin/tabs';
 import { briefLabel, kindLabel } from '../pages/jobs/format';
 import { AppSwitcher } from './AppSwitcher';
@@ -67,6 +68,40 @@ const Switcher: React.FC<{ current: Deployment }> = ({ current }) => {
   );
 };
 
+/** Several sections as one tab: a menu of links, active on any of their pages. */
+const SectionMenu: React.FC<{ deployment: string; group: { label: string; sections: readonly { key: string; label: string }[] } }> = ({ deployment, group }) => {
+  const section = useMatch('/d/:dep/:section/*')?.params.section;
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(open, () => setOpen(false));
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <div ref={ref} className="gs-tab-menu">
+      <button ref={button} className={group.sections.some((s) => s.key === section) ? 'active' : undefined}
+        onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}>
+        {group.label}<span className="gs-muted" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="gs-menu" role="menu" style={{ minWidth: 200 }}>
+          {group.sections.map((s) => (
+            <Link key={s.key} role="menuitem" to={`/d/${deployment}/${s.key}`} aria-current={s.key === section ? 'page' : undefined}
+              onClick={() => setOpen(false)}>{s.label}</Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const UserMenu: React.FC = () => {
   const { me, signOut } = useAuth();
   const navigate = useNavigate();
@@ -115,7 +150,8 @@ export const Header: React.FC = () => {
       {current && <Switcher current={current} />}
       {current && (
         <nav className="gs-tabs">
-          {live && OPERATE_SECTIONS.map((s) => <NavLink key={s.key} to={`/d/${current.id}/${s.key}`}>{s.label}</NavLink>)}
+          {live && OPERATE_TABS.map((s) => <NavLink key={s.key} to={`/d/${current.id}/${s.key}`}>{s.label}</NavLink>)}
+          {live && <SectionMenu deployment={current.id} group={CORE_SERVICES} />}
           {live && <span className="gs-sep" />}
           <NavLink to={`/d/${current.id}/build`}>{live ? 'Configuration' : 'Build'}</NavLink>
           <NavLink to={`/d/${current.id}/jobs`}>
