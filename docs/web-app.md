@@ -84,14 +84,24 @@ uplink's address and the core router it attaches to, its address on each segment
 address and a **Console**), then its hosts as cards (address, image, management address, DNS names
 and roles) and their **Desktop**, **Console**, **Stop** and **Start**; internet hosts come last.
 **Map** jumps to a site.
+**List** / **Network** switches the hosts between those cards and a diagram of the instance's
+network: the core routers it attaches to on the left, then each site's edge router, its segments
+and their hosts (a segment's hosts wrap into rows), and the internet hosts at their core routers.
+Each kind has its own shape (the legend under the diagram names them), uplinks and gateways carry
+their addresses, and a guest's status is a mark: filled when running, a ring otherwise. Selecting a
+node (a click, or Tab and Enter) shows the host's card with the same actions, or the edge router's
+row, under the diagram; selecting it again clears it. A wide diagram shrinks to fit and then
+scrolls sideways rather than becoming unreadable.
 **⚙ Manage** has the rest: **Reset actions**, DNS records, certificates, the jobs (stage
 and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An instance with no hosts
 yet (being built, or failed) opens on Manage.
-An instance has its own address, `/d/<deployment>/enclaves/<instance>`, and `?view=manage` opens
-its Manage panel; an address that names no instance says so beside the list.
+An instance has its own address, `/d/<deployment>/enclaves/<instance>`; `?view=network` opens it
+on its network and `?view=manage` on its Manage panel. An address that names no instance says so
+beside the list.
 Before an enclave is built, the builder's **Review** step lists what its instance will be made of
 (each site's edge router, the hosts with their roles and planned addresses, DNS domains and
-records, certificates), under its row in the plan; see
+records, certificates), under its row in the plan, and **Show the network** draws the same diagram
+from the planned addresses; see
 [Building a deployment](deployments.md#building-a-deployment-the-draft-and-the-rollout).
 Creating and destroying instances runs jobs where the API runs (the GraySpace container); see
 [Slices](slices.md#jobs).

@@ -1,6 +1,6 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { apiService } from '../../services/api';
 import { deployment, fakeServer } from '../../testing';
@@ -25,6 +25,7 @@ const view: InstanceView = {
 };
 
 const onOpenConsole = jest.fn();
+const Search: React.FC = () => <div data-testid="search">{useLocation().search}</div>;
 
 beforeEach(() => apiService.setDeployment('ex1'));
 afterEach(() => apiService.setDeployment(null));
@@ -36,6 +37,9 @@ const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves
     if (url.includes('/api/v1/instances/')) return { status: 404, body: { detail: 'No such instance' } };
     if (url.includes('/api/v1/instances')) return { body: [{ id: 'rc', slice: ref, enclave: ref, state: 'ready', created: view.created, updated: view.updated, error: null, hosts: 4, sites: 1, last_job: null }] };
     if (url.includes('/api/v1/jobs')) return { body: [] };
+    if (url.endsWith('/api/v1/map?instance=rc')) return {
+      body: { type: 'FeatureCollection', features: [{ type: 'Feature', id: 'rc/web', geometry: { type: 'Point', coordinates: [-77, 39] }, properties: { id: 'rc/web', kind: 'internet-host', instance: 'rc', name: 'web', hostname: 'rc-web', router: 'are-ash', ip: '203.0.113.5' } }] },
+    };
     if (url.endsWith('/api/v1/images')) return {
       body: [
         { name: 'grayspace-desktop', type: 'lxc', os_family: 'ubuntu', source: 'x', cores: 2, memory: 2048, disk: 16, features: ['desktop'], description: '', origin: 'shipped' },
@@ -48,6 +52,7 @@ const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves
   onOpenConsole.mockClear();
   render(
     <MemoryRouter future={ROUTER_FUTURE} initialEntries={[at]}>
+      <Search />
       <EnclavesPage deployment={deployment('ex1', { my_access: access })} selectedId={selected} onSelect={() => undefined}
         onShowOnMap={() => undefined} onOpenConsole={onOpenConsole} onOpenDesktop={onOpenDesktop} />
     </MemoryRouter>,
@@ -146,5 +151,91 @@ describe('an instance', () => {
     expect(screen.getByText(/^No enclave/)).toHaveTextContent('No enclave gone.');
     expect(screen.getByRole('cell', { name: 'rc' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '⚙ Manage' })).toBeNull();
+  });
+});
+
+describe("an instance's network", () => {
+  const diagram = () => screen.findByRole('group', { name: 'Network of rc' });
+  const search = () => screen.getByTestId('search').textContent;
+
+  it('opens with ?view=network: the diagram of its routers, edge, segment and hosts instead of the cards', async () => {
+    renderPage(undefined, '/d/ex1/enclaves/rc?view=network');
+    const drawn = await diagram();
+    expect(within(drawn).getAllByRole('button').map((b) => b.getAttribute('aria-label')?.split(',')[0])).toEqual(expect.arrayContaining([
+      'Core router rog-tor', 'Edge router rc-home-edge', 'Segment home-lan', 'Host rc-ws-01', 'Host rc-ws-02', 'Host rc-srv', 'Internet host rc-web']));
+    expect(screen.getByRole('button', { name: 'Network' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Hosts' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('heading', { name: /^home/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Desktop' })).toBeNull();
+    // Where the internet host is comes from the map layer
+    expect(await within(drawn).findByRole('button', { name: 'Core router are-ash' })).toBeInTheDocument();
+  });
+
+  it("shows the selected host's card with its actions, and takes it away when the node is chosen again", async () => {
+    const onOpenDesktop = renderPage(undefined, '/d/ex1/enclaves/rc?view=network');
+    const drawn = await diagram();
+    fireEvent.click(within(drawn).getByRole('button', { name: /^Host rc-ws-01/ }));
+    const card = screen.getByRole('region', { name: 'Selected: rc-ws-01' });
+    expect(within(drawn).getByRole('button', { name: /^Host rc-ws-01/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(card).getByText('10.0.5.20')).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Desktop' }));
+    expect(onOpenDesktop).toHaveBeenCalledWith('rc-ws-01');
+    fireEvent.click(within(card).getByRole('button', { name: 'Console' }));
+    expect(onOpenConsole).toHaveBeenCalledWith('rc-ws-01');
+    expect(within(card).getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    // Another node replaces it; the same one again clears it
+    fireEvent.keyDown(within(drawn).getByRole('button', { name: /^Host rc-ws-02/ }), { key: 'Enter' });
+    expect(within(screen.getByRole('region', { name: 'Selected: rc-ws-02' })).getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    fireEvent.click(within(drawn).getByRole('button', { name: /^Host rc-ws-02/ }));
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(screen.getByText(/^Select a host/)).toBeInTheDocument();
+  });
+
+  it("shows the edge router's row for the edge, and what a segment or a core router is", async () => {
+    renderPage(undefined, '/d/ex1/enclaves/rc?view=network');
+    const drawn = await diagram();
+    fireEvent.click(within(drawn).getByRole('button', { name: /^Edge router rc-home-edge/ }));
+    const row = screen.getByRole('region', { name: 'Selected: rc-home-edge' }).querySelector('.gs-edge') as HTMLElement;
+    expect(within(row).getByText('Uplink').nextElementSibling).toHaveTextContent('64.231.0.2 → rog-tor (Rogers, Toronto)');
+    fireEvent.click(within(row).getByRole('button', { name: 'Console' }));
+    expect(onOpenConsole).toHaveBeenCalledWith('rc-home-edge');
+    fireEvent.click(within(drawn).getByRole('button', { name: /^Segment home-lan/ }));
+    expect(screen.getByRole('region', { name: 'Selected: home-lan' })).toHaveTextContent('Segment home-lan, of site home, 192.168.0.0/24, gateway 192.168.0.1');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the selection' }));
+    expect(screen.queryByRole('region')).toBeNull();
+  });
+
+  it('offers readers the diagram, without actions', async () => {
+    renderPage(['read'], '/d/ex1/enclaves/rc?view=network');
+    fireEvent.click(within(await diagram()).getByRole('button', { name: /^Host rc-ws-01/ }));
+    const card = screen.getByRole('region', { name: 'Selected: rc-ws-01' });
+    expect(within(card).getByText('rc-ws-01')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Desktop' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
+  it('keeps List or Network in the URL, and Hosts goes back to the one last shown', async () => {
+    renderPage();
+    await screen.findByText('rc-ws-01');
+    expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Network' }));
+    await diagram();
+    expect(search()).toBe('?view=network');
+    fireEvent.click(screen.getByRole('button', { name: '⚙ Manage' }));
+    expect(await screen.findByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
+    expect(search()).toBe('?view=manage');
+    expect(screen.queryByRole('button', { name: 'Network' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Hosts' }));
+    await diagram();
+    expect(search()).toBe('?view=network');
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect(await screen.findByRole('heading', { name: /^home/ })).toBeInTheDocument();
+    expect(search()).toBe('?view=hosts');
+    expect(screen.queryByRole('group', { name: 'Network of rc' })).toBeNull();
+  });
+
+  it('says so while there is nothing to draw', async () => {
+    renderPage(undefined, '/d/ex1/enclaves/rc?view=network', { ...view, state: 'provisioning', sites: [], hosts: [] });
+    expect(await screen.findByText('Its network appears here once the instance is built.')).toBeInTheDocument();
   });
 });

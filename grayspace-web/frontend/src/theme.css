@@ -390,3 +390,10 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-topo-node:focus-visible .gs-topo-focus { visibility: visible; }
 .gs-topo-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--gs-muted); }
 .gs-topo-legend span { display: inline-flex; align-items: center; gap: 5px; }
+/* The selected node's card or row, under the diagram on the Enclaves page. */
+.gs-topo-hint { margin-top: 8px; }
+/* Sticks to the bottom of the page under a diagram taller than it: over the page's own padding, which sticky leaves out */
+.gs-topo-detail { position: sticky; bottom: calc(var(--gs-pad) * -1.6); display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 10px 0 8px; border-top: 1px solid var(--gs-line); background: var(--gs-panel); }
+.gs-topo-detail > :first-child { flex: 0 1 460px; min-width: 0; margin-bottom: 0; }
+.gs-contents-network { display: block; margin: 0 0 6px; }
+.gs-contents .gs-topo { margin-bottom: 10px; }
