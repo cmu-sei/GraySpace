@@ -61,7 +61,7 @@ describe('the admin area', () => {
   it('is in the user menu for admins only', async () => {
     app('/', me('admin'));
     fireEvent.click(await screen.findByTitle('admin'));
-    for (const name of ['Platform', 'Users & roles', 'API keys', 'Images & roles', 'Audit log']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    for (const name of ['Platform', 'Users & roles', 'API keys', 'Images & roles', 'Enclave library', 'Audit log']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
   });
 
   it("isn't for builders", async () => {
@@ -108,6 +108,50 @@ describe('the admin area', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('link', { name: 'Audit log' }));
     expect(await screen.findByText('POST /deployments/ex1/api/v1/deploy')).toBeInTheDocument();
+  });
+});
+
+describe('the enclave library', () => {
+  const version = (number: number, by: string, note = '') => ({ number, version: `sha256:${number}`, published_by: by, published: '2026-12-01T10:00:00+00:00', note,
+    core: 'grayspace/2026.11', scope: 'full', deployment: 'ex1', description: 'A hospital', sites: 2, hosts: 12 });
+  const serveLibrary = () => {
+    let published = [{ slug: 'city-hospital', publisher: 'blake', mine: true, latest: 2, versions: [version(2, 'cara', 'With the lab network'), version(1, 'blake')] }];
+    return (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/v1/library/enclaves')) return { body: published };
+      if (init?.method !== 'DELETE' || !url.includes('/api/v1/library/enclaves/city-hospital')) return undefined;
+      published = url.endsWith('/versions/2') ? [{ ...published[0], latest: 1, versions: [version(1, 'blake')] }] : [];
+      return { status: 204 };
+    };
+  };
+
+  it('lists who published what, when and from where, and unpublishes a version or an enclave', async () => {
+    const calls = app('/admin/library', me('admin'), undefined, serveLibrary());
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const row = (await screen.findByText('With the lab network')).closest('tr')!;
+    expect(row).toHaveTextContent(/v2 2 sites · 12 hosts.*cara.*ex1.*grayspace\/2026.11.*With the lab network/);
+    expect(screen.getByText('city-hospital').closest('tr')!).toHaveTextContent('2 published');
+    expect(screen.getByText(/Unpublishing leaves the copies deployments have made/)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital version 2' })); });
+    expect(confirm).toHaveBeenCalledWith('Unpublish version 2 of city-hospital? Deployments that copied it keep their copies.');
+    expect(calls.some((c) => c.init?.method === 'DELETE' && c.url.endsWith('/api/v1/library/enclaves/city-hospital/versions/2'))).toBe(true);
+    await waitFor(() => expect(screen.queryByText('With the lab network')).not.toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital' })); });
+    expect(calls.some((c) => c.init?.method === 'DELETE' && c.url.endsWith('/api/v1/library/enclaves/city-hospital'))).toBe(true);
+    expect(await screen.findByText(/Nothing is published yet/)).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('unpublishes nothing without a yes, and says when the server refuses', async () => {
+    const library = serveLibrary();
+    const calls = app('/admin/library', me('admin'), undefined, (url, init) => (init?.method === 'DELETE' ? { status: 403, body: { detail: 'Only its publisher and admins unpublish it' } } : library(url, init)));
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Unpublish city-hospital' }));
+    expect(calls.some((c) => c.init?.method === 'DELETE')).toBe(false);
+    confirm.mockReturnValue(true);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital' })); });
+    expect(await screen.findByText('Only its publisher and admins unpublish it')).toBeInTheDocument();
+    expect(screen.getByText('city-hospital')).toBeInTheDocument();
+    confirm.mockRestore();
   });
 });
 

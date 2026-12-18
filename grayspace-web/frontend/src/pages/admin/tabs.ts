@@ -4,5 +4,6 @@ export const ADMIN_TABS = [
   { key: 'users', label: 'Users & roles', permission: 'users:manage' },
   { key: 'keys', label: 'API keys', permission: 'keys:manage' },
   { key: 'catalog', label: 'Images & roles', permission: 'catalog:write' },
+  { key: 'library', label: 'Enclave library', permission: 'library:manage' },
   { key: 'audit', label: 'Audit log', permission: 'audit:read' },
 ] as const;
