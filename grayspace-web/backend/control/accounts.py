@@ -45,6 +45,7 @@ from control.models import (
     Providers,
     SessionInfo,
     UpdateUser,
+    Usage,
     User,
 )
 from control.settings import settings
@@ -425,7 +426,7 @@ async def _worker_summary(deployment_id: str) -> Optional[Dict]:
 @admin_router.get("/nodes", response_model=List[Node], dependencies=[Depends(auth.require("nodes:read"))])
 async def get_nodes():
     """The Proxmox nodes: every node of every connection (Admin > Platform), and where adopted trees
-    run; their capacity, which deployments, and whether a job holds the cluster's lock."""
+    run; their capacity, which deployments and what each allocates there, and who holds the cluster's lock."""
     from control import platform, probes
 
     groups: Dict[tuple, List[str]] = {}
@@ -453,11 +454,19 @@ async def get_nodes():
 
     async def capacity(key, members):
         reported = next((found[i]["capacity"] for i in members if found[i] and found[i].get("capacity")), None)
-        if reported is None and key[0] is not None:
-            conn = platform.proxmox(key[0])
-            node = platform.node(conn, key[1]) if conn else None
-            reported = await probes.capacity(conn, node) if node else None
+        conn = platform.proxmox(key[0]) if key[0] is not None else None
+        node = platform.node(conn, key[1]) if conn else None
+        if reported is None and node:
+            reported = await probes.capacity(conn, node)
+        elif reported and node and node.get("filestore") and not settings.simulate:
+            # A worker reports the storage its guests' disks are on; the images' is the connection's to ask
+            reported = {**reported, **await probes.filestore(conn, node)}
         return Capacity(**{k: v for k, v in reported.items() if k in Capacity.model_fields}) if reported else None
+
+    def usage(deployment_id):
+        """What the deployment's worker says it allocates; None when it didn't answer (or is too old to say)."""
+        reported = (found[deployment_id] or {}).get("usage")
+        return Usage(**reported) if reported else None
 
     keys = list(groups)
     capacities = await asyncio.gather(*(capacity(k, groups[k]) for k in keys))
@@ -470,5 +479,6 @@ async def get_nodes():
         # Not guessed from the deployments' running jobs: one of those may be waiting for the lock
         holder = _lock_holder(host) if locked else None
         nodes.append(Node(connection=connection, connection_name=names.get(connection), host=host, node=node, deployments=members,
-                          locked=locked, lock_holder=(holder or {}).get("deployment"), lock=holder, capacity=cap))
+                          locked=locked, lock_holder=(holder or {}).get("deployment"), lock=holder, capacity=cap,
+                          usage={i: usage(i) for i in members}))
     return nodes

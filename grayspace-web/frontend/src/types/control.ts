@@ -91,6 +91,16 @@ export interface DeploymentSummary {
   last_core_job?: JobBrief | null;
   updated?: string | null;
   draft?: { saved: boolean; changes: boolean | null } | null;
+  /** What it allocates now (1.48); null from a backend that doesn't say */
+  usage?: Usage | null;
+}
+
+/** What a deployment's guests were given on its node: allocations, not what they use (contract 1.48). */
+export interface Usage {
+  guests: number;
+  cores: number;
+  memory_mib: number;
+  disk_gib: number;
 }
 
 export interface Member {
@@ -370,7 +380,11 @@ export interface NodeInfo {
   capacity: {
     cpus: number | null; cpu_usage: number | null; memory_total: number | null; memory_free: number | null;
     storage?: string | null; storage_total?: number | null; storage_free?: number | null;
+    /** The file storage, for images and templates (1.48) */
+    filestore?: string | null; filestore_total?: number | null; filestore_free?: number | null;
   } | null;
+  /** What each of its deployments allocates there (1.48); null for one whose backend didn't answer: unknown, not nothing */
+  usage?: Record<string, Usage | null>;
   locked: boolean;
   /** The deployment that holds the lock, by the holder's own record (1.48; a guess before) */
   lock_holder: string | null;

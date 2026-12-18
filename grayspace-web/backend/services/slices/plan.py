@@ -21,6 +21,7 @@ from models.instances import (
     Wan,
 )
 from models.slices import Attach, Finding, SliceSpec
+from services import usage
 from services.slices.base import BaseContext, BaseRouter, haversine_km
 from services.slices.catalog import EDGE_IMAGE
 
@@ -747,13 +748,8 @@ def resolve(spec: SliceSpec, ctx: BaseContext, images: Dict[str, Image], roles: 
 
 
 def required_capacity(allocation: Allocation) -> dict:
-    hosts = [{"cores": h.cores, "memory": h.memory, "disk": h.disk} for h in allocation.hosts] + [EDGE_SIZE for _ in allocation.sites]
-    return {
-        "guests": len(hosts),
-        "cores": sum(h["cores"] for h in hosts),
-        "memory_mib": sum(h["memory"] for h in hosts),
-        "disk_gib": sum(h["disk"] for h in hosts),
-    }
+    """What an instance allocates: its hosts and an edge router for each site (services/usage.py)."""
+    return usage.total([{"cores": h.cores, "memory": h.memory, "disk": h.disk} for h in allocation.hosts] + [EDGE_SIZE for _ in allocation.sites])
 
 
 def capacity_findings(allocation: Allocation, capacity) -> List[Finding]:

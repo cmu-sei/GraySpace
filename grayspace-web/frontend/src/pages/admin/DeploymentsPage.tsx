@@ -1,6 +1,6 @@
 /**
  * Admin > Deployments: every deployment this GraySpace runs (GET /api/v1/deployments gives an admin all of them),
- * who holds each cluster's lock (GET /api/v1/nodes), and what only admins do to a deployment: hand it to another
+ * what each allocates, who holds each cluster's lock (GET /api/v1/nodes), and what only admins do to a deployment: hand it to another
  * owner, destroy what it has deployed, remove it (by force when its backend doesn't answer) and force-cancel its
  * job. Each asks first, and is in the audit log.
  */
@@ -11,7 +11,7 @@ import { busy, changesPending, deploymentState, isUnreachable, mayHaveDeployed, 
 import { useDeployments } from '../../shell/DeploymentsProvider';
 import { Deployment, DirectoryEntry, NodeInfo } from '../../types/control';
 import { ago, briefLabel } from '../jobs/format';
-import { LockState } from './NodeCapacity';
+import { LockState, usageText } from './NodeCapacity';
 
 type SortKey = 'deployment' | 'owner' | 'where' | 'state' | 'updated';
 type Asking = { kind: 'owner' | 'destroy' | 'remove' | 'cancel'; d: Deployment };
@@ -179,7 +179,7 @@ export const DeploymentsPage: React.FC = () => {
         <table className="gs-table">
           <thead>
             <tr>{head('deployment', 'Deployment')}{head('owner', 'Owner')}<th>Members</th>{head('where', 'Connection · node')}{head('state', 'State')}
-              <th>Enclaves</th><th>Job</th>{head('updated', 'Updated')}<th /></tr>
+              <th>Enclaves</th><th title="What its guests were given on its node, whether they use it or not">Allocated</th><th>Job</th>{head('updated', 'Updated')}<th /></tr>
           </thead>
           <tbody>
             {listed.map((d) => {
@@ -202,6 +202,7 @@ export const DeploymentsPage: React.FC = () => {
                     {d.summary ? <>{d.summary.instances_live} live{d.summary.instances_failed ? <> · <span className="gs-pill bad">{d.summary.instances_failed} failed</span></> : null}</>
                       : <span className="gs-muted">unknown</span>}
                   </td>
+                  <td className={d.summary?.usage ? undefined : 'gs-muted'} style={{ fontSize: 11 }}>{usageText(d.summary?.usage)}</td>
                   <td>
                     {job ? (
                       <>

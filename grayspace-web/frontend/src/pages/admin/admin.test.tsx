@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../auth/AuthProvider';
 import { setToken } from '../../services/auth';
@@ -186,6 +186,13 @@ describe('every deployment', () => {
     expect(screen.getByText('No deployments match.')).toBeInTheDocument();
   });
 
+  it('says what each allocates, and unknown for one whose backend is down', async () => {
+    app('/admin/deployments', me('admin'), [LAB, { ...EX1, summary: { ...EX1.summary!, usage: { guests: 159, cores: 183, memory_mib: 51968, disk_gib: 1276 } } }]);
+    await screen.findByRole('link', { name: 'Exercise' });
+    expect(row('ex1')).toHaveTextContent('159 guests · 183 cores · 50.8 GiB memory · 1.2 TiB disk');
+    expect(row('lab').querySelectorAll('td')[6]).toHaveTextContent('unknown');
+  });
+
   it("says who holds a cluster's lock", async () => {
     app('/admin/deployments', me('admin'), [EX1]);
     expect(await screen.findByRole('link', { name: 'job j9' })).toHaveAttribute('href', '/d/ex1/jobs/j9');
@@ -267,6 +274,32 @@ describe('every deployment', () => {
 });
 
 describe('the platform', () => {
+  it("shows a connection's resources: what its nodes use, and what each deployment allocates there", async () => {
+    const GIB = 2 ** 30;
+    const nodes = [{ connection: 'site', connection_name: 'Site', host: 'pve1.example', node: 'pve1', deployments: ['ex1', 'lab', 'old'], locked: false, lock_holder: null, lock: null,
+      capacity: { cpus: 64, cpu_usage: 0.25, memory_total: 256 * GIB, memory_free: 64 * GIB, storage: 'local-lvm', storage_total: 4000 * GIB, storage_free: 1000 * GIB,
+        filestore: 'local', filestore_total: 100 * GIB, filestore_free: 40 * GIB },
+      usage: { ex1: { guests: 159, cores: 183, memory_mib: 51968, disk_gib: 1276 }, lab: { guests: 5, cores: 9, memory_mib: 8192 + 512, disk_gib: 100 }, old: null } }];
+    app('/admin/platform', me('admin'), undefined, (url) => (url.includes('/api/v1/nodes') ? { body: nodes } : undefined));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resources of site' }));
+    const pve1 = await screen.findByRole('group', { name: 'Resources of pve1' });
+    // The node's own figures, and that they are something else than the allocations
+    expect(pve1).toHaveTextContent('In use now, from Proxmox');
+    expect(pve1).toHaveTextContent('75% · 192 GiB of 256 GiB');
+    expect(pve1).toHaveTextContent('Images and templates (local)');
+    expect(pve1).toHaveTextContent('Allocated to deployments: what their guests were given');
+    const cells = (id: string) => Array.from(within(pve1).getByRole('link', { name: id }).closest('tr')!.querySelectorAll('td')).map((td) => td.textContent);
+    // Its share of the node's 64 CPUs, 256 GiB and 4000 GiB: allocations can pass 100%
+    expect(cells('ex1')).toEqual(['ex1', '159', '183 · 286%', '50.8 GiB · 20%', '1.2 TiB · 32%']);
+    expect(cells('lab')).toEqual(['lab', '5', '9 · 14%', '8.5 GiB · 3%', '100 GiB · 3%']);
+    expect(cells('old')).toEqual(['old', "unknown: its backend isn't answering"]);
+    expect(within(pve1).getByText('Allocated').closest('tr')).toHaveTextContent('Allocated (without 1 unknown)164192 · 300%59.3 GiB · 23%1.3 TiB · 34%');
+    // A node nothing reported
+    expect(screen.getByText(/not listed by the nodes' report yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resources of site' }));
+    expect(screen.queryByRole('group', { name: 'Resources of pve1' })).not.toBeInTheDocument();
+  });
+
   it('shows the connections, tests one, and adds one with its nodes', async () => {
     const calls = app('/admin/platform', me('admin'));
     expect(await screen.findByText('pve1.example:8006')).toBeInTheDocument();

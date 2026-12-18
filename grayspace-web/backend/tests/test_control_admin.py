@@ -389,5 +389,73 @@ class LockHolder(Admin):
             self.assertEqual(self.node()["lock"], None)
 
 
+USAGE = {"guests": 159, "cores": 183, "memory_mib": 51968, "disk_gib": 1276}
+
+
+class NodeUsage(Admin):
+    """What each deployment allocates on its node, beside the node's own figures (GET /api/v1/nodes)."""
+
+    def nodes(self, summaries, **patches):
+        with patch("control.accounts._worker_summary", AsyncMock(side_effect=lambda i: summaries[i])), \
+                patch("control.probes.capacity", patches.get("capacity", AsyncMock(return_value=None))), \
+                patch("control.probes.filestore", patches.get("filestore", AsyncMock(return_value={}))):
+            r = self.client.get("/api/v1/nodes", headers=AUTH)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_a_backend_that_doesnt_answer_is_unknown_not_nothing(self):
+        node = self.nodes({"d1": {"usage": USAGE}, "d2": None})[0]
+        self.assertEqual(node["deployments"], ["d1", "d2"])
+        self.assertEqual(node["usage"], {"d1": USAGE, "d2": None})
+        # One that answers and has nothing: zeros, which is known
+        nothing = {"guests": 0, "cores": 0, "memory_mib": 0, "disk_gib": 0}
+        self.assertEqual(self.nodes({"d1": {"usage": nothing}, "d2": {}})[0]["usage"], {"d1": nothing, "d2": None})
+
+    def test_the_list_carries_it_and_says_nothing_for_a_backend_that_is_down(self):
+        summary = AsyncMock(return_value={"base": {"status": "healthy"}, "instances_live": 1, "usage": USAGE})
+        with patch.object(supervisor, "running", side_effect=lambda i: i == "d1"), patch.object(api, "worker_get", summary), \
+                patch.dict(api._summary_cache, clear=True):
+            found = {d["id"]: d["summary"] for d in self.client.get("/api/v1/deployments", headers=AUTH).json()}
+        self.assertEqual(found["d1"]["usage"], USAGE)
+        self.assertIsNone(found["d2"])
+
+    def test_the_file_store_is_asked_of_proxmox(self):
+        from control import platform
+        platform.put_proxmox("site", {"nodes": [{"name": "pve", "blockstore": "local-lvm", "filestore": "local"}]}, False)
+        capacity = {"node": "pve", "cpus": 64, "cpu_usage": 0.2, "memory_total": 512, "memory_free": 256, "storage": "local-lvm",
+                    "storage_total": 4000, "storage_free": 3000}
+        files = AsyncMock(return_value={"filestore": "local", "filestore_total": 100, "filestore_free": 60})
+        node = self.nodes({"d1": {"usage": USAGE, "capacity": capacity}, "d2": None}, filestore=files)[0]
+        self.assertEqual((node["capacity"]["storage_free"], node["capacity"]["filestore"], node["capacity"]["filestore_total"],
+                          node["capacity"]["filestore_free"]), (3000, "local", 100, 60))
+        files.assert_awaited_once()
+        # No worker said: all of it from the probe
+        probed = AsyncMock(return_value={**capacity, "filestore": "local", "filestore_total": 100, "filestore_free": 50})
+        node = self.nodes({"d1": None, "d2": None}, capacity=probed)[0]
+        self.assertEqual((node["capacity"]["memory_free"], node["capacity"]["filestore_free"]), (256, 50))
+
+    def test_the_probe_reads_both_storages(self):
+        import asyncio
+
+        import httpx
+
+        from control import probes
+
+        routes = {"/api2/json/nodes/pve/status": {"cpu": 0.5, "cpuinfo": {"cpus": 8}, "memory": {"total": 64, "free": 8, "available": 16}},
+                  "/api2/json/nodes/pve/storage/local-lvm/status": {"total": 1000, "avail": 400},
+                  "/api2/json/nodes/pve/storage/local/status": {"total": 200, "avail": 150}}
+        handler = lambda request: httpx.Response(200, json={"data": routes[request.url.path]}) if request.url.path in routes else httpx.Response(500)
+        conn = {"host": "pve.test", "auth": "token", "api_token": "a@pve!t=1"}
+        real = httpx.AsyncClient
+        with patch.object(probes.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler))):
+            both = asyncio.run(probes.capacity(conn, {"name": "pve", "blockstore": "local-lvm", "filestore": "local"}))
+            only = asyncio.run(probes.filestore(conn, {"name": "pve", "filestore": "local"}))
+            missing = asyncio.run(probes.capacity(conn, {"name": "pve", "blockstore": "local-lvm", "filestore": "gone"}))
+        self.assertEqual(both, {"cpus": 8, "cpu_usage": 0.5, "memory_total": 64, "memory_free": 16, "storage": "local-lvm", "storage_total": 1000,
+                                "storage_free": 400, "filestore": "local", "filestore_total": 200, "filestore_free": 150})
+        self.assertEqual(only, {"filestore": "local", "filestore_total": 200, "filestore_free": 150})
+        self.assertEqual((missing["storage_free"], missing["filestore_total"]), (400, None))  # unknown, and the rest still there
+
+
 if __name__ == "__main__":
     unittest.main()

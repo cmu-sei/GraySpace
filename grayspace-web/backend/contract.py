@@ -259,6 +259,11 @@ a few seconds later, restarts the deployment's backend, which stops the job's Te
 cluster's lock. `GET /api/v1/nodes` says who holds a cluster's lock from the holder's own record (`lock`: the
 deployment, and its job or a command line's task, and since when); `lock_holder` was a guess before, which could name
 a job that was waiting for the lock.
+A deployment's `summary.usage` is what it allocates on its node: the guests of its deployed core and of its enclave
+instances, with the cores, memory and disk they were given (`guests`, `cores`, `memory_mib`, `disk_gib`). These are
+allocations, not use, which is the node's `capacity` from Proxmox. `GET /api/v1/nodes` has each deployment's on the
+node (`usage`, null for one whose backend didn't answer: unknown, not nothing) and the file storage's capacity
+(`capacity.filestore`, `filestore_total`, `filestore_free`). The core preflight's `capacity` check counts cores too.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""

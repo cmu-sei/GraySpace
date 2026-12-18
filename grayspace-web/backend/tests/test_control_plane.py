@@ -66,6 +66,13 @@ class TwoDeployments(unittest.TestCase):
         self.assertEqual(by_id["b"]["url"], "/deployments/b")
         self.assertEqual(by_id["a"]["worker"]["state"], "running")
         self.assertEqual(by_id["a"]["base"]["version"]["name"], "grayspace/2026.11")
+        # A simulated deployment allocates what its tfvars say, as a real one (134 routers, 22 services, Prometheus)
+        self.assertEqual((by_id["b"]["summary"]["usage"]["guests"], by_id["b"]["summary"]["usage"]["cores"]), (157, 180))
+
+    def test_the_nodes_say_what_each_deployment_allocates(self):
+        nodes = self.client.get("/api/v1/nodes", headers=AUTH).json()
+        usage = {i: u for n in nodes for i, u in n["usage"].items()}
+        self.assertEqual({i: u and u["memory_mib"] for i, u in usage.items() if i in ("a", "b")}, {"a": 49664, "b": 49664})
 
     def test_the_public_health_names_no_deployment(self):
         r = self.client.get("/health/live")

@@ -274,6 +274,29 @@ code holds the lock without writing one, so then the lock shows as held without 
 contract 1.48 the holder was a guess, a deployment on the node with a running job, which could be a
 job waiting for the lock.
 
+### What deployments allocate
+
+Admin > Platform has **Resources** on each Proxmox connection: for every node, what it uses now (CPU,
+memory, the guests' storage and the file storage for images and templates, as Proxmox reports
+them) beside a table of the deployments on it with what each **allocates**: its guests and the
+cores, memory and disk they were given, and the share of the node's CPUs, memory and block storage
+that is. Admin > Deployments shows the same figures in its Allocated column.
+
+Allocations are not use. They are what Terraform asked Proxmox for when it made each guest: Proxmox
+overcommits cores and thin-provisions disks, so the shares can pass 100% on a node that is far from
+full, and a guest that sits idle still counts in full. What the guests of one deployment actually
+use isn't reported. Nothing is limited by these figures: there are no quotas.
+
+A deployment's figure (`summary.usage` in `GET /api/v1/deployments`, and `usage` by deployment in
+`GET /api/v1/nodes`, contract 1.48) is its deployed core's guests (each router at the size the
+core's Terraform sets, the DNS servers and CAs at their sizes in the tfvars, and Prometheus) plus
+every enclave instance that isn't destroyed, at its allocation: its hosts and an edge router for
+each site. An instance that is being created or failed partway counts, since its guests may exist.
+One calculator gives it (`services/usage.py`), which the core preflight's capacity check and an
+enclave plan's `capacity_required` use too; a simulated deployment reports it from the same tfvars
+and instance records. A deployment whose worker doesn't answer shows as **unknown**, never as
+nothing, and is left out of a node's total, which says so.
+
 ## Platform connections
 
 Admins define the Proxmox clusters and Crucible instances once, in Admin > Platform; deployments

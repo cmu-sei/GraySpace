@@ -357,6 +357,16 @@ class DraftState(BaseModel):
     changes: Optional[bool] = Field(None, description="Whether deploying the draft would change anything")
 
 
+class Usage(BaseModel):
+    """What a deployment allocates on its node (since 1.48): the guests of its deployed core and of its
+    enclave instances, and what they were given. Allocations, not use: Proxmox overcommits cores and
+    thin-provisions disks, and says what the node actually uses (a node's `capacity`)."""
+    guests: int
+    cores: int
+    memory_mib: int
+    disk_gib: int
+
+
 class ForceCancel(BaseModel):
     """What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."""
     job: Optional[Dict[str, Any]] = Field(None, description="The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; "
@@ -374,6 +384,7 @@ class DeploymentSummary(BaseModel):
     last_base_job: Optional[JobBrief] = Field(None, description="Deprecated (contract 1.26): the same as `last_core_job`", json_schema_extra={"deprecated": True})
     updated: Optional[str] = Field(None, description="When its newest job changed")
     draft: Optional[DraftState] = None
+    usage: Optional[Usage] = Field(None, description="What it allocates now (since 1.48); null from a backend that doesn't say")
 
     @computed_field(description="The newest core job (deploy, configure, destroy)")
     @property
@@ -545,6 +556,9 @@ class Capacity(BaseModel):
     storage: Optional[str] = None
     storage_total: Optional[int] = None
     storage_free: Optional[int] = None
+    filestore: Optional[str] = Field(None, description="The node's file storage, for images and templates (since 1.48)")
+    filestore_total: Optional[int] = Field(None, description="Bytes; null when Proxmox wasn't asked or didn't say")
+    filestore_free: Optional[int] = None
 
 
 class LockHolder(BaseModel):
@@ -564,6 +578,8 @@ class Node(BaseModel):
     node: Optional[str] = Field(None, description="The Proxmox node (TF_VAR_proxmox_node)")
     deployments: List[str]
     capacity: Optional[Capacity] = Field(None, description="From Proxmox, or a running deployment's capabilities; null when neither answers")
+    usage: Dict[str, Optional[Usage]] = Field(default_factory=dict, description="What each of `deployments` allocates on the node (since "
+                                              "1.48); null for one whose backend didn't answer: unknown, not nothing")
     locked: bool = Field(..., description="Whether a job holds the cluster's lock now (locks/<host>.lock)")
     lock_holder: Optional[str] = Field(None, description="The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: "
                                        "a deployment on the node with a running job, which could be one waiting for the lock")
