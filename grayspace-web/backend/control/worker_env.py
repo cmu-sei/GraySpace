@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from control import registry
 from control.settings import settings
+from services import commands
 
 # The control plane's own environment carries no deployment's settings into a worker.
 NOT_INHERITED = re.compile(r"^(TF_VAR_|PROXMOX_|DEV_SIMULAT)|^(ENVIRONMENT_ID|TFVARS_PATH|DATA_PATH|CODEBASE_PATH|BASES_PATH|"
@@ -68,6 +69,8 @@ def build(record: Dict, env: Dict[str, str]) -> Dict[str, str]:
         "GRAYSPACE_API_TOKEN": settings.api_token or "",
         # Where Player opens the deployment's desktops (services/player.py)
         "GRAYSPACE_PUBLIC_ADDRESS": settings.public_address or "",
+        # Where its jobs list the commands they run, for the supervisor to stop if the worker is killed
+        commands.ENV: str(registry.run_dir(deployment_id) / "commands"),
         "PYTHONUNBUFFERED": "1",
     })
     path = registry.environment_file(record)

@@ -146,7 +146,8 @@ Roles are the server's:
 
 A deployment's creator is its **owner**. The owner (or an admin) adds **members**, with `build`
 access (builders only) or `use` access: `PUT /api/v1/deployments/{id}/members`, or the deployment's
-Settings in the UI. The UI's admin area (the user menu, for admins) manages users, and shows the
+Settings in the UI. The UI's admin area (the user menu, for admins) manages users, and shows every
+deployment ([Admin: every deployment](#admin-every-deployment)), the
 API keys, the image and role catalog, the enclave library, the nodes and the audit log. Anyone else can't
 see the deployment: it is missing from the list and its routes are 404. Each deployment's
 `my_access` says what the caller may do there:
@@ -174,11 +175,12 @@ their owner on first start.
 | `GET /api/v1/deployments` | The deployments you can see, with their worker's state, their core's status, a summary (live and failed instances, the active job, the last core job), owner, members and `my_access` |
 | `POST /api/v1/deployments` | Create one (builders, admins): `{"id": "abd", "name": "Exercise 2", "placement": {"connection": "site", "node": "pve2"}}`. You become its owner |
 | `GET /api/v1/deployments/{id}` | One deployment, with its work tree and the worker log's tail |
-| `PATCH /api/v1/deployments/{id}` | Rename it, make it the default (admins), or (while nothing is deployed) change where it runs or its Player view |
+| `PATCH /api/v1/deployments/{id}` | Rename it, make it the default or change its `owner` (admins), or (while nothing is deployed) change where it runs or its Player view |
 | `PUT /api/v1/deployments/{id}/members` | Who else may see and use it |
 | `POST /api/v1/deployments/{id}/restart` | Restart its worker |
 | `GET /api/v1/deployments/{id}/desktops/{hostname}` | Whether you may open a desktop host and how (`access`: `deployment`, or `player` for a Player team's member), with its worker's state: the desktop page asks (contract 1.36) |
-| `DELETE /api/v1/deployments/{id}` | Remove it; refused while it has a core or enclave instances |
+| `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel` | Admins: cancel a job, and restart the worker if it is still running a few seconds later ([Admin: every deployment](#admin-every-deployment)) |
+| `DELETE /api/v1/deployments/{id}` | Remove it; refused while it has a core or enclave instances. `?force=true` (admins) when its worker doesn't answer: by its Terraform state files |
 | `/api/v1/deployments/events` | Websocket: the deployments you can see created, changed, removed, and their workers' state (`grayspace-deployments-events-v1.json`) |
 
 From nothing to a second deployment's core:
@@ -213,6 +215,87 @@ curl -H "$H" -X POST https://grayspace.example/deployments/abd/api/v1/core/deplo
 
   `proxmox` and `credentials` from before connections are refused (422). The response's `proxmox`
   is where the deployment runs, resolved from its placement.
+
+## Admin: every deployment
+
+Admin > Deployments lists every deployment the server runs, whoever owns it: its name and ID, owner,
+members, connection and node, its state (and whether saved changes aren't deployed), its live and
+failed enclave instances, the job that is queued or running, and when it last changed. The headers
+sort it and the search narrows it. `GET /api/v1/deployments` gives an admin the same list. What an
+admin does there asks first, and each is in the audit log with what it did (`detail`):
+
+- **Change the owner**: `PATCH /api/v1/deployments/{id}` with `{"owner": "cara"}` (contract 1.48).
+  The new owner is a builder or an admin who can sign in: an owner builds, and users don't. The owner
+  before stays as a member with build access (use access when they are a user by now), unless they
+  are a member already; the new owner leaves the members. Members are changed in the deployment's
+  Settings, as its owner does.
+- **Destroy resources**: every enclave instance and then the core
+  (`DELETE /deployments/{id}/api/v1/core?destroy_instances=true`), after the deployment's ID is
+  typed. The deployment, its draft and its enclave library stay.
+- **Remove**: as its owner does, while nothing is deployed. The worker says what is deployed, so a
+  deployment whose worker doesn't answer can't be removed that way. **By force**
+  (`DELETE /api/v1/deployments/{id}?force=true`, admins) goes by the Terraform state files in its
+  work tree instead: the core's (`terraform/terraform.tfstate`), each enclave instance's workspace
+  (`terraform/slice/terraform.tfstate.d/<id>/`), the images' and the Player view's
+  (`terraform/images/`, `terraform/player/`), and any other module's. It is refused (409, naming the
+  file) while any of them has resources, can't be read, or is locked by a Terraform run (one that
+  is running, or one that died and may have made what its state doesn't say). The worker is stopped
+  and the files are read again before anything is deleted, so a job that was running can't add to
+  them afterwards. No path removes a deployment that still has guests: destroy them first, through
+  its worker or with Terraform in its work tree. While the worker does answer, what it says is
+  checked as well.
+- **Force-cancel a job**: `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel`. The worker is
+  asked to cancel the job, as Cancel on the job's page does, and gets 6 seconds. A job that has
+  stopped by then needed nothing more (`restarted` is false); a queued job is only cancelled. If the
+  job is still running, or the worker didn't take the cancel, the worker is restarted: it interrupts
+  the job's Terraform or Ansible and kills what doesn't stop, the cluster's lock goes with it, and
+  when it starts again the job is `cancelled` (`failed`, as interrupted, when the cancel never
+  reached it). Every other job running in that deployment stops too, as on any restart. Guests
+  the job was making may be half made: retry the job or destroy them.
+
+A job's commands run in sessions of their own, so that the job can interrupt Terraform and
+everything it started. A worker that stops interrupts them itself. One that is killed (it didn't
+stop within 45 seconds) or that crashes can't, and Terraform would go on changing the cluster
+without the lock, which went with the worker. So each running command is listed in the deployment's
+`run/commands/`, and the control plane stops what is still listed whenever a worker is gone and
+before the next one starts: an interrupt first, as a job would send, and a kill after 25 seconds.
+
+### Who holds a cluster's lock
+
+Whoever takes a cluster's lock ([One job at a time per cluster](#one-job-at-a-time-per-cluster))
+writes into the lock file who they are, and empties it before letting go: an API job its
+deployment, job ID, process and when (`services/slices/runner.py`); `task apply`, `task destroy`
+and `task configure` their deployment (`TF_VAR_environment_id`), command and process
+(`scripts/with-node-lock.sh`). Waiting for the lock doesn't touch the file. `GET /api/v1/nodes` has
+it as each node's `lock` while the lock is held, and Admin > Deployments and a node on Admin >
+Platform show it, with a link to the job. A record is believed only while the lock is held and its
+process is alive: a holder that was killed leaves its record behind, and an adopted tree on older
+code holds the lock without writing one, so then the lock shows as held without a holder. Before
+contract 1.48 the holder was a guess, a deployment on the node with a running job, which could be a
+job waiting for the lock.
+
+### What deployments allocate
+
+Admin > Platform has **Resources** on each Proxmox connection: for every node, what it uses now (CPU,
+memory, the guests' storage and the file storage for images and templates, as Proxmox reports
+them) beside a table of the deployments on it with what each **allocates**: its guests and the
+cores, memory and disk they were given, and the share of the node's CPUs, memory and block storage
+that is. Admin > Deployments shows the same figures in its Allocated column.
+
+Allocations are not use. They are what Terraform asked Proxmox for when it made each guest: Proxmox
+overcommits cores and thin-provisions disks, so the shares can pass 100% on a node that is far from
+full, and a guest that sits idle still counts in full. What the guests of one deployment actually
+use isn't reported. Nothing is limited by these figures: there are no quotas.
+
+A deployment's figure (`summary.usage` in `GET /api/v1/deployments`, and `usage` by deployment in
+`GET /api/v1/nodes`, contract 1.48) is its deployed core's guests (each router at the size the
+core's Terraform sets, the DNS servers and CAs at their sizes in the tfvars, and Prometheus) plus
+every enclave instance that isn't destroyed, at its allocation: its hosts and an edge router for
+each site. An instance that is being created or failed partway counts, since its guests may exist.
+One calculator gives it (`services/usage.py`), which the core preflight's capacity check and an
+enclave plan's `capacity_required` use too; a simulated deployment reports it from the same tfvars
+and instance records. A deployment whose worker doesn't answer shows as **unknown**, never as
+nothing, and is left out of a node's total, which says so.
 
 ## Platform connections
 
@@ -752,7 +835,7 @@ deployments/
   <id>/environment         generated environment file (sources the site's)
   <id>/work/               the deployment's GraySpace tree: Terraform state, tfvars, inventory,
                            .ssh/, slice and image state, terraform/grayspace-data/
-  <id>/run/                the worker's socket, log and pid
+  <id>/run/                the worker's socket, log and pid, and the commands its jobs are running
 ```
 
 The work tree is a copy of GraySpace's code (`scripts/sync-worktree.sh`). The copy is refreshed on

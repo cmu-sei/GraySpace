@@ -155,6 +155,7 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(var(--gs-pad) * 1.3); }
 .gs-table { width: 100%; border-collapse: collapse; }
 .gs-table th { text-align: left; color: var(--gs-muted); font-weight: 500; font-size: 11px; padding: 5px 7px; border-bottom: 1px solid var(--gs-line); }
+.gs-table th button { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .gs-table td { padding: 6px 7px; border-bottom: 1px solid #1d252f; }
 .gs-empty { text-align: center; padding: 40px 20px; color: var(--gs-muted); }
 .gs-seg { display: inline-flex; border: 1px solid var(--gs-line); border-radius: 6px; overflow: hidden; }

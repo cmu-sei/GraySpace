@@ -344,6 +344,18 @@
             }
           ],
           "default": null
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it allocates now (since 1.48); null from a backend that doesn't say"
         }
       },
       "title": "DeploymentSummary",
@@ -607,6 +619,35 @@
         }
       },
       "title": "ProxmoxSettings",
+      "type": "object"
+    },
+    "Usage": {
+      "description": "What a deployment allocates on its node (since 1.48): the guests of its deployed core and of its\nenclave instances, and what they were given. Allocations, not use: Proxmox overcommits cores and\nthin-provisions disks, and says what the node actually uses (a node's `capacity`).",
+      "properties": {
+        "guests": {
+          "title": "Guests",
+          "type": "integer"
+        },
+        "cores": {
+          "title": "Cores",
+          "type": "integer"
+        },
+        "memory_mib": {
+          "title": "Memory Mib",
+          "type": "integer"
+        },
+        "disk_gib": {
+          "title": "Disk Gib",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "guests",
+        "cores",
+        "memory_mib",
+        "disk_gib"
+      ],
+      "title": "Usage",
       "type": "object"
     },
     "WorkerStatus": {

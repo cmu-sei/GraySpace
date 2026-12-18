@@ -1,12 +1,15 @@
 """What the control plane's deployments list shows of this deployment (control/api.py): the base,
-enclave instances and jobs in one call, and the node's capacity when asked. Not in the contract."""
+enclave instances and jobs in one call, what it allocates on its node (services/usage.py), and the
+node's capacity when asked. Not in the contract."""
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query
 
+from services import usage
 from services.auth import require_token
 from services.base_service import get_deployed_base
 from services.slices import store
+from services.topology_service import topology_service
 
 router = APIRouter(prefix="/api/v1/summary", tags=["summary"], dependencies=[Depends(require_token)])
 
@@ -55,6 +58,9 @@ async def get_summary(capacity: bool = Query(False, description="Also the Proxmo
         "last_base_job": _brief(base_jobs[-1] if base_jobs else None),
         "updated": max((j.finished or j.started or j.created for j in jobs), default=None),
         "draft": _draft(),
+        # The deployed core's guests and the instances': read from the tfvars and the instance records,
+        # so a simulated deployment (services/dev_simulation.py) reports it as a real one does
+        "usage": usage.deployment(topology_service.tfvars_data, instances),
     }
     if capacity:
         from services.capabilities import capacity as node_capacity

@@ -179,17 +179,37 @@ async def discover(conn: Dict) -> Dict:
 
 
 async def capacity(conn: Dict, node: Dict) -> Optional[Dict]:
-    """A node's CPU, memory and block storage, as a worker's GET /capabilities reports them."""
+    """A node's CPU, memory and block storage, as a worker's GET /capabilities reports them, and its
+    file storage (images and templates), which a worker doesn't report."""
     try:
         async with ProxmoxAPI(conn, timeout=8) as api:
             status = await api.get(f"/nodes/{node['name']}/status") or {}
-            storage = None
-            if node.get("blockstore"):
-                with contextlib.suppress(httpx.HTTPError):
-                    storage = await api.get(f"/nodes/{node['name']}/storage/{node['blockstore']}/status")
+            storage = await _storage(api, node, "blockstore")
+            files = await _storage(api, node, "filestore")
     except (ProbeError, httpx.HTTPError, ValueError, KeyError):
         return None
     memory = status.get("memory") or {}
     return {"cpus": (status.get("cpuinfo") or {}).get("cpus"), "cpu_usage": status.get("cpu"), "memory_total": memory.get("total"),
             "memory_free": memory.get("available", memory.get("free")), "storage": node.get("blockstore"),
-            "storage_total": (storage or {}).get("total"), "storage_free": (storage or {}).get("avail")}
+            "storage_total": storage.get("total"), "storage_free": storage.get("avail"), **_filestore(node, files)}
+
+
+async def filestore(conn: Dict, node: Dict) -> Dict:
+    """Only the node's file storage, to add to the capacity a worker reported; empty when it doesn't answer."""
+    try:
+        async with ProxmoxAPI(conn, timeout=8) as api:
+            return _filestore(node, await _storage(api, node, "filestore"))
+    except (ProbeError, httpx.HTTPError, ValueError, KeyError):
+        return {}
+
+
+async def _storage(api: ProxmoxAPI, node: Dict, setting: str) -> Dict:
+    if not node.get(setting):
+        return {}
+    with contextlib.suppress(httpx.HTTPError):
+        return await api.get(f"/nodes/{node['name']}/storage/{node[setting]}/status") or {}
+    return {}
+
+
+def _filestore(node: Dict, status: Dict) -> Dict:
+    return {"filestore": node.get("filestore"), "filestore_total": status.get("total"), "filestore_free": status.get("avail")}

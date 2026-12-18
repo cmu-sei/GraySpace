@@ -304,6 +304,8 @@ class UpdateDeployment(BaseModel):
     options: Optional[DeploymentOptions] = None
     router_password: Optional[str] = Field(None, description=ROUTER_PASSWORD + ". Members with build access may set it on its "
                                            "own; empty clears it, and the site's TF_VAR_router_password applies")
+    owner: Optional[str] = Field(None, description="Admins only (since 1.48): hand the deployment to this builder or admin. The owner "
+                                 "before becomes a member, with build access (use for a user), unless they are one already")
 
     @field_validator("router_password")
     @classmethod
@@ -355,6 +357,24 @@ class DraftState(BaseModel):
     changes: Optional[bool] = Field(None, description="Whether deploying the draft would change anything")
 
 
+class Usage(BaseModel):
+    """What a deployment allocates on its node (since 1.48): the guests of its deployed core and of its
+    enclave instances, and what they were given. Allocations, not use: Proxmox overcommits cores and
+    thin-provisions disks, and says what the node actually uses (a node's `capacity`)."""
+    guests: int
+    cores: int
+    memory_mib: int
+    disk_gib: int
+
+
+class ForceCancel(BaseModel):
+    """What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."""
+    job: Optional[Dict[str, Any]] = Field(None, description="The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; "
+                                          "null when the deployment's backend hasn't answered since")
+    restarted: bool = Field(..., description="Whether the deployment's backend was restarted: the job was still running after the "
+                            "cancel, or the backend didn't take the cancel. Every job running in it stopped with it")
+
+
 class DeploymentSummary(BaseModel):
     """What the deployments list shows of each: its enclave instances and jobs (GET /deployments/{id}/api/v1/summary)."""
     instances_live: int = 0
@@ -364,6 +384,7 @@ class DeploymentSummary(BaseModel):
     last_base_job: Optional[JobBrief] = Field(None, description="Deprecated (contract 1.26): the same as `last_core_job`", json_schema_extra={"deprecated": True})
     updated: Optional[str] = Field(None, description="When its newest job changed")
     draft: Optional[DraftState] = None
+    usage: Optional[Usage] = Field(None, description="What it allocates now (since 1.48); null from a backend that doesn't say")
 
     @computed_field(description="The newest core job (deploy, configure, destroy)")
     @property
@@ -535,6 +556,19 @@ class Capacity(BaseModel):
     storage: Optional[str] = None
     storage_total: Optional[int] = None
     storage_free: Optional[int] = None
+    filestore: Optional[str] = Field(None, description="The node's file storage, for images and templates (since 1.48)")
+    filestore_total: Optional[int] = Field(None, description="Bytes; null when Proxmox wasn't asked or didn't say")
+    filestore_free: Optional[int] = None
+
+
+class LockHolder(BaseModel):
+    """Who holds a cluster's lock, as they wrote into the lock file after taking it (since 1.48)."""
+    deployment: Optional[str] = Field(None, description="The deployment whose job or task it is")
+    job: Optional[str] = Field(None, description="The job (GET /deployments/{deployment}/api/v1/jobs/{job}); null for a task run "
+                               "from the command line (task apply, destroy, configure)")
+    command: Optional[str] = Field(None, description="What a command line's task runs, e.g. `task apply`")
+    pid: Optional[int] = None
+    since: Optional[str] = Field(None, description="When it took the lock")
 
 
 class Node(BaseModel):
@@ -544,8 +578,13 @@ class Node(BaseModel):
     node: Optional[str] = Field(None, description="The Proxmox node (TF_VAR_proxmox_node)")
     deployments: List[str]
     capacity: Optional[Capacity] = Field(None, description="From Proxmox, or a running deployment's capabilities; null when neither answers")
+    usage: Dict[str, Optional[Usage]] = Field(default_factory=dict, description="What each of `deployments` allocates on the node (since "
+                                              "1.48); null for one whose backend didn't answer: unknown, not nothing")
     locked: bool = Field(..., description="Whether a job holds the cluster's lock now (locks/<host>.lock)")
-    lock_holder: Optional[str] = Field(None, description="The deployment whose job is running, when one is")
+    lock_holder: Optional[str] = Field(None, description="The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: "
+                                       "a deployment on the node with a running job, which could be one waiting for the lock")
+    lock: Optional[LockHolder] = Field(None, description="Who holds the lock; null when nobody does, or the holder left no record "
+                                       "that can be believed (its process is gone, or it is an older GraySpace's)")
 
 
 # ----- The enclave library (control/library.py): enclaves published for every deployment -----

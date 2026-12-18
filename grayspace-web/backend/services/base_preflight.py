@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 
 from config import settings
 from models.base import Preflight, PreflightCheck
-from services import base_versions
+from services import base_versions, usage
 from services.proxmox_client import proxmox_client
 from services.slices import environment, store
 from services.topology_service import topology_service
@@ -33,9 +33,6 @@ REQUIRED = [
 # The Crucible provider's settings (terraform/providers.tf), needed when TF_VAR_configure_crucible is true
 CRUCIBLE = ["username", "password", "auth_url", "token_url", "client_id", "client_scopes", "vm_api_url",
             "player_api_url", "caster_api_url", "user_id"]
-# Container sizes the base Terraform sets itself (MiB, GiB); the rest come from the tfvars.
-ROUTER = (256, 4)
-MANAGEMENT = {"prometheus": (4096, 16)}
 GIB = 1024 ** 3
 
 
@@ -75,20 +72,6 @@ def generate_tfvars(version: str, scope: str) -> Dict:
         if proc.returncode != 0:
             raise ValueError((proc.stderr or proc.stdout).strip()[-1500:])
         return json.loads(out.read_text())
-
-
-def required_capacity(tfvars: Dict, env: Dict[str, str]):
-    """(memory MiB, disk GiB, guests) the base would allocate."""
-    memory, disk, guests = 0, 0, 0
-    for _ in tfvars.get("routers") or {}:
-        memory, disk, guests = memory + ROUTER[0], disk + ROUTER[1], guests + 1
-    for kind in ("core_dns", "core_ca"):
-        for spec in (tfvars.get(kind) or {}).values():
-            memory, disk, guests = memory + int(spec.get("memory") or 0), disk + int(spec.get("disk") or 0), guests + 1
-    extra = list(MANAGEMENT.values())
-    for m, d in extra:
-        memory, disk, guests = memory + m, disk + d, guests + 1
-    return memory, disk, guests
 
 
 async def _ssh_port(host: str) -> bool:
@@ -269,7 +252,9 @@ def _environment_id_check(env: Dict[str, str], zones) -> PreflightCheck:
 
 
 async def _capacity_check(node: Dict, tfvars: Dict, env: Dict[str, str]) -> PreflightCheck:
-    memory, disk, guests = required_capacity(tfvars, env)
+    # What the core would allocate (services/usage.py, which the deployment's usage is counted with too)
+    need = usage.core(tfvars)
+    memory, disk, guests = need["memory_mib"], need["disk_gib"], need["guests"]
     mem = node.get("memory") or {}
     free_mem = mem.get("available", mem.get("free"))
     storage = await asyncio.to_thread(proxmox_client.get_storage_status, env.get("TF_VAR_proxmox_blockstore") or "")
@@ -281,7 +266,7 @@ async def _capacity_check(node: Dict, tfvars: Dict, env: Dict[str, str]) -> Pref
         short.append(f"storage: needs {disk} GiB, {free_disk // GIB} GiB free")
     if short:
         return _check("capacity", "warning", f"{guests} guests may not fit ({'; '.join(short)}). Proxmox can overcommit, but guests may fail to start")
-    return _check("capacity", "ok", f"{guests} guests, about {memory} MiB and {disk} GiB")
+    return _check("capacity", "ok", f"{guests} guests, about {need['cores']} cores, {memory} MiB and {disk} GiB")
 
 
 def crucible_enabled(env: Dict[str, str]) -> bool:

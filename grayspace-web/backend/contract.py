@@ -250,6 +250,20 @@ the deployment; the copy's origin is the enclave's `library` (`GET /api/v1/encla
 hash it doesn't change. A slug the deployment has for something else is refused (409): `store_as` names another. A
 slug's publisher and admins publish new versions of it and unpublish it (`DELETE`); copies stay.
 Validating with `core_only=true` checks a spec against the core alone, without what live instances hold or capacity.
+Since 1.48 an admin does more to any deployment. `PATCH /api/v1/deployments/{id}` takes `owner`, to hand it to another
+builder or admin; the owner before stays as a member, with build access (use for a user).
+`DELETE /api/v1/deployments/{id}?force=true` removes one whose backend doesn't answer, going by the Terraform state files
+in its work tree: refused (409) while any of them has resources, can't be read or is locked by a Terraform run, so no
+guest is left behind. `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel` cancels a job and, if it is still running
+a few seconds later, restarts the deployment's backend, which stops the job's Terraform or Ansible and frees the
+cluster's lock. `GET /api/v1/nodes` says who holds a cluster's lock from the holder's own record (`lock`: the
+deployment, and its job or a command line's task, and since when); `lock_holder` was a guess before, which could name
+a job that was waiting for the lock.
+A deployment's `summary.usage` is what it allocates on its node: the guests of its deployed core and of its enclave
+instances, with the cores, memory and disk they were given (`guests`, `cores`, `memory_mib`, `disk_gib`). These are
+allocations, not use, which is the node's `capacity` from Proxmox. `GET /api/v1/nodes` has each deployment's on the
+node (`usage`, null for one whose backend didn't answer: unknown, not nothing) and the file storage's capacity
+(`capacity.filestore`, `filestore_total`, `filestore_free`). The core preflight's `capacity` check counts cores too.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -284,7 +298,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.47.0",
+        version="1.48.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )
