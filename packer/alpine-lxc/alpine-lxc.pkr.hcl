@@ -23,7 +23,7 @@ packer {
 
 variable "image_version" {
   type        = string
-  default     = "3.24-1"
+  default     = "3.24-2"
   description = "<Alpine release>-<build>; part of the file name, so a new build is a new file"
 }
 variable "base_image" {

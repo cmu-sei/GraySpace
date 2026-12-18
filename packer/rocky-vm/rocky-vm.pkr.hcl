@@ -30,7 +30,7 @@ packer {
 
 variable "image_version" {
   type        = string
-  default     = "10-1"
+  default     = "10-2"
   description = "<Rocky release>-<build>; part of the file name, so a new build is a new file"
 }
 variable "cloud_image_url" {

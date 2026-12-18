@@ -28,7 +28,7 @@ packer {
 
 variable "image_version" {
   type        = string
-  default     = "13-1"
+  default     = "13-2"
   description = "<Debian release>-<build>; part of the file name, so a new build is a new file"
 }
 # genericcloud: cloud-init and a kernel with virtual hardware drivers only, smaller than generic

@@ -28,7 +28,7 @@ run "uploads" {
 
   variables {
     uploads = {
-      grayspace-desktop = { url = "http://images.invalid/grayspace-desktop-24.04-1.tar.zst", content_type = "vztmpl", file_name = "gs-img-up-grayspace-desktop.tar.zst" }
+      grayspace-desktop = { url = "http://images.invalid/grayspace-desktop-24.04-3.tar.zst", content_type = "vztmpl", file_name = "gs-img-up-grayspace-desktop.tar.zst" }
     }
   }
 

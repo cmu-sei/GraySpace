@@ -28,7 +28,7 @@ packer {
 
 variable "image_version" {
   type        = string
-  default     = "24.04-1"
+  default     = "24.04-2"
   description = "<Ubuntu release>-<build>; part of the file name, so a new build is a new file"
 }
 # The minimal image: no man pages, kernel headers or most of the standard tools; the build adds

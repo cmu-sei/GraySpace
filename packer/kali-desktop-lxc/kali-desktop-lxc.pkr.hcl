@@ -28,7 +28,7 @@ packer {
 
 variable "image_version" {
   type        = string
-  default     = "2026.3-1"
+  default     = "2026.3-2"
   description = "<Kali release>-<build>; part of the file name, so a new build is a new file"
 }
 variable "base_image" {

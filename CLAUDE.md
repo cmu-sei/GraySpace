@@ -221,7 +221,7 @@ Routers, core DNS and CAs, and slice edges are made from the GraySpace Alpine LX
 - `task image:build` builds it with Packer and Docker into `packer/alpine-lxc/output/grayspace-alpine-<version>.tar.zst` (and `.sha256`); bump `image_version` for every published build
 - Its URL is the `grayspace-alpine` row of `images/images.csv`, read by the core (`terraform/routers.tf`, via `csvdecode`); `TF_VAR_alpine_image_url` overrides it. Slice edges use the core's copy (`render.base_alpine_volume`), not a download of their own. The file is named after the URL's file name, so the same build from another server keeps its volume ID
 - `TF_VAR_alpine_image_transfer`: `download` (default) has the node fetch it through the cluster's proxy (`datacenter.cfg` `http_proxy`, which has no exceptions); `upload` fetches it on the machine running Terraform, directly (the provider ignores proxy settings, so it times out behind one), and uploads it over the API. The two name their files differently (`<env>-base-up-…`, `<env>-base-…`), so switching never deletes the file it creates
-- The images are assets of a GitHub release of cmu-sei/grayspace (`images-<date>`, e.g. `images-2026.11`): publish each new build there under its new file name (`gh release upload`) and point its `images/images.csv` row at it. `download` needs the cluster's proxy to allow `github.com` and `release-assets.githubusercontent.com` (release downloads redirect there); `upload` works only where the Terraform host reaches GitHub without a proxy
+- The images are assets of a GitHub release of cmu-sei/grayspace (`images-<date>`, e.g. `images-2027.01`): publish each new build there under its new file name (`gh release upload`) and point its `images/images.csv` row at it. `download` needs the cluster's proxy to allow `github.com` and `release-assets.githubusercontent.com` (release downloads redirect there); `upload` works only where the Terraform host reaches GitHub without a proxy
 - Guests made before the image keep their template (`ignore_changes`); the old hook-script snippet is left on the node (`removed { destroy = false }`) for slice edges that still name it. `TF_VAR_use_custom_image` and `options.use_custom_image` are gone (the option is accepted and ignored)
 
 ### The GraySpace Desktop Image
@@ -247,7 +247,6 @@ The Ubuntu LXC image with the GHOSTS client built in (`packer/ghosts-lxc/`, cata
 - `task image:build:ghosts-lxc` runs the Ubuntu LXC image's provisioning (`packer/ubuntu-lxc/scripts/provision.sh`, with `IMAGE_NAME=grayspace-ghosts-lxc`; not a copy) and then `packer/ghosts-lxc/scripts/provision.sh`: the archive unpacked in `/opt/ghosts` (the role's `ghosts_install_dir`, so `publish/linux-x64/Ghosts.Client.Universal` and its `config/`), the role's unit installed and not enabled, and `/etc/grayspace/ghosts-client` (`version=`, `url=`). Nothing of an instance: the shipped `application.json` is untouched and the client never runs, so there is no client ID. The build machine has to reach GitHub
 - The role (`ansible/roles/ghosts-client/tasks/linux.yml`) skips its download and unpack when `/etc/grayspace/ghosts-client` is there, whatever `client_url` says (an enclave has one `client_url`, which is then its other hosts': Windows clients, hosts on other images), and fails with a message when a host has neither. It reads the shipped `application.json` as `utf-8-sig`: 9.9.2's starts with a byte order mark
 - `client_url` is not `required` in the role's metadata: the plan gives `MISSING_ROLE_VAR` when a host with the role is on an image without the feature and none is set (`plan.IMAGE_PROVIDES`), and the builder's `missingRoleVars` (`RoleVariables.tsx`) has the same rule and names the image that has it built in
-- Unpublished until the `images-2027.01` release
 
 ### The GraySpace Ubuntu VM Image
 
@@ -263,7 +262,7 @@ The Debian 13 (trixie) pair for enclave hosts, built as the Ubuntu ones are: `pa
 
 - Proxmox sets up Debian containers with ifupdown2 and dhclient and rewrites `/etc/network/interfaces` at every start; `grayspace-host` keeps management DHCP in check there with dhclient hooks (`mgmt_dhcp.yml`). The VM uses netplan and systemd-networkd, as Ubuntu's
 - Debian 13 has Dovecot 2.4: the `mail` role writes `mail_driver`/`mail_path`/`auth_allow_cleartext` for 2.4 and the 2.3 names otherwise
-- Unpublished until the `images-2026.12` release; bump `image_version` for every published build
+- Bump `image_version` for every published build
 
 ### The GraySpace Rocky Images
 
@@ -272,14 +271,13 @@ Rocky Linux 10 for enclave hosts (`os_family` `rocky`, contract 1.31): `packer/r
 - Rocky 10 needs x86-64-v3 (AVX2): Rocky VMs get `x86-64-v3` (`terraform/slice/main.tf` `vm_cpu_types`, others `x86-64-v2-AES`), and both images are built in a Rocky build VM in `packer/qemu-builder/` with `cpu_model` max under emulation (host with KVM): the container's root filesystem is Proxmox's template provisioned in a chroot there (`scripts/build-rootfs.sh`), not a Docker build, since Rocky's binaries don't run on a build machine without AVX2 (the devcontainer has none). `image:build:qemu` passes `cpu_model` to templates that declare it
 - Roles name Debian packages; `grayspace-host`'s `gs_rpm_names` maps them for dnf. Per-family differences live in the roles: BIND's `/etc/named.conf` and `/var/named` (`dns/vars/main.yml`), `smb` for `smbd`, nginx's `conf.d`, no debconf or `/etc/mailname`, the share's `samba_share_t` label under SELinux
 - Proxmox sets up a Rocky container (ostype `centos`) with NetworkManager keyfiles it rewrites at every start; `grayspace-host` keeps management DHCP in check with a dispatcher script and `dns=none`
-- Unpublished until the `images-2026.12` release; bump `image_version` for every published build
+- Bump `image_version` for every published build
 
 ### The GraySpace Kali Desktop Image
 
 An attacker workstation for enclaves (`packer/kali-desktop-lxc/`, catalog image `grayspace-kali-desktop`, feature `desktop`, `os_family` `kali`, contract 1.32): Kali's container image `kalilinux/kali-last-release`, pinned by digest, made bootable as a Proxmox container (systemd-sysv, sshd, ifupdown2 and dhclient; Proxmox maps `kali-rolling` to its Debian setup and rewrites `/etc/network/interfaces` at every start, so `grayspace-host` uses the dhclient hooks), with `kali-linux-headless` without recommends (they add 3 GB of libraries, not tools), Burp Suite and Wireshark, and the GraySpace desktop: the build installs `packer/desktop-lxc/files` from there, rewriting Firefox to Kali's Firefox ESR (its policies also go to `/etc/firefox-esr/policies`), with desktop icons for the tools. Every service the tools enable (PostgreSQL, INetSim, ...) is turned off. Only `ghosts-client` lists `kali`.
 
 - `task image:build:kali-desktop` into `packer/kali-desktop-lxc/output/grayspace-kali-desktop-<version>.tar.zst`; about 7 GB installed, so Docker needs about 15 GB free. A GitHub release asset must be under 2 GiB, which the build checks: it compresses with `zstd --ultra -22` and leaves out documentation (but copyrights), translations (but English) and Python bytecode (dpkg `path-exclude` in `/etc/dpkg/dpkg.cfg.d/90-grayspace`, which also applies to what users install later). `image_version` is `<Kali release>-<build>`: bump it for every published build, and the digest with each Kali release
-- Unpublished until the `images-2026.12` release
 
 ### The Login Message
 

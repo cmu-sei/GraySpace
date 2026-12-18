@@ -91,7 +91,7 @@ class Instance(unittest.TestCase):
         self.assertEqual(edge["interfaces"][1], {"bridge": "s000", "address": "192.168.0.1/24", "gateway": None})
         # The base's copy of the GraySpace image (terraform/routers.tf), uploaded by default: no hook
         # script, and no download of the edges' own
-        self.assertEqual(out["edge_template"], "local:vztmpl/abc-base-grayspace-alpine-3.24-1.tar.zst")
+        self.assertEqual(out["edge_template"], "local:vztmpl/abc-base-grayspace-alpine-3.24-2.tar.zst")
         self.assertNotIn("edge_hook_script", out)
         host = out["lxc_hosts"]["mb-web01"]
         self.assertEqual((host["bridge"], host["address"], host["gateway"], host["resolver"]), ("s001", "192.168.20.10/24", "192.168.20.1", "8.8.8.8"))
@@ -106,10 +106,10 @@ class Instance(unittest.TestCase):
             env = render.RenderEnv.from_env({"TF_VAR_environment_id": "abc", "TF_VAR_proxmox_filestore": "local", **env})
             return render.instance_tfvars(alloc, IMAGES, env)["edge_template"]
 
-        self.assertEqual(edge_template(), "local:vztmpl/abc-base-grayspace-alpine-3.24-1.tar.zst")
-        self.assertEqual(edge_template(TF_VAR_alpine_image_transfer="upload"), "local:vztmpl/abc-base-up-grayspace-alpine-3.24-1.tar.zst")
-        self.assertEqual(edge_template(TF_VAR_alpine_image_url="http://mirror.example/x/grayspace-alpine-3.24-2.tar.zst"),
-                         "local:vztmpl/abc-base-grayspace-alpine-3.24-2.tar.zst")
+        self.assertEqual(edge_template(), "local:vztmpl/abc-base-grayspace-alpine-3.24-2.tar.zst")
+        self.assertEqual(edge_template(TF_VAR_alpine_image_transfer="upload"), "local:vztmpl/abc-base-up-grayspace-alpine-3.24-2.tar.zst")
+        self.assertEqual(edge_template(TF_VAR_alpine_image_url="http://mirror.example/x/grayspace-alpine-3.24-3.tar.zst"),
+                         "local:vztmpl/abc-base-grayspace-alpine-3.24-3.tar.zst")
         self.assertNotIn(catalog.EDGE_IMAGE, alloc.images)
 
     def test_the_transfer_default_is_the_bases(self):

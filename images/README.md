@@ -23,8 +23,8 @@ image of the base's routers, core DNS and CAs, which read its URL from this file
 slice edge, which uses the base's copy rather than downloading it. `TF_VAR_alpine_image_url`
 overrides the URL, and `TF_VAR_alpine_image_transfer` whether the node downloads it or Terraform
 uploads it (`terraform/routers.tf`). Its file name carries the
-build (`grayspace-alpine-3.24-1.tar.zst`): publish each build under a new name. GraySpace's images
-are assets of the repository's GitHub releases (`images-<date>`, e.g. `images-2026.11`).
+build (`grayspace-alpine-3.24-2.tar.zst`): publish each build under a new name. GraySpace's images
+are assets of the repository's GitHub releases (`images-<date>`, e.g. `images-2027.01`).
 
 `grayspace-ghosts-lxc` (`packer/ghosts-lxc/`, `task image:build:ghosts-lxc`) is the GraySpace Ubuntu
 container with the GHOSTS client built in. Its version names the Ubuntu release, the GHOSTS release
