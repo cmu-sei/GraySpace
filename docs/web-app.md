@@ -167,9 +167,9 @@ Click a CA card to open its detail modal, which shows:
 
 - **CA information** — name, IP address, hosting router, ISP, location, deployment status
 - **Issue Certificate form** — enter a domain name to issue a new certificate from this CA
-- **Certificates table** — all certificates issued by this CA with serial, subject, dates, and status
+- **Certificates table** — all certificates issued by this CA's web UI with subject, owner, serial, dates, and status. The owner is an account of the CA's own web UI (users of the simulated internet register there and see only their own certificates), or `grayspace` for what GraySpace issued: an enclave's certificates, noted with the enclave, and those issued here. See [Accounts on a CA's Web UI](services.md#accounts-on-a-cas-web-ui)
 - **Download links** — after issuing, download the `.crt` and `.key` files separately
-- **Revoke button** — revoke any active certificate
+- **Revoke button** — revoke any active certificate, whoever owns it. Revoking stops the CA from renewing the certificate; clients accept it until it expires, since the CAs publish no revocation list
 
 ### Issuing certificates
 

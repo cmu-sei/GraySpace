@@ -583,6 +583,23 @@
         state: started
         enabled: true
 
+    # The app runs its new version before the play ends: at its start it makes its accounts
+    # database and its admin token (what GraySpace's requests carry), moves the certificates it
+    # listed before it had accounts, and has this CA issue the certificate it serves HTTPS with
+    - name: Restart step-ca and the CA web UI when they changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for the CA web UI to serve HTTPS with its certificate from this CA
+      ansible.builtin.uri:
+        url: "https://{{ service_ip }}:8443/api/root"
+        ca_path: /etc/step-ca/certs/root_ca.crt
+        use_proxy: false
+      register: ca_web_ui_https
+      # The app waits for step-ca, then has it issue the certificate: seconds, but a busy node takes longer
+      retries: 40
+      delay: 3
+      until: ca_web_ui_https.status == 200
+
   handlers:
     - name: Restart step-ca
       ansible.builtin.service:

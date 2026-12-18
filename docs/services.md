@@ -72,9 +72,12 @@ Certificates can be requested through two interfaces:
 
 **In-simulation web UI** (accessible from within the topology):
 
-- Browse to the CA's service IP on port 80 (e.g., `http://63.140.38.10`)
+- Browse to the CA's service IP (e.g., `http://63.140.38.10`). Port 80 redirects to the page, served over HTTPS on port 8443 with a certificate the CA issues to itself (step-ca itself has port 443), so guests that trust the GraySpace CAs get no warning
+- Create an account (a name and a password of 8 characters or more), or sign in
 - Enter a domain name and click "Issue Certificate"
 - Download the `.crt` and `.key` files
+
+See [Accounts on a CA's Web UI](#accounts-on-a-cas-web-ui) for what an account sees.
 
 **GraySpace management web app** (Core Services → Certificate Authorities):
 
@@ -92,6 +95,24 @@ POST /api/v1/ca/certificates/issue
 }
 ```
 
+### Accounts on a CA's Web UI
+
+Each CA's web UI has its own accounts, which users of the simulated internet register themselves. An account belongs to one CA: the same person registers again at another CA.
+
+- A signed-in user issues certificates and sees and revokes their own, and nobody else's. Asking to revoke someone else's certificate is answered as one that doesn't exist
+- Anyone with an account can still issue for any name: there is no domain validation
+- Names have 3 to 32 characters (lowercase letters, digits, `.`, `_`, `-`, starting with a letter); passwords 8 or more. A user can change their password, which signs out their other sessions. There is no password reset: register another account
+- Passwords are stored hashed (scrypt, a salt per account) in a SQLite database on the CA, `/etc/step-ca/web-ui/ca-web-ui.db`; the session is a signed cookie. Failed sign-ins (10 in 5 minutes) and registrations (60 an hour) are limited per client address; a site behind NAT is one address
+- The root certificate stays public: `http://<CA>/api/root`, also over plain HTTP
+
+**GraySpace is the admin.** The app makes a random admin token on the CA, in `/etc/step-ca/web-ui/admin.token`, which only root reads. GraySpace reads it on the CA itself, in the same SSH command that asks the app (`curl` to `http://localhost`, the one client plain HTTP still serves), so the token never leaves the host. With it GraySpace lists every certificate with its owner, issues and revokes any:
+
+- What GraySpace issues belongs to the owner `grayspace`, a name no account can take: the certificates of enclaves (noted with the enclave, e.g. `enclave mb`) and those issued in the CAs tab (noted with who asked). No user of a CA's page sees them
+- Certificates a CA issued before its web UI had accounts became `grayspace`'s when the new app first started; the old list is kept on the CA as `/etc/step-ca/issued_certs.json.migrated`
+- The CAs tab lists every certificate with its owner
+
+A deployed core's CAs get the accounts at their next `task configure` (or the API's configure job). Until then GraySpace works with the old app as before, and its list has no owners.
+
 ### Certificate Properties
 
 - Issued without domain validation (no DNS-01 challenge in current implementation)
@@ -101,7 +122,9 @@ POST /api/v1/ca/certificates/issue
 
 ### Revoking Certificates
 
-Certificates can be revoked through the GraySpace web app (click the "Revoke" button in the CA detail modal) or via the API:
+Revoking a certificate stops the CA from renewing it, and nothing else: the CAs publish no revocation list (no CRL or OCSP is configured), so clients accept a revoked certificate until it expires (24 hours by default; an enclave's certificates 720 hours). The CA's page and the CAs tab say so where they revoke.
+
+A user revokes their own certificates on the CA's web UI. Any certificate can be revoked through the GraySpace web app (click the "Revoke" button in the CA detail modal) or via the API, which ask the CA's web UI, so its list and the owner's own show it as revoked:
 
 ```
 POST /api/v1/ca/{hostname}/certificates/revoke

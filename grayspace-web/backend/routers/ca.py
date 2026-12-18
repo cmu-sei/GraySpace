@@ -2,6 +2,7 @@
 from fastapi import APIRouter, HTTPException
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
+from services import request_user
 from services.ca_service import ca_service
 from services.topology_service import topology_service
 import logging
@@ -34,15 +35,35 @@ class RevokeCertResult(BaseModel):
     message: str
 
 
+class CaCertificate(BaseModel):
+    serial: str = Field(..., description="The serial number, in decimal (hexadecimal from a CA whose app has no accounts yet)")
+    subject: str = ""
+    names: List[str] = Field(default_factory=list, description="Every name the certificate is for")
+    not_before: str = ""
+    not_after: str = ""
+    status: str = Field(default="active", description="`active` or `revoked`. Revoked means the CA won't renew it: no CRL or "
+                        "OCSP is configured, so clients accept it until it expires")
+    revoked_at: Optional[str] = None
+    owner: Optional[str] = Field(default=None, description="Whose it is: an account of the CA's web app, or `grayspace` for what "
+                                 "GraySpace issued (enclaves, the CA view) and what the CA issued before its app had accounts. "
+                                 "None from a CA whose app has no accounts yet")
+    note: Optional[str] = Field(default=None, description="What GraySpace issued it for, e.g. `enclave mb`")
+
+
+class CaCertificateList(BaseModel):
+    hostname: str
+    certificates: List[CaCertificate]
+
+
 @router.get("/servers")
 def get_ca_servers() -> List[Dict[str, Any]]:
     """List all CA servers with their deployment status."""
     return topology_service.get_ca_servers()
 
 
-@router.get("/{hostname}/certificates")
+@router.get("/{hostname}/certificates", response_model=CaCertificateList)
 async def get_certificates(hostname: str) -> Dict[str, Any]:
-    """Get certificates issued by a specific CA."""
+    """Every certificate a CA's web app has issued, with its owner: the accounts' and GraySpace's."""
     ca_servers = {s["hostname"]: s for s in topology_service.get_ca_servers()}
     if hostname not in ca_servers:
         raise HTTPException(status_code=404, detail=f"CA server '{hostname}' not found")
@@ -65,7 +86,9 @@ async def issue_certificate(request: IssueCertRequest):
         raise HTTPException(status_code=400, detail="Domain is required")
 
     try:
-        result = await ca_service.issue_certificate(domain, request.ca_hostname)
+        # GraySpace's own on the CA (owner grayspace), with who asked
+        user = request_user.current()
+        result = await ca_service.issue_certificate(domain, request.ca_hostname, note=f"by {user}" if user else None)
         if not result["success"]:
             raise HTTPException(status_code=400, detail=result["message"])
         # A tracked change: Reset changes revokes it

@@ -202,6 +202,14 @@ error `NO_CUSTOMER_NET`.
 Since 1.40 a deployment's `summary.active_job` is the job as it was started: during a rollout the rollout itself, whose
 `stage` says where it is (`base`, `create:<id>`), not the job that stage runs; an enclave's job only when it was
 started on its own; and a queued destroy of the core while its enclaves are destroyed first.
+Since 1.41 each core CA's web app has its own accounts, which users of the simulated internet register themselves: a
+user issues, sees and revokes their own certificates there and nobody else's. An account is one CA's. The page is
+served over HTTPS on port 8443, with a certificate the CA issues to itself (step-ca has 443), and port 80 redirects
+there. What GraySpace issues on a CA (an enclave's certificates, the web UI's CA view) belongs to `grayspace`, a name
+no account can take, so no user of a CA's page sees or revokes an enclave's certificate; GraySpace lists every
+certificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and
+revokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked
+certificate until it expires. A deployed core's CAs change at their next configure.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -234,7 +242,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.40.0",
+        version="1.41.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

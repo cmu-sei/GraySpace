@@ -65,7 +65,8 @@ class DnsCapabilities(BaseModel):
 class CertificateAuthority(BaseModel):
     hostname: str
     name: str = Field(..., description="e.g. GrayTrust")
-    ip: Optional[str] = Field(..., description="The CA's address (its ACME server and web UI)")
+    ip: Optional[str] = Field(..., description="The CA's address: step-ca on port 443, and its web UI on port 8443 (HTTPS, with that CA's own "
+                              "accounts; port 80 redirects there)")
     router: str
     isp: str
 
