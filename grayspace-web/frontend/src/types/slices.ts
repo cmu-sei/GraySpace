@@ -148,6 +148,14 @@ export interface Wan {
   gateway: string;
 }
 
+/** A site's edge router as a guest (contract 1.43) */
+export interface ManifestEdge {
+  hostname: string;
+  status: string;
+  mgmt_ip: string | null;
+  image: string;
+}
+
 export interface ManifestSite {
   name: string;
   router: string;
@@ -158,6 +166,7 @@ export interface ManifestSite {
   public_prefix: string | null;
   wans: Wan[];
   edge: string;
+  edge_host?: ManifestEdge | null;
   segments: { name: string; cidr: string; gateway: string }[];
 }
 

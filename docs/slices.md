@@ -302,7 +302,8 @@ reports `jobs: false`; slices can still be stored and validated there.
 
 ## The manifest
 
-`GET /api/v1/instances/{id}`: sites (router, ISP, location, WAN address, segments), hosts
+`GET /api/v1/instances/{id}`: sites (router, ISP, location, WAN address, segments, and the edge
+router as a guest in `edge_host`: Proxmox status, management address, image), hosts
 (hostname, address, public address, management address, DNS names, roles, labels, Proxmox status),
 DNS records and certificates. GHOSTS pre-registers machines from `hosts`.
 

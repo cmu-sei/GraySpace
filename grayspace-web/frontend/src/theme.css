@@ -346,4 +346,10 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .dns-card.gs-host-card.ok { border-left-color: var(--gs-ok); }
 .dns-card.gs-host-card.warn { border-left-color: var(--gs-warn); }
 .gs-host-card .dns-card-body { flex: 1; }
+/* A site's edge router, above the site's hosts */
+.gs-edge { border: 1px solid var(--gs-line); border-left: 4px solid #ff00aa; border-radius: 6px; padding: 7px 10px; margin-bottom: 10px; background: #141a21; }
+.gs-edge .gs-edge-name { font-weight: 600; }
+.gs-edge dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 6px 0 0; font-size: 12px; }
+.gs-edge dt { color: var(--gs-muted); }
+.gs-edge dd { margin: 0; }
 .gs-host-card-actions { display: flex; gap: 6px; align-items: center; padding: 0.5rem 0.75rem; border-top: 1px solid var(--gs-line); }

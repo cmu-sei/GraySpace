@@ -63,8 +63,11 @@ stored through the API or `task slice:up`; the UI doesn't edit them, and slices 
 are shown read-only.
 
 The **Enclaves** page lists instances with their state. A selected instance opens on its sites,
-each with its hosts as cards (address, image, management address, DNS names and roles) and their
-**Desktop**, **Console**, **Stop** and **Start**; internet hosts come last. **Map** jumps to a site.
+each with its edge router first (hostname, status, NAT or routed with the public prefix, each
+uplink's address and the core router it attaches to, its address on each segment, its management
+address and a **Console**), then its hosts as cards (address, image, management address, DNS names
+and roles) and their **Desktop**, **Console**, **Stop** and **Start**; internet hosts come last.
+**Map** jumps to a site.
 **⚙ Manage** has the rest: **Reset actions**, DNS records, certificates, the jobs (stage
 and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An instance with no hosts
 yet (being built, or failed) opens on Manage.

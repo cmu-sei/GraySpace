@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { apiService } from '../../services/api';
@@ -17,20 +17,22 @@ const view: InstanceView = {
   sites: [{
     name: 'home', router: 'rog-tor', isp: 'Rogers', location: 'Toronto', wan_ip: '64.231.0.2', routed: false, public_prefix: null,
     wans: [{ router: 'rog-tor', isp: 'Rogers', asn: 812, location: 'Toronto', customer_net: '64.231.0.0/24', bridge: 'v100', ip: '64.231.0.2', gateway: '64.231.0.1' }],
-    edge: 'rc-home-edge', segments: [{ name: 'home-lan', cidr: '192.168.0.0/24', gateway: '192.168.0.1' }],
+    edge: 'rc-home-edge', edge_host: { hostname: 'rc-home-edge', status: 'running', mgmt_ip: '10.0.5.9', image: 'grayspace-alpine' }, segments: [{ name: 'home-lan', cidr: '192.168.0.0/24', gateway: '192.168.0.1' }],
   }],
   hosts: [host('ws-01', 'grayspace-desktop'), host('ws-02', 'grayspace-desktop', { status: 'stopped' }), host('srv', 'grayspace-ubuntu-lxc'),
     host('web', 'grayspace-ubuntu-lxc', { site: null, segment: null, ip: '203.0.113.5' })],
   created: '2026-11-16T00:00:00+00:00', updated: '2026-11-16T00:00:00+00:00', error: null, stages_done: [], jobs: [],
 };
 
+const onOpenConsole = jest.fn();
+
 beforeEach(() => apiService.setDeployment('ex1'));
 afterEach(() => apiService.setDeployment(null));
 
-const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves/rc') => {
+const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves/rc', shown: InstanceView = view) => {
   const selected = at.split('?')[0].split('/')[4] ?? null;
   fakeServer((url) => {
-    if (url.includes('/api/v1/instances/rc')) return { body: view };
+    if (url.includes('/api/v1/instances/rc')) return { body: shown };
     if (url.includes('/api/v1/instances/')) return { status: 404, body: { detail: 'No such instance' } };
     if (url.includes('/api/v1/instances')) return { body: [{ id: 'rc', slice: ref, enclave: ref, state: 'ready', created: view.created, updated: view.updated, error: null, hosts: 4, sites: 1, last_job: null }] };
     if (url.includes('/api/v1/jobs')) return { body: [] };
@@ -43,10 +45,11 @@ const renderPage = (access = ['read', 'operate', 'build'], at = '/d/ex1/enclaves
     return undefined;
   });
   const onOpenDesktop = jest.fn();
+  onOpenConsole.mockClear();
   render(
     <MemoryRouter future={ROUTER_FUTURE} initialEntries={[at]}>
       <EnclavesPage deployment={deployment('ex1', { my_access: access })} selectedId={selected} onSelect={() => undefined}
-        onShowOnMap={() => undefined} onOpenConsole={() => undefined} onOpenDesktop={onOpenDesktop} />
+        onShowOnMap={() => undefined} onOpenConsole={onOpenConsole} onOpenDesktop={onOpenDesktop} />
     </MemoryRouter>,
   );
   return onOpenDesktop;
@@ -65,6 +68,49 @@ describe('enclave hosts', () => {
     renderPage(['read']);
     await screen.findByText('rc-ws-01');
     expect(screen.queryByRole('button', { name: 'Desktop' })).toBeNull();
+  });
+});
+
+describe("a site's edge router", () => {
+  const edge = async () => (await screen.findByText('rc-home-edge')).closest('.gs-edge') as HTMLElement;
+
+  it('is the first row of its site: uplink and core router, its address on each segment, NAT, status and management', async () => {
+    renderPage();
+    const row = await edge();
+    expect(row.parentElement).toBe(screen.getByRole('heading', { name: /^home/ }).parentElement);
+    expect(within(row).getByText('Uplink').nextElementSibling).toHaveTextContent('64.231.0.2 → rog-tor (Rogers, Toronto)');
+    expect(within(row).getByText('Segment').nextElementSibling).toHaveTextContent('home-lan 192.168.0.1/24');
+    expect(within(row).getByText('Management').nextElementSibling).toHaveTextContent('10.0.5.9');
+    expect(within(row).getByText('NAT')).toBeInTheDocument();
+    expect(within(row).getByText('running')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'Console' }));
+    expect(onOpenConsole).toHaveBeenCalledWith('rc-home-edge');
+  });
+
+  it('says routed with the public prefix, and lists every uplink', async () => {
+    const site = view.sites[0];
+    renderPage(undefined, undefined, {
+      ...view,
+      sites: [{ ...site, routed: true, public_prefix: '64.231.9.0/24', wans: [...site.wans, { ...site.wans[0], router: 'bel-tor', isp: 'Bell', ip: '70.24.0.2' }] }],
+    });
+    const row = await edge();
+    expect(within(row).getByText('Routed')).toHaveTextContent('Routed 64.231.9.0/24');
+    expect(within(row).getByText('Uplinks').nextElementSibling).toHaveTextContent('64.231.0.2 → rog-tor (Rogers, Toronto)70.24.0.2 → bel-tor (Bell, Toronto)');
+  });
+
+  it('has no console for readers, or while it is stopped, and no status in a manifest from before 1.43', async () => {
+    renderPage(['read']);
+    expect(within(await edge()).queryByRole('button', { name: 'Console' })).toBeNull();
+    cleanup();
+    const site = view.sites[0];
+    renderPage(undefined, undefined, { ...view, sites: [{ ...site, edge_host: { ...site.edge_host!, status: 'stopped' } }] });
+    expect(within(await edge()).getByText('stopped')).toBeInTheDocument();
+    expect(within(await edge()).queryByRole('button', { name: 'Console' })).toBeNull();
+    cleanup();
+    renderPage(undefined, undefined, { ...view, sites: [{ ...site, edge_host: undefined }] });
+    const row = await edge();
+    expect(within(row).queryByText('running')).toBeNull();
+    expect(within(row).queryByText('Management')).toBeNull();
   });
 });
 

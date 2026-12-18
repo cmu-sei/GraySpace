@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
+import { EdgeRow, STATUS_TONE } from '../../components/EdgeRow';
 import { ACTIVE, InstanceState } from '../../components/InstanceState';
 import { Tip } from '../../components/Tip';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
@@ -28,18 +29,16 @@ const hostGroups = (sites: ManifestSite[], hosts: ManifestHost[]) => {
   return groups;
 };
 
-const HOST_TONE: Record<string, string> = { running: 'ok', stopped: 'warn' };
-
 const HostCard: React.FC<{
   host: ManifestHost; multiSegment: boolean; canOperate: boolean; ready: boolean; busy: boolean; desktop: boolean;
   onDesktop: (hostname: string) => void; onConsole: (hostname: string) => void; onPower: (action: 'host.stop' | 'host.start') => void;
 }> = ({ host: h, multiSegment, canOperate, ready, busy, desktop, onDesktop, onConsole, onPower }) => {
   const running = h.status === 'running';
   return (
-    <div className={`dns-card gs-host-card ${HOST_TONE[h.status] ?? ''}`}>
+    <div className={`dns-card gs-host-card ${STATUS_TONE[h.status] ?? ''}`}>
       <div className="dns-card-header">
         <span className="dns-card-hostname">{h.hostname}</span>
-        <span className={`gs-pill ${HOST_TONE[h.status] ?? ''}`}>{h.status}</span>
+        <span className={`gs-pill ${STATUS_TONE[h.status] ?? ''}`}>{h.status}</span>
       </div>
       <div className="dns-card-body">
         <p><strong>IP:</strong> <span className="gs-mono">{h.ip}</span>{h.public_ip && <> · <span className="gs-mono">{h.public_ip}</span> public</>}</p>
@@ -257,12 +256,12 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
                       <h3>
                         {site ? site.name : 'Internet'}
                         {site && <span className="gs-muted gs-mono" style={{ fontWeight: 400, fontSize: 11 }}>
-                          {site.wans.map((w) => w.ip).join(', ')} · {site.segments.map((g) => `${g.name} ${g.cidr}`).join(', ')}
+                          {site.segments.map((g) => `${g.name} ${g.cidr}`).join(', ')}
                         </span>}
-                        {site && <Tip text={`Edge ${site.edge}, attached to ${site.wans.map((w) => `${w.router} (${w.isp}${w.location ? `, ${w.location}` : ''})`).join(', ')}${site.routed ? `. Routed ${site.public_prefix}` : ''}`} />}
                         <span className="gs-spacer" />
                         {site && <button className="gs-btn ghost sm" onClick={() => showSite(site.name)}>Map</button>}
                       </h3>
+                      {site && <EdgeRow site={site} onConsole={canOperate ? onOpenConsole : undefined} />}
                       {hosts.length === 0 ? <div className="gs-muted">No hosts.</div> : (
                         <div className="dns-cards-grid">
                           {hosts.map((h) => <HostCard key={h.hostname} host={h} multiSegment={(site?.segments.length ?? 0) > 1}

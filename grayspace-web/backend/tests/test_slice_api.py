@@ -223,6 +223,9 @@ class Instances(Api):
         ws = next(h for h in view["hosts"] if h["name"] == "ws-01")
         self.assertEqual((ws["hostname"], ws["ip"], ws["labels"]), ("mb-ws-01", "192.168.0.10", {"ghosts.pool": "tellers"}))
         self.assertEqual(view["jobs"], [created["job"]["id"]])
+        # The edge router as a guest: the status every instance guest is looked up for, its management address and image
+        self.assertEqual(view["sites"][0]["edge_host"],
+                         {"hostname": "mb-hq-edge", "status": "running", "mgmt_ip": "10.0.0.7", "image": "grayspace-alpine"})
         r = self.client.delete("/api/v1/instances/mb")
         self.assertEqual(r.status_code, 202)
         # The queued create is cancelled; a second destroy is refused

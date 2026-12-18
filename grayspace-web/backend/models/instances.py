@@ -129,6 +129,13 @@ class ManifestSegment(BaseModel):
     gateway: str
 
 
+class ManifestEdge(BaseModel):
+    hostname: str
+    status: str = Field(..., description="Proxmox status: running, stopped or unknown")
+    mgmt_ip: Optional[str]
+    image: str
+
+
 class ManifestSite(BaseModel):
     name: str
     router: str = Field(..., description="The core router of the (first) WAN")
@@ -139,6 +146,8 @@ class ManifestSite(BaseModel):
     public_prefix: Optional[str] = None
     wans: List[Wan] = Field(default_factory=list, description="Every WAN; more than one when dual-homed")
     edge: str
+    edge_host: Optional[ManifestEdge] = Field(None, description="The site's edge router as a guest (1.43): its status, "
+                                              "management address and image. Its addresses are the WANs' `ip` and the segments' `gateway`")
     segments: List[ManifestSegment]
 
 

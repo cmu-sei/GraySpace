@@ -9,15 +9,17 @@ from models.instances import (
     InstanceRecord,
     Manifest,
     ManifestCertificate,
+    ManifestEdge,
     ManifestHost,
     ManifestRecord,
     ManifestSegment,
     ManifestSite,
 )
+from services.slices.catalog import EDGE_IMAGE
 
 
 def build(record: InstanceRecord, statuses: Optional[Dict[str, str]] = None) -> Manifest:
-    """statuses: {hostname: Proxmox status}; hosts missing from it are 'unknown'."""
+    """statuses: {hostname: Proxmox status}; hosts and edges missing from it are 'unknown'."""
     statuses = statuses or {}
     alloc = record.allocation
     fqdns: Dict[str, list] = {}
@@ -34,6 +36,8 @@ def build(record: InstanceRecord, statuses: Optional[Dict[str, str]] = None) -> 
             sites.append(ManifestSite(
                 name=s.name, router=first.router, isp=first.isp, location=first.location, wan_ip=first.ip,
                 routed=s.routed, public_prefix=s.public_prefix, wans=s.wans, edge=s.edge,
+                edge_host=ManifestEdge(hostname=s.edge, status=statuses.get(s.edge, "unknown"),
+                                       mgmt_ip=record.mgmt_ips.get(s.edge), image=EDGE_IMAGE),
                 segments=[ManifestSegment(name=g.name, cidr=g.cidr, gateway=g.gateway) for g in s.segments],
             ))
         for h in alloc.hosts:

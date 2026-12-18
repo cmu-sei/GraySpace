@@ -215,6 +215,8 @@ their routers and services, an enclave's hosts, and for a rollout a branch for e
 guest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and
 Ansible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build
 nothing.
+Since 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management
+address and image).
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -247,7 +249,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.42.0",
+        version="1.43.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )
