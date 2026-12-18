@@ -40,6 +40,42 @@ def read_json(path: Path) -> Optional[Dict]:
         raise failed(path, e) from None
 
 
+@contextlib.contextmanager
+def locked(name: str) -> Iterator[None]:
+    """Around a read-modify-write of what `name` names under the deployments root (<root>/.<name>.lock)."""
+    lock = settings.root / f".{name}.lock"
+    f = None
+    try:
+        settings.root.mkdir(parents=True, exist_ok=True)
+        f = open(lock, "a")
+        fcntl.flock(f, fcntl.LOCK_EX)
+    except OSError as e:
+        if f is not None:
+            with contextlib.suppress(OSError):
+                f.close()
+        raise failed(lock, e) from None
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(f, fcntl.LOCK_UN)
+            f.close()
+
+
+def write_json(path: Path, data: Dict) -> None:
+    """Atomically, mode 0600: readers see the old file or the new one."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        raise failed(path, e) from None
+
+
 class Store:
     """A JSON file under the deployments root, re-read when it changes on disk."""
 
@@ -50,25 +86,8 @@ class Store:
     def path(self) -> Path:
         return settings.root / self.name
 
-    @contextlib.contextmanager
-    def locked(self) -> Iterator[None]:
-        lock = settings.root / f".{self.name}.lock"
-        f = None
-        try:
-            settings.root.mkdir(parents=True, exist_ok=True)
-            f = open(lock, "a")
-            fcntl.flock(f, fcntl.LOCK_EX)
-        except OSError as e:
-            if f is not None:
-                with contextlib.suppress(OSError):
-                    f.close()
-            raise failed(lock, e) from None
-        try:
-            yield
-        finally:
-            with contextlib.suppress(OSError):
-                fcntl.flock(f, fcntl.LOCK_UN)
-                f.close()
+    def locked(self):
+        return locked(self.name)
 
     def read(self) -> Dict:
         path = self.path()
@@ -90,14 +109,6 @@ class Store:
     def write(self, data: Dict) -> None:
         path = self.path()
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=2, sort_keys=True)
-                f.write("\n")
-            os.replace(tmp, path)
-        except OSError as e:
-            raise failed(path, e) from None
+            write_json(path, data)
         finally:
             self._cache.pop(str(path), None)

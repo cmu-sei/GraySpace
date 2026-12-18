@@ -2,6 +2,9 @@
  * The control plane's resources: sign-in, users, deployments, the audit log and nodes
  * (openapi/grayspace-v1.json, docs/deployments.md).
  */
+import { EnclaveSpec } from './build';
+import { Finding, LibraryRef } from './slices';
+
 export type Role = 'admin' | 'builder' | 'user';
 
 export interface User {
@@ -88,6 +91,16 @@ export interface DeploymentSummary {
   last_core_job?: JobBrief | null;
   updated?: string | null;
   draft?: { saved: boolean; changes: boolean | null } | null;
+  /** What it allocates now (1.48); null from a backend that doesn't say */
+  usage?: Usage | null;
+}
+
+/** What a deployment's guests were given on its node: allocations, not what they use (contract 1.48). */
+export interface Usage {
+  guests: number;
+  cores: number;
+  memory_mib: number;
+  disk_gib: number;
 }
 
 export interface Member {
@@ -288,6 +301,76 @@ export interface AuditEntry {
   ip?: string;
 }
 
+/** The enclave library (GET /api/v1/library/enclaves, contract 1.47): enclaves published for every deployment. */
+export interface PublishedVersion {
+  number: number;
+  /** sha256:<hex> of the spec */
+  version: string;
+  published_by: string;
+  published: string;
+  note: string;
+  /** The core version it was valid on when published, and its scope */
+  core: string;
+  scope: string;
+  deployment: string;
+  description: string;
+  sites: number;
+  hosts: number;
+}
+
+export interface PublishedEnclave {
+  slug: string;
+  publisher: string;
+  /** You may publish new versions of it and unpublish it: its publisher, or an admin */
+  mine: boolean;
+  latest: number;
+  /** Newest first */
+  versions: PublishedVersion[];
+}
+
+export interface PublishedSpec extends PublishedVersion {
+  slug: string;
+  spec: EnclaveSpec;
+}
+
+export interface SensitiveValue {
+  path: string;
+  kind: 'secret' | 'address';
+  /** The first address found; never a secret's value */
+  value?: string | null;
+  count: number;
+}
+
+export interface PublishRequest {
+  deployment: string;
+  slug: string;
+  version?: string | null;
+  publish_as?: string | null;
+  note?: string;
+}
+
+export interface PublishResult {
+  slug: string;
+  number: number;
+  version: string;
+  core: string;
+  scope: string;
+  valid: boolean;
+  findings: Finding[];
+  sensitive: SensitiveValue[];
+  /** Null for a dry run */
+  published?: PublishedVersion | null;
+}
+
+export interface UseResult {
+  deployment: string;
+  slug: string;
+  version: string;
+  created: boolean;
+  library: LibraryRef;
+  findings: Finding[];
+}
+
 export interface NodeInfo {
   connection?: string | null;
   connection_name?: string | null;
@@ -297,9 +380,31 @@ export interface NodeInfo {
   capacity: {
     cpus: number | null; cpu_usage: number | null; memory_total: number | null; memory_free: number | null;
     storage?: string | null; storage_total?: number | null; storage_free?: number | null;
+    /** The file storage, for images and templates (1.48) */
+    filestore?: string | null; filestore_total?: number | null; filestore_free?: number | null;
   } | null;
+  /** What each of its deployments allocates there (1.48); null for one whose backend didn't answer: unknown, not nothing */
+  usage?: Record<string, Usage | null>;
   locked: boolean;
+  /** The deployment that holds the lock, by the holder's own record (1.48; a guess before) */
   lock_holder: string | null;
+  /** Who holds the lock; null when nobody does, or the holder left no record that can be believed */
+  lock?: LockHolder | null;
+}
+
+/** What a cluster lock's holder wrote into the lock file: an API job, or a task from the command line (job null). */
+export interface LockHolder {
+  deployment: string | null;
+  job: string | null;
+  command?: string | null;
+  pid?: number | null;
+  since?: string | null;
+}
+
+/** POST /api/v1/deployments/{id}/jobs/{job}/force-cancel: the job afterwards, and whether its backend was restarted to stop it. */
+export interface ForceCancel {
+  job: { id: string; state: string } | null;
+  restarted: boolean;
 }
 
 export interface UpdateDeployment {
@@ -310,4 +415,6 @@ export interface UpdateDeployment {
   options?: DeploymentOptions;
   /** Write-only; empty clears it. Build access may send it alone, while nothing is deployed. */
   router_password?: string;
+  /** Admins: hand it to this builder or admin; the owner before stays as a member (1.48) */
+  owner?: string;
 }

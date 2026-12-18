@@ -155,6 +155,7 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(var(--gs-pad) * 1.3); }
 .gs-table { width: 100%; border-collapse: collapse; }
 .gs-table th { text-align: left; color: var(--gs-muted); font-weight: 500; font-size: 11px; padding: 5px 7px; border-bottom: 1px solid var(--gs-line); }
+.gs-table th button { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .gs-table td { padding: 6px 7px; border-bottom: 1px solid #1d252f; }
 .gs-empty { text-align: center; padding: 40px 20px; color: var(--gs-muted); }
 .gs-seg { display: inline-flex; border: 1px solid var(--gs-line); border-radius: 6px; overflow: hidden; }
@@ -365,3 +366,42 @@ a.gs-btn { text-decoration: none; display: inline-block; }
 .gs-edge dt { color: var(--gs-muted); }
 .gs-edge dd { margin: 0; }
 .gs-host-card-actions { display: flex; gap: 6px; align-items: center; padding: 0.5rem 0.75rem; border-top: 1px solid var(--gs-line); }
+/* An enclave's network diagram (components/topology): monospace throughout, as its layout measures text by the character */
+.gs-topo { overflow-x: auto; }
+.gs-topo > svg { display: block; max-width: 100%; height: auto; font-family: var(--gs-mono); }
+.gs-topo-link { fill: none; stroke: var(--gs-faint); stroke-width: 1.3; }
+/* Uplinks and the edge in the colour of the map's sites and attachment lines */
+.gs-topo-link.uplink { stroke: #ff00aa; stroke-dasharray: 4 3; }
+.gs-topo-addr { font-size: 9.5px; fill: var(--gs-muted); }
+.gs-topo-shape { fill: var(--gs-panel2); stroke: var(--gs-faint); stroke-width: 1.2; }
+.gs-topo-node.edge .gs-topo-shape { stroke: #ff00aa; }
+.gs-topo-rail { stroke: var(--gs-muted); stroke-width: 3; }
+.gs-topo-inner { fill: none; stroke: var(--gs-faint); stroke-width: 1; }
+.gs-topo-label { font-size: 10.5px; font-weight: 600; fill: var(--gs-text); }
+.gs-topo-sub { font-size: 9.5px; fill: var(--gs-muted); }
+/* Running is a filled mark, anything else a ring: not by colour alone */
+.gs-topo-status { fill: none; stroke: var(--gs-muted); stroke-width: 1.6; }
+.gs-topo-node.ok .gs-topo-status { fill: var(--gs-ok); stroke: var(--gs-ok); }
+.gs-topo-node.warn .gs-topo-status { stroke: var(--gs-warn); }
+.gs-topo-node[role="button"] { cursor: pointer; outline: none; }
+.gs-topo-node[role="button"]:hover .gs-topo-shape { stroke: var(--gs-text); }
+.gs-topo-node.selected .gs-topo-shape { fill: var(--gs-selected); stroke: var(--gs-accent); stroke-width: 2; }
+.gs-topo-focus { fill: none; stroke: var(--gs-accent); stroke-width: 1.5; stroke-dasharray: 3 2; visibility: hidden; }
+.gs-topo-node:focus-visible .gs-topo-focus { visibility: visible; }
+.gs-topo-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--gs-muted); }
+.gs-topo-legend span { display: inline-flex; align-items: center; gap: 5px; }
+/* The selected node's card or row, under the diagram on the Enclaves page. */
+.gs-topo-hint { margin-top: 8px; }
+/* Sticks to the bottom of the page under a diagram taller than it: over the page's own padding, which sticky leaves out */
+.gs-topo-detail { position: sticky; bottom: calc(var(--gs-pad) * -1.6); display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 10px 0 8px; border-top: 1px solid var(--gs-line); background: var(--gs-panel); }
+.gs-topo-detail > :first-child { flex: 0 1 460px; min-width: 0; margin-bottom: 0; }
+.gs-contents-network { display: block; margin: 0 0 6px; }
+.gs-contents .gs-topo { margin-bottom: 10px; }
+/* A site's network on the map (MapView's SiteOverlay, SiteNetwork), and the pane's button that opens it */
+.gs-site-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gs-app .gs-site-popup .leaflet-popup-content { margin: 8px 12px 10px; font-size: 12px; line-height: 1.4; }
+.gs-site-network-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-weight: 600; }
+.gs-site-network-head button { font-size: 18px; line-height: 1; padding: 0 4px; color: var(--gs-muted); }
+.gs-site-network-head button:hover { color: var(--gs-text); }
+.gs-site-network-body { overflow: auto; }
+.gs-site-network-chosen { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--gs-line); font-size: 11.5px; }

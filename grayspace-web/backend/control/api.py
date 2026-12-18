@@ -4,11 +4,12 @@ import contextlib
 import json
 import time
 from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 
-from control import access, auth, desktop_access, platform, reachability, registry, users
+from control import access, audit, auth, desktop_access, platform, reachability, registry, users
 from control.access import Principal
 from control.models import (
     BaseSummary,
@@ -17,6 +18,7 @@ from control.models import (
     DeploymentDetail,
     DeploymentSummary,
     DesktopAccess,
+    ForceCancel,
     Members,
     UpdateDeployment,
     secret_names,
@@ -36,6 +38,15 @@ async def worker_get(deployment_id: str, path: str, timeout: float = 5.0, params
     headers = {"Authorization": f"Bearer {settings.api_token}"} if settings.api_token else {}
     async with client(deployment_id, timeout=timeout) as c:
         r = await c.get(path, headers=headers, params=params)
+        r.raise_for_status()
+        return r.json()
+
+
+async def worker_post(deployment_id: str, path: str, user: str, timeout: float = 10.0):
+    """A write on the caller's behalf: the worker gets the service token and their name, as through the proxy."""
+    headers = {"Authorization": f"Bearer {settings.api_token}", "X-Grayspace-User": user}
+    async with client(deployment_id, timeout=timeout) as c:
+        r = await c.post(path, headers=headers)
         r.raise_for_status()
         return r.json()
 
@@ -180,6 +191,54 @@ async def _nothing_deployed(record: Dict, action: str):
                                  f"(DELETE /deployments/{deployment_id}/api/v1/core) before you {action}")
 
 
+def _detail(response: httpx.Response) -> str:
+    try:
+        return str(response.json()["detail"])
+    except (ValueError, KeyError, TypeError):
+        return response.text[:300]
+
+
+def _admin(principal: Principal, what: str):
+    if not principal.can("deployments:all"):
+        raise HTTPException(403, f"Only admins {what}")
+
+
+async def _answers(deployment_id: str) -> bool:
+    if not supervisor.running(deployment_id):
+        return False
+    try:
+        await worker_get(deployment_id, "/health", timeout=5)
+    except (httpx.HTTPError, OSError, ValueError):
+        return False
+    return True
+
+
+def _nothing_in_state(record: Dict):
+    """409 unless every Terraform state in the deployment's work tree can be read and has no resources."""
+    problems = registry.state_problems(record)
+    if problems:
+        raise HTTPException(409, f"Deployment '{record['id']}' can't be removed by force: its Terraform state doesn't show that nothing "
+                                 f"is left on the cluster ({'; '.join(problems)}). Removing it would leave those guests with nothing "
+                                 "that knows of them: get its backend to answer and destroy them, or destroy them with Terraform "
+                                 f"in {registry.work_dir(record)}")
+
+
+def _new_owner(record: Dict, username: str) -> Optional[str]:
+    """The access the owner before keeps as a member, once the new owner is checked: 422 unless
+    they are a builder or admin who can sign in (an owner builds, and only builders build)."""
+    user = users.get(username)
+    if user is None:
+        raise HTTPException(422, f"No user '{username}'")
+    if user.get("disabled"):
+        raise HTTPException(422, f"'{username}' is disabled")
+    if user["role"] == "user":
+        raise HTTPException(422, f"'{username}' is a user: only builders and admins own deployments")
+    previous = users.get(record.get("owner") or "")
+    if previous is None:
+        return None
+    return "use" if previous["role"] == "user" else "build"
+
+
 async def _no_player_view(record: Dict):
     """409 while the deployment has a Player view: the rollout removes it (a draft without player)."""
     try:
@@ -231,16 +290,21 @@ RETRY_OPTIONS = {"auto_retry", "auto_retry_attempts"}
 
 
 @router.patch("/{deployment_id}", response_model=Deployment)
-async def update_deployment(deployment_id: str, body: UpdateDeployment, principal: Principal = Depends(auth.current)):
+async def update_deployment(deployment_id: str, body: UpdateDeployment, request: Request, principal: Principal = Depends(auth.current)):
     """name and description change any time; placement (a connection and node), options and
     router_password only while nothing is deployed, and the worker restarts with them (owners and
     admins; router_password on its own, members with build access too). The Player options change
-    while deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default: admins. proxmox
-    and credentials are the connection's: refused."""
+    while deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default and
+    owner: admins. The owner before stays as a member (build access; use for a user). proxmox and
+    credentials are the connection's: refused."""
     only_password = body.model_fields_set == {"router_password"}
     record = _get(deployment_id, principal, "build" if only_password else "members:manage")
     if body.default is not None and not principal.can("deployments:all"):
         raise HTTPException(403, "Only admins choose the default deployment")
+    previous_access = None
+    if body.owner is not None:
+        _admin(principal, "change a deployment's owner")
+        previous_access = _new_owner(record, body.owner)
     _call(registry.refuse_legacy, body)
     settings_change = any(v is not None for v in (body.placement, body.options, body.router_password))
     options = body.options.model_dump(exclude_none=True) if body.options is not None else {}
@@ -253,8 +317,12 @@ async def update_deployment(deployment_id: str, body: UpdateDeployment, principa
         await _no_player_view(record)
     if settings_change and not only_player:
         await _nothing_deployed(record, "change the router password" if only_password else "change where it runs")
+    before = record
     record = await asyncio.to_thread(_call, registry.update, deployment_id, body, settings_change,
                                      platform.restricted(principal.can("platform:manage")))
+    if body.owner is not None and body.owner != record.get("owner"):
+        record = await asyncio.to_thread(_call, registry.set_owner, deployment_id, body.owner, previous_access)
+        audit.annotate(request.scope, detail=f"owner {record['owner']}, was {before.get('owner') or 'nobody'}")
     if settings_change and not only_retry:
         await supervisor.worker(deployment_id).restart()
     publish("deployment.updated", deployment_id)
@@ -313,13 +381,85 @@ async def restart_deployment(deployment_id: str, principal: Principal = Depends(
     return await view(record, principal)
 
 
-@router.delete("/{deployment_id}", status_code=204, responses={409: {"description": "Something is still deployed"}})
-async def delete_deployment(deployment_id: str, principal: Principal = Depends(auth.current)):
+# How long a job gets to stop on a cancel before its worker is restarted: the job sees the request
+# within runner.CANCEL_POLL_SECONDS, and a Terraform that is going to stop does so in a few more
+FORCE_CANCEL_SECONDS = 6.0
+JOB_FINISHED = ("succeeded", "failed", "cancelled")
+
+
+@router.post("/{deployment_id}/jobs/{job_id}/force-cancel", response_model=ForceCancel,
+             responses={403: {"description": "Only admins"}, 404: {"description": "No such deployment or job"},
+                        409: {"description": "The job has finished"}})
+async def force_cancel_job(deployment_id: str, job_id: str, request: Request, principal: Principal = Depends(auth.current)):
+    """Stop a job that a cancel doesn't stop (admins, since 1.48). The deployment's backend is asked
+    to cancel it (POST /deployments/{id}/api/v1/jobs/{job}/cancel) and gets a few seconds; if the job
+    is still running then, or the backend didn't take the cancel, the backend is restarted: it
+    interrupts the job's Terraform or Ansible and kills what doesn't stop, the cluster's lock goes
+    with it, and the job is cancelled when it starts again (failed, as interrupted, when the cancel
+    never reached it). Every other job running in the deployment stops too, as on any restart. A
+    queued job is only cancelled: it never starts."""
+    _get(deployment_id, principal)
+    _admin(principal, "force-cancel a job")
+    path = f"/api/v1/jobs/{quote(job_id, safe='')}"
+    job = None
+    if supervisor.running(deployment_id):
+        try:
+            job = await worker_post(deployment_id, f"{path}/cancel", principal.username)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (404, 409):  # no such job, or it has finished: the worker's words
+                raise HTTPException(e.response.status_code, _detail(e.response)) from None
+        except (httpx.HTTPError, OSError, ValueError):
+            pass
+        deadline = time.monotonic() + FORCE_CANCEL_SECONDS
+        while job is not None and job.get("state") == "running" and time.monotonic() < deadline:
+            await asyncio.sleep(0.5)
+            with contextlib.suppress(httpx.HTTPError, OSError, ValueError):
+                job = await worker_get(deployment_id, path)
+        if job is not None and job.get("state") != "running":
+            audit.annotate(request.scope, detail=f"job {job_id} {job.get('state')}: its backend took the cancel")
+            return ForceCancel(job=job, restarted=False)
+    await supervisor.worker(deployment_id).restart()
+    _summary_cache.pop(deployment_id, None)
+    job = None
+    if await supervisor.wait_ready(deployment_id, settings.worker_start_timeout):
+        with contextlib.suppress(httpx.HTTPError, OSError, ValueError):
+            job = await worker_get(deployment_id, path)
+    audit.annotate(request.scope, detail=f"job {job_id} {job.get('state') if job else 'unknown'}: its backend was restarted")
+    publish("deployment.updated", deployment_id)
+    return ForceCancel(job=job, restarted=True)
+
+
+@router.delete("/{deployment_id}", status_code=204, responses={403: {"description": "force is for admins"},
+                                                               409: {"description": "Something is still deployed"}})
+async def delete_deployment(deployment_id: str, request: Request,
+                            force: bool = Query(False, description="Admins (since 1.48): remove it though its backend doesn't answer, "
+                                                "when every Terraform state in its work tree can be read and has no resources"),
+                            principal: Principal = Depends(auth.current)):
     """Remove a deployment that has nothing deployed. A managed deployment's directory is deleted;
-    an adopted tree is only forgotten. Owners and admins."""
+    an adopted tree is only forgotten. Owners and admins.
+
+    Its backend says what is deployed, so one that doesn't answer can't be removed. force (admins)
+    goes by the Terraform state files instead: the core's, every enclave instance's workspace, the
+    images' and the Player view's. Any state with resources, one that can't be read, or one a
+    Terraform run has locked refuses it (409, naming the file): nothing is removed that would leave
+    guests behind. While the backend does answer, what it says is checked as well."""
     record = _get(deployment_id, principal, "delete")
-    await _nothing_deployed(record, "remove the deployment")
-    await supervisor.stop(deployment_id)
+    if force:
+        _admin(principal, "remove a deployment by force")
+        _nothing_in_state(record)
+        if await _answers(deployment_id):
+            await _nothing_deployed(record, "remove the deployment")
+        # Nothing of its own changes the state from here: a job its backend was running is interrupted
+        await supervisor.stop(deployment_id)
+        try:
+            _nothing_in_state(record)
+        except HTTPException:
+            supervisor.start(deployment_id)
+            raise
+        audit.annotate(request.scope, detail="by force: its Terraform state has no resources")
+    else:
+        await _nothing_deployed(record, "remove the deployment")
+        await supervisor.stop(deployment_id)
     _summary_cache.pop(deployment_id, None)
     await asyncio.to_thread(registry.remove, deployment_id)
     publish("deployment.deleted", deployment_id, record)

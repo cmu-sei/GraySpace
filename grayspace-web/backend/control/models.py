@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from models.slices import SLUG, Finding, LibraryRef, SliceSpec
+
 ID_PATTERN = r"^[a-z][a-z0-9]{0,3}$"
 CONNECTION_ID = r"^[a-z][a-z0-9-]{0,31}$"
 
@@ -302,6 +304,8 @@ class UpdateDeployment(BaseModel):
     options: Optional[DeploymentOptions] = None
     router_password: Optional[str] = Field(None, description=ROUTER_PASSWORD + ". Members with build access may set it on its "
                                            "own; empty clears it, and the site's TF_VAR_router_password applies")
+    owner: Optional[str] = Field(None, description="Admins only (since 1.48): hand the deployment to this builder or admin. The owner "
+                                 "before becomes a member, with build access (use for a user), unless they are one already")
 
     @field_validator("router_password")
     @classmethod
@@ -353,6 +357,24 @@ class DraftState(BaseModel):
     changes: Optional[bool] = Field(None, description="Whether deploying the draft would change anything")
 
 
+class Usage(BaseModel):
+    """What a deployment allocates on its node (since 1.48): the guests of its deployed core and of its
+    enclave instances, and what they were given. Allocations, not use: Proxmox overcommits cores and
+    thin-provisions disks, and says what the node actually uses (a node's `capacity`)."""
+    guests: int
+    cores: int
+    memory_mib: int
+    disk_gib: int
+
+
+class ForceCancel(BaseModel):
+    """What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."""
+    job: Optional[Dict[str, Any]] = Field(None, description="The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; "
+                                          "null when the deployment's backend hasn't answered since")
+    restarted: bool = Field(..., description="Whether the deployment's backend was restarted: the job was still running after the "
+                            "cancel, or the backend didn't take the cancel. Every job running in it stopped with it")
+
+
 class DeploymentSummary(BaseModel):
     """What the deployments list shows of each: its enclave instances and jobs (GET /deployments/{id}/api/v1/summary)."""
     instances_live: int = 0
@@ -362,6 +384,7 @@ class DeploymentSummary(BaseModel):
     last_base_job: Optional[JobBrief] = Field(None, description="Deprecated (contract 1.26): the same as `last_core_job`", json_schema_extra={"deprecated": True})
     updated: Optional[str] = Field(None, description="When its newest job changed")
     draft: Optional[DraftState] = None
+    usage: Optional[Usage] = Field(None, description="What it allocates now (since 1.48); null from a backend that doesn't say")
 
     @computed_field(description="The newest core job (deploy, configure, destroy)")
     @property
@@ -533,6 +556,19 @@ class Capacity(BaseModel):
     storage: Optional[str] = None
     storage_total: Optional[int] = None
     storage_free: Optional[int] = None
+    filestore: Optional[str] = Field(None, description="The node's file storage, for images and templates (since 1.48)")
+    filestore_total: Optional[int] = Field(None, description="Bytes; null when Proxmox wasn't asked or didn't say")
+    filestore_free: Optional[int] = None
+
+
+class LockHolder(BaseModel):
+    """Who holds a cluster's lock, as they wrote into the lock file after taking it (since 1.48)."""
+    deployment: Optional[str] = Field(None, description="The deployment whose job or task it is")
+    job: Optional[str] = Field(None, description="The job (GET /deployments/{deployment}/api/v1/jobs/{job}); null for a task run "
+                               "from the command line (task apply, destroy, configure)")
+    command: Optional[str] = Field(None, description="What a command line's task runs, e.g. `task apply`")
+    pid: Optional[int] = None
+    since: Optional[str] = Field(None, description="When it took the lock")
 
 
 class Node(BaseModel):
@@ -542,5 +578,90 @@ class Node(BaseModel):
     node: Optional[str] = Field(None, description="The Proxmox node (TF_VAR_proxmox_node)")
     deployments: List[str]
     capacity: Optional[Capacity] = Field(None, description="From Proxmox, or a running deployment's capabilities; null when neither answers")
+    usage: Dict[str, Optional[Usage]] = Field(default_factory=dict, description="What each of `deployments` allocates on the node (since "
+                                              "1.48); null for one whose backend didn't answer: unknown, not nothing")
     locked: bool = Field(..., description="Whether a job holds the cluster's lock now (locks/<host>.lock)")
-    lock_holder: Optional[str] = Field(None, description="The deployment whose job is running, when one is")
+    lock_holder: Optional[str] = Field(None, description="The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: "
+                                       "a deployment on the node with a running job, which could be one waiting for the lock")
+    lock: Optional[LockHolder] = Field(None, description="Who holds the lock; null when nobody does, or the holder left no record "
+                                       "that can be believed (its process is gone, or it is an older GraySpace's)")
+
+
+# ----- The enclave library (control/library.py): enclaves published for every deployment -----
+
+VERSION_HASH = r"^sha256:[0-9a-f]{64}$"
+
+
+class PublishedVersion(BaseModel):
+    number: int = Field(..., description="1, 2, …: never used twice for a slug, also after unpublishing")
+    version: str = Field(..., description="sha256:<hex> of the spec: the version a deployment gets when it stores the copy under the same slug")
+    published_by: str
+    published: str
+    note: str = ""
+    core: str = Field(..., description="The core version it resolved on without errors when it was published, e.g. grayspace/2026.11. "
+                      "On another core, validate it there first")
+    scope: str = Field(..., description="That core's scope: full or tier1")
+    deployment: str = Field(..., description="The deployment it was published from")
+    description: str = ""
+    sites: int = 0
+    hosts: int = 0
+
+
+class PublishedEnclave(BaseModel):
+    slug: str
+    publisher: str = Field(..., description="Who published it first. Only they and admins publish new versions of it or unpublish it; "
+                           "`service` for the service token, whose enclaves are the admins' alone")
+    mine: bool = Field(..., description="Whether that is you (or you are an admin)")
+    latest: int = Field(..., description="The newest version's number")
+    versions: List[PublishedVersion] = Field(..., description="Newest first")
+
+
+class PublishedSpec(PublishedVersion):
+    slug: str
+    spec: SliceSpec
+
+
+class PublishRequest(BaseModel):
+    deployment: str = Field(..., pattern=ID_PATTERN, description="A deployment you can build")
+    slug: str = Field(..., pattern=SLUG, description="One of its stored enclaves")
+    version: Optional[str] = Field(None, pattern=VERSION_HASH, description="A stored version; the latest when unset")
+    publish_as: Optional[str] = Field(None, pattern=SLUG, description="The slug to publish it under, when not its own: a new version of "
+                                      "a published enclave from a copy that was renamed, or a name that is free")
+    note: str = Field("", max_length=500, description="What this version is, or what changed")
+
+
+class SensitiveValue(BaseModel):
+    path: str = Field(..., description="The variable, e.g. role_vars.ghosts-client.api_url, hosts[2].env.DB_PASSWORD, "
+                      "hosts[0].role_vars.mail.users or hosts[1].login.password")
+    kind: Literal["secret", "address"] = Field(..., description="secret: its name (or a key inside it) says password, secret, token, key "
+                                               "or credential. address: its value has a URL or an IP address")
+    value: Optional[str] = Field(None, description="The first address found; a secret's value is never returned")
+    count: int = Field(1, description="How many values inside the variable look so")
+
+
+class PublishResult(BaseModel):
+    slug: str = Field(..., description="The slug in the library")
+    number: int = Field(..., description="The version it became, or with dry_run would become")
+    version: str = Field(..., description="sha256:<hex> of the published spec")
+    core: str = Field(..., description="The deployment's core it was checked against (its draft's)")
+    scope: str
+    valid: bool = Field(..., description="No errors on that core. Publishing needs it")
+    findings: List[Finding]
+    sensitive: List[SensitiveValue] = Field(..., description="Variables that look like secrets or site addresses. Everyone who signs in "
+                                            "can read a published spec: a warning, nothing is refused for it")
+    published: Optional[PublishedVersion] = Field(None, description="Null for a dry run")
+
+
+class UseRequest(BaseModel):
+    deployment: str = Field(..., pattern=ID_PATTERN, description="A deployment you can build")
+    store_as: Optional[str] = Field(None, pattern=SLUG, description="The slug to store the copy under, when the deployment uses the "
+                                    "published one for something else. A renamed copy is another spec, so its version (hash) differs")
+
+
+class UseResult(BaseModel):
+    deployment: str
+    slug: str = Field(..., description="The slug the copy is stored under in the deployment")
+    version: str = Field(..., description="The stored version, for the draft to pin")
+    created: bool = Field(..., description="False when the deployment had this content under that slug already")
+    library: LibraryRef
+    findings: List[Finding] = Field(..., description="The copy's findings against the deployment's deployed core")

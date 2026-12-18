@@ -306,6 +306,22 @@ def set_members(deployment_id: str, members: List[Dict]) -> Dict:
         return record
 
 
+def set_owner(deployment_id: str, owner: str, previous_access: Optional[str]) -> Dict:
+    """Hand the deployment to another user. The owner before becomes a member with previous_access
+    (none: they don't), unless they are one already; the new owner is no longer a member."""
+    with locked():
+        record = get(deployment_id)
+        if record is None:
+            raise RegistryError(404, f"No deployment '{deployment_id}'")
+        previous = record.get("owner")
+        members = [m for m in record.get("members") or [] if m.get("user") != owner]
+        if previous and previous != owner and previous_access and not any(m.get("user") == previous for m in members):
+            members.append({"user": previous, "access": previous_access})
+        record["owner"], record["members"] = owner, members
+        _write(directory(deployment_id) / "deployment.json", record)
+        return record
+
+
 def remove_member(username: str) -> None:
     """A deleted user: off every deployment's members, and no longer anyone's owner."""
     with locked():
@@ -355,6 +371,49 @@ def still_forgotten(tree: Path) -> bool:
         return True
     _write(root() / FORGOTTEN, [t for t in forgotten() if t != str(tree)])
     return False
+
+
+STATE, STATE_LOCK = "terraform.tfstate", ".terraform.tfstate.lock.info"
+
+
+def state_files(tree: Path) -> List[Path]:
+    """Every Terraform state under a work tree: the core's (terraform/), each enclave instance's
+    workspace (terraform/slice/terraform.tfstate.d/<id>/), the images' and the Player view's
+    (terraform/images, terraform/player), and any module's added later; also where only a run's
+    lock is (a first apply that hasn't written its state yet). Not .terraform/ (the providers, a
+    backend's settings), the backups, or the jobs' data."""
+    found = []
+    for folder, folders, files in os.walk(Path(tree) / "terraform"):
+        folders[:] = [f for f in folders if f not in (".terraform", "grayspace-data")]
+        if STATE in files or STATE_LOCK in files:
+            found.append(Path(folder) / STATE)
+    return sorted(found)
+
+
+def state_problems(record: Dict) -> List[str]:
+    """Why the deployment's state files don't show that nothing of it is left on the cluster: each
+    state that has managed resources, can't be read, or is locked by a Terraform run (one running
+    now, or one that died and may have made what its state doesn't say). Empty when every state is
+    readable, unlocked and has none; a tree without any state has made nothing."""
+    tree = work_dir(record)
+    problems = []
+    for path in state_files(tree):
+        name = path.relative_to(tree)
+        if (path.parent / STATE_LOCK).exists():
+            problems.append(f"{name} is locked by a Terraform run")
+            continue
+        try:
+            state = json.loads(path.read_text())
+            resources = state["resources"] if isinstance(state, dict) else None
+            if not isinstance(resources, list):
+                raise ValueError("it has no list of resources")
+        except (OSError, ValueError, KeyError) as e:
+            problems.append(f"{name} can't be read ({e})")
+            continue
+        managed = [r for r in resources if not isinstance(r, dict) or r.get("mode") != "data"]
+        if managed:
+            problems.append(f"{name} has {len(managed)} resource(s)")
+    return problems
 
 
 def remove(deployment_id: str):

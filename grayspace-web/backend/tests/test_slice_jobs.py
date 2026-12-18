@@ -262,6 +262,87 @@ class Jobs(unittest.TestCase):
         asyncio.run(stages.sync_mgmt_firewall(ctx, None))  # turned off
         self.assertNotIn("mgmt_firewall", self.checkout.state("slice", iid))
 
+    def with_login(self, login, host="files"):
+        def edit(raw):
+            next(h for h in raw["hosts"] if h["name"] == host)["login"] = login
+        return edit
+
+    def test_a_login_user_is_made_and_checked(self):
+        """The account's settings reach login.yml; the deployment's router password, which it takes
+        without one of its own, stays in the job's environment and out of the files written for
+        Ansible; and the check logs in as it."""
+        logins = {}
+
+        async def ssh(ip, command, timeout=30, username=None):
+            logins.setdefault(ip, []).append((username, command))
+            return (0, username or "root") if command == "id -un" else (0, "200")
+        iid, job = self.create("mixed-distros", edit=self.with_login({"user": "analyst", "sudo": True}))
+        with patch.object(stages, "ssh", side_effect=ssh), patch.dict(os.environ, {"TF_VAR_router_password": "Router-Secret-1"}):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        play = self.checkout.calls("ansible-playbook")[-1]
+        hosts = play["vars"]["slice_hosts"]
+        self.assertEqual(hosts[f"{iid}-files"]["login"], {"user": "analyst", "sudo": True, "ssh_keys": []})
+        self.assertEqual([h for h, v in hosts.items() if "login" in v], [f"{iid}-files"])
+        vars_file = stages.vars_file(iid)
+        self.assertEqual(vars_file.stat().st_mode & 0o777, 0o600)
+        for path in list(stages.environment.inventory_dir().iterdir()) + [store.job_log(job.id)]:
+            self.assertNotIn("Router-Secret-1", path.read_text(), path)
+        record = store.get_instance(iid)
+        ip = record.mgmt_ips[f"{iid}-files"]
+        self.assertIn(("analyst", "id -un"), logins[ip])
+        self.assertIn(f"{iid}-files login as analyst: ok", self.log(job))
+
+    def test_a_login_user_that_cant_log_in_fails_the_check(self):
+        async def ssh(ip, command, timeout=30, username=None):
+            return (255, "Authentication failed.") if username == "analyst" else (0, "200")
+        iid, job = self.create("mixed-distros", edit=self.with_login({"user": "analyst", "password": "its-own-password"}))
+        with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages, "_retrying", new=_once):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "failed")
+        self.assertIn(f"analyst can't log in to {iid}-files", self.log(job))
+        # Its own password is the spec's, so it is in the vars file (0600)
+        self.assertEqual(self.checkout.calls("ansible-playbook")[-1]["vars"]["slice_hosts"][f"{iid}-files"]["login"]["password"], "its-own-password")
+
+    def test_a_desktops_session_is_its_login_users(self):
+        """kali-workstation: the desktop host has a login user, so the check sees its session run as it."""
+        commands = []
+
+        async def ssh(ip, command, timeout=30, username=None):
+            commands.append((username, command))
+            return (0, username or "root") if command == "id -un" else (0, "200")
+        iid, job = self.create("kali-workstation")
+        with patch.object(stages, "ssh", side_effect=ssh), patch.dict(os.environ, {"TF_VAR_router_password": "Router-Secret-1"}):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "succeeded", self.log(job))
+        host = self.checkout.calls("ansible-playbook")[-1]["vars"]["slice_hosts"][f"{iid}-kali"]
+        self.assertEqual(host["login"], {"user": "redteam", "sudo": True, "ssh_keys": []})
+        self.assertIn("desktop_password", host)
+        self.assertIn(("redteam", stages.DESKTOP_SESSION), commands)
+        self.assertIn(f"{iid}-kali desktop session as redteam: ok", self.log(job))
+
+    def test_a_desktop_still_running_as_the_images_user_fails_the_check(self):
+        async def ssh(ip, command, timeout=30, username=None):
+            if command == stages.DESKTOP_SESSION:
+                return 1, ""
+            return (0, username or "root") if command == "id -un" else (0, "200")
+        iid, job = self.create("kali-workstation")
+        with patch.object(stages, "ssh", side_effect=ssh), patch.object(stages, "_retrying", new=_once), \
+                patch.dict(os.environ, {"TF_VAR_router_password": "Router-Secret-1"}):
+            done = self.run_job(job)
+        self.assertEqual(done.state, "failed")
+        self.assertIn(f"{iid}-kali's desktop isn't running as redteam", self.log(job))
+
+    def test_a_login_user_needs_a_password_from_somewhere(self):
+        iid, job = self.create("mixed-distros", edit=self.with_login({"user": "analyst"}))
+        with patch.dict(os.environ):
+            os.environ.pop("TF_VAR_router_password", None)
+            done = self.run_job(job)
+        self.assertEqual(done.state, "failed")
+        self.assertEqual(done.stage, "configure")
+        self.assertIn("router password", self.log(job))
+        self.assertFalse([c for c in self.checkout.calls("ansible-playbook") if "slice.yml" in c["args"]])
+
     def test_desktop_gets_its_credential_and_is_checked(self):
         iid, job = self.create("residential-customer")
         done = self.run_job(job)

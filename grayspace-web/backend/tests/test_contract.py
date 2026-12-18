@@ -62,6 +62,7 @@ PATHS = {
     "/api/v1/deployments",
     "/api/v1/deployments/{deployment_id}",
     "/api/v1/deployments/{deployment_id}/restart",
+    "/api/v1/deployments/{deployment_id}/jobs/{job_id}/force-cancel",
     "/api/v1/deployments/{deployment_id}/desktops/{hostname}",
     "/api/v1/deployments/{deployment_id}/members",
     # Since 1.7 (control/accounts.py)
@@ -92,6 +93,11 @@ PATHS = {
     "/api/v1/platform/crucible",
     "/api/v1/platform/crucible/{connection_id}",
     "/api/v1/platform/crucible/{connection_id}/test",
+    # Since 1.46 (control/library_api.py)
+    "/api/v1/library/enclaves",
+    "/api/v1/library/enclaves/{slug}",
+    "/api/v1/library/enclaves/{slug}/versions/{number}",
+    "/api/v1/library/enclaves/{slug}/versions/{number}/use",
 }
 
 

@@ -140,13 +140,15 @@ the web origin `https://crucible.example`):
 Roles are the server's:
 
 - **admin**: everything, on every deployment, and the accounts, the audit log and the nodes.
-- **builder**: creates deployments, and builds and deploys the ones they own or have build access to.
+- **builder**: creates deployments, and builds and deploys the ones they own or have build access to;
+  publishes enclaves to [the enclave library](#the-enclave-library).
 - **user**: views and uses the deployments they are a member of, but never changes what is deployed.
 
 A deployment's creator is its **owner**. The owner (or an admin) adds **members**, with `build`
 access (builders only) or `use` access: `PUT /api/v1/deployments/{id}/members`, or the deployment's
-Settings in the UI. The UI's admin area (the user menu, for admins) manages users, and shows the
-API keys, the image and role catalog, the nodes and the audit log. Anyone else can't
+Settings in the UI. The UI's admin area (the user menu, for admins) manages users, and shows every
+deployment ([Admin: every deployment](#admin-every-deployment)), the
+API keys, the image and role catalog, the enclave library, the nodes and the audit log. Anyone else can't
 see the deployment: it is missing from the list and its routes are 404. Each deployment's
 `my_access` says what the caller may do there:
 
@@ -173,11 +175,12 @@ their owner on first start.
 | `GET /api/v1/deployments` | The deployments you can see, with their worker's state, their core's status, a summary (live and failed instances, the active job, the last core job), owner, members and `my_access` |
 | `POST /api/v1/deployments` | Create one (builders, admins): `{"id": "abd", "name": "Exercise 2", "placement": {"connection": "site", "node": "pve2"}}`. You become its owner |
 | `GET /api/v1/deployments/{id}` | One deployment, with its work tree and the worker log's tail |
-| `PATCH /api/v1/deployments/{id}` | Rename it, make it the default (admins), or (while nothing is deployed) change where it runs or its Player view |
+| `PATCH /api/v1/deployments/{id}` | Rename it, make it the default or change its `owner` (admins), or (while nothing is deployed) change where it runs or its Player view |
 | `PUT /api/v1/deployments/{id}/members` | Who else may see and use it |
 | `POST /api/v1/deployments/{id}/restart` | Restart its worker |
 | `GET /api/v1/deployments/{id}/desktops/{hostname}` | Whether you may open a desktop host and how (`access`: `deployment`, or `player` for a Player team's member), with its worker's state: the desktop page asks (contract 1.36) |
-| `DELETE /api/v1/deployments/{id}` | Remove it; refused while it has a core or enclave instances |
+| `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel` | Admins: cancel a job, and restart the worker if it is still running a few seconds later ([Admin: every deployment](#admin-every-deployment)) |
+| `DELETE /api/v1/deployments/{id}` | Remove it; refused while it has a core or enclave instances. `?force=true` (admins) when its worker doesn't answer: by its Terraform state files |
 | `/api/v1/deployments/events` | Websocket: the deployments you can see created, changed, removed, and their workers' state (`grayspace-deployments-events-v1.json`) |
 
 From nothing to a second deployment's core:
@@ -212,6 +215,87 @@ curl -H "$H" -X POST https://grayspace.example/deployments/abd/api/v1/core/deplo
 
   `proxmox` and `credentials` from before connections are refused (422). The response's `proxmox`
   is where the deployment runs, resolved from its placement.
+
+## Admin: every deployment
+
+Admin > Deployments lists every deployment the server runs, whoever owns it: its name and ID, owner,
+members, connection and node, its state (and whether saved changes aren't deployed), its live and
+failed enclave instances, the job that is queued or running, and when it last changed. The headers
+sort it and the search narrows it. `GET /api/v1/deployments` gives an admin the same list. What an
+admin does there asks first, and each is in the audit log with what it did (`detail`):
+
+- **Change the owner**: `PATCH /api/v1/deployments/{id}` with `{"owner": "cara"}` (contract 1.48).
+  The new owner is a builder or an admin who can sign in: an owner builds, and users don't. The owner
+  before stays as a member with build access (use access when they are a user by now), unless they
+  are a member already; the new owner leaves the members. Members are changed in the deployment's
+  Settings, as its owner does.
+- **Destroy resources**: every enclave instance and then the core
+  (`DELETE /deployments/{id}/api/v1/core?destroy_instances=true`), after the deployment's ID is
+  typed. The deployment, its draft and its enclave library stay.
+- **Remove**: as its owner does, while nothing is deployed. The worker says what is deployed, so a
+  deployment whose worker doesn't answer can't be removed that way. **By force**
+  (`DELETE /api/v1/deployments/{id}?force=true`, admins) goes by the Terraform state files in its
+  work tree instead: the core's (`terraform/terraform.tfstate`), each enclave instance's workspace
+  (`terraform/slice/terraform.tfstate.d/<id>/`), the images' and the Player view's
+  (`terraform/images/`, `terraform/player/`), and any other module's. It is refused (409, naming the
+  file) while any of them has resources, can't be read, or is locked by a Terraform run (one that
+  is running, or one that died and may have made what its state doesn't say). The worker is stopped
+  and the files are read again before anything is deleted, so a job that was running can't add to
+  them afterwards. No path removes a deployment that still has guests: destroy them first, through
+  its worker or with Terraform in its work tree. While the worker does answer, what it says is
+  checked as well.
+- **Force-cancel a job**: `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel`. The worker is
+  asked to cancel the job, as Cancel on the job's page does, and gets 6 seconds. A job that has
+  stopped by then needed nothing more (`restarted` is false); a queued job is only cancelled. If the
+  job is still running, or the worker didn't take the cancel, the worker is restarted: it interrupts
+  the job's Terraform or Ansible and kills what doesn't stop, the cluster's lock goes with it, and
+  when it starts again the job is `cancelled` (`failed`, as interrupted, when the cancel never
+  reached it). Every other job running in that deployment stops too, as on any restart. Guests
+  the job was making may be half made: retry the job or destroy them.
+
+A job's commands run in sessions of their own, so that the job can interrupt Terraform and
+everything it started. A worker that stops interrupts them itself. One that is killed (it didn't
+stop within 45 seconds) or that crashes can't, and Terraform would go on changing the cluster
+without the lock, which went with the worker. So each running command is listed in the deployment's
+`run/commands/`, and the control plane stops what is still listed whenever a worker is gone and
+before the next one starts: an interrupt first, as a job would send, and a kill after 25 seconds.
+
+### Who holds a cluster's lock
+
+Whoever takes a cluster's lock ([One job at a time per cluster](#one-job-at-a-time-per-cluster))
+writes into the lock file who they are, and empties it before letting go: an API job its
+deployment, job ID, process and when (`services/slices/runner.py`); `task apply`, `task destroy`
+and `task configure` their deployment (`TF_VAR_environment_id`), command and process
+(`scripts/with-node-lock.sh`). Waiting for the lock doesn't touch the file. `GET /api/v1/nodes` has
+it as each node's `lock` while the lock is held, and Admin > Deployments and a node on Admin >
+Platform show it, with a link to the job. A record is believed only while the lock is held and its
+process is alive: a holder that was killed leaves its record behind, and an adopted tree on older
+code holds the lock without writing one, so then the lock shows as held without a holder. Before
+contract 1.48 the holder was a guess, a deployment on the node with a running job, which could be a
+job waiting for the lock.
+
+### What deployments allocate
+
+Admin > Platform has **Resources** on each Proxmox connection: for every node, what it uses now (CPU,
+memory, the guests' storage and the file storage for images and templates, as Proxmox reports
+them) beside a table of the deployments on it with what each **allocates**: its guests and the
+cores, memory and disk they were given, and the share of the node's CPUs, memory and block storage
+that is. Admin > Deployments shows the same figures in its Allocated column.
+
+Allocations are not use. They are what Terraform asked Proxmox for when it made each guest: Proxmox
+overcommits cores and thin-provisions disks, so the shares can pass 100% on a node that is far from
+full, and a guest that sits idle still counts in full. What the guests of one deployment actually
+use isn't reported. Nothing is limited by these figures: there are no quotas.
+
+A deployment's figure (`summary.usage` in `GET /api/v1/deployments`, and `usage` by deployment in
+`GET /api/v1/nodes`, contract 1.48) is its deployed core's guests (each router at the size the
+core's Terraform sets, the DNS servers and CAs at their sizes in the tfvars, and Prometheus) plus
+every enclave instance that isn't destroyed, at its allocation: its hosts and an edge router for
+each site. An instance that is being created or failed partway counts, since its guests may exist.
+One calculator gives it (`services/usage.py`), which the core preflight's capacity check and an
+enclave plan's `capacity_required` use too; a simulated deployment reports it from the same tfvars
+and instance records. A deployment whose worker doesn't answer shows as **unknown**, never as
+nothing, and is left out of a node's total, which says so.
 
 ## Platform connections
 
@@ -497,7 +581,7 @@ until it is deployed. Under the deployment's base URL:
 
 The UI's builder (Build, and Configuration once the core is live) edits the draft in five steps:
 Core, Enclaves (each spec in a form or as YAML; the form asks for the `role_vars` of the roles its
-hosts use, once per role, since every host with a role reads the same values), DNS (the enclaves' `dns`), Certificates (their
+hosts use, once per role, since every host with a role reads the same values; a host's Vars button opens its own values over them, and its Login button its login user), DNS (the enclaves' `dns`), Certificates (their
 `tls`) and Review & deploy. Before the core is deployed, it checks enclaves against the draft's
 core version with `POST /api/v1/enclaves/{slug}/validate?core=<version>&scope=<scope>`.
 Review lists, under each enclave the plan creates or replaces, what its instance is made of: each
@@ -615,6 +699,57 @@ stay where they were saved: move them to the new version on the server, e.g.
 (`/data/deployments` in the container; `deployments/` in a checkout). A preset that has a
 `client.move` lists it in its `problems`; applying it applies the rest and reports that action as an error.
 
+### The enclave library
+
+Enclaves are stored per deployment. To share one, a builder **publishes** it to the server's
+library, and any deployment **adds** a published version, which copies it into that deployment's
+own store (contract 1.47; `control/library.py`, `control/library_api.py`). The copy is the
+deployment's: drafts, rollouts and instances use it as any stored enclave, and nothing that
+happens to the source or to the library afterwards reaches it.
+
+The library is the control plane's, at `<deployments root>/library/enclaves/<slug>/`: an index of
+numbered versions (who published each, when, a note, the core version it was valid on, the
+deployment it came from) and a copy of each spec. Workers never read or write it. Files are 0600
+in 0700 directories, every change holds one lock, and a file that can't be read is a 503, not an
+empty library. A version's number is never used again, also after it is unpublished.
+
+| Route (at the server's root) | Who |
+|---|---|
+| `GET /api/v1/library/enclaves`, `/{slug}`, `/{slug}/versions/{number}` (with the spec) | anyone signed in |
+| `POST /api/v1/library/enclaves {deployment, slug, version, publish_as, note}` (`?dry_run=true`) | builders and admins with build access to the deployment |
+| `POST /api/v1/library/enclaves/{slug}/versions/{number}/use {deployment, store_as}` | build access to the deployment |
+| `DELETE /api/v1/library/enclaves/{slug}/versions/{number}`, `DELETE /api/v1/library/enclaves/{slug}` | its publisher, admins |
+
+**Publishing** takes a spec the deployment has stored (the latest version unless one is named).
+The server reads it from the deployment's worker, as the caller, and has the worker check it
+against the deployment's core (its draft's) alone: what live instances hold and the node's
+capacity are left out (`POST /enclaves/{slug}/validate?core_only=true`). It must have no errors
+there (422 with the findings otherwise), and that core is recorded with the version, since a spec
+names ISPs, locations, DNS servers, CAs, images and roles that another core may not have. Whoever
+publishes a slug first is its publisher; new versions of it are theirs and admins' to publish
+(`publish_as` publishes a spec under another slug than its own, e.g. a renamed copy as the next
+version of the enclave it was made from). The same content isn't published twice (409).
+
+!!! warning "A published spec is shared with every user"
+    Everyone who signs in can read a published spec, with its `role_vars` and its containers'
+    `env` as they are. A dry run (`?dry_run=true`, which the UI's Publish form does first) lists
+    in `sensitive` the variables that look like secrets (a name with password, secret, token, key
+    or credential) or like addresses of the site (a URL or an IP address in the value), without a
+    secret's value. It is a warning: nothing is refused for it.
+
+**Adding** a version stores it through the deployment's own `PUT /api/v1/enclaves/{slug}`, as the
+caller, with where it came from (`?library=<slug>@<number>`). That goes in the store's index beside
+the spec, so the spec and its hash are what was published, and `GET /api/v1/enclaves` returns it
+as the enclave's `library`. The answer has the stored `version`, which the draft pins. A newer
+version of the same published enclave goes on top of the copy. A slug the deployment has for
+anything else is refused (409): `store_as` names another, and since the slug is part of the spec,
+the renamed copy has another hash than the published one. In the builder a copy is read-only;
+Customize makes an enclave of the deployment's own from it under a new slug.
+
+**Unpublishing** removes a version, or the enclave, from the library only. Copies stay. Admin >
+Enclave library lists what is published, by whom and from where. Publishes, copies and unpublishes
+are in the audit log with what they did.
+
 ### The Player view
 
 A deployment with the Player option has a Player view of its own, defined in its draft
@@ -700,7 +835,7 @@ deployments/
   <id>/environment         generated environment file (sources the site's)
   <id>/work/               the deployment's GraySpace tree: Terraform state, tfvars, inventory,
                            .ssh/, slice and image state, terraform/grayspace-data/
-  <id>/run/                the worker's socket, log and pid
+  <id>/run/                the worker's socket, log and pid, and the commands its jobs are running
 ```
 
 The work tree is a copy of GraySpace's code (`scripts/sync-worktree.sh`). The copy is refreshed on

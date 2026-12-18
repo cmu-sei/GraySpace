@@ -18,11 +18,23 @@ if [ "${1:-}" = "--guard" ]; then
 fi
 
 lock="${GRAYSPACE_LOCK_FILE:-$(cd "$(dirname "$0")/.." && pwd)/terraform/.grayspace.lock}"
-exec 9>"$lock"
+# Appending: opening it for writing would empty the file, and with it the record of whoever holds the lock
+exec 9>>"$lock"
 if ! flock -n 9; then
     echo "=== Waiting for the node lock ($lock): another apply, destroy, configure or slice job holds it ==="
     flock 9
 fi
+# Who holds it, for Admin's nodes (the API's jobs write theirs: services/slices/runner.py node_lock).
+# Emptied on the way out; one left by a killed run names a process that is gone, and isn't believed
+plain() { printf '%s' "$1" | tr -cd 'A-Za-z0-9 ._=:/-'; }
+if [ -n "$guard" ]; then
+    what="task $guard"
+else
+    what="$(basename -- "$1") ${2:+$(basename -- "$2")}"
+fi
+printf '{"deployment": "%s", "job": null, "command": "%s", "pid": %d, "since": "%s"}\n' \
+    "$(plain "${TF_VAR_environment_id:-}")" "$(plain "${what% }")" "$$" "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$lock" || true
+trap ': > "$lock" || true' EXIT
 if [ -n "$guard" ]; then
     python3 "$(dirname "$0")/check_slice_attachments.py" "$guard"
 fi

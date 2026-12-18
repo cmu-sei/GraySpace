@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../auth/AuthProvider';
 import { setToken } from '../../services/auth';
@@ -38,7 +38,7 @@ const app = (path: string, who: ReturnType<typeof me>, deployments = [deployment
     if (url.endsWith('/api/v1/platform')) return { body: PLATFORM };
     if (url.endsWith('/api/v1/platform/proxmox') && init?.method === 'POST') return { status: 201, body: PLATFORM };
     if (url.endsWith('/api/v1/platform/proxmox/site/test')) return { body: { ok: false, checks: [{ name: 'api', status: 'ok', message: 'Proxmox VE 8.2 accepts the credentials' }, { name: 'node pve2', status: 'error', message: 'No node pve2' }] } };
-    if (url.includes('/api/v1/nodes')) return { body: [{ host: 'pve1.example', node: 'pve1', deployments: ['ex1'], capacity: { cpus: 64, cpu_usage: 0.5, memory_total: 100, memory_free: 10 }, locked: true, lock_holder: 'ex1' }] };
+    if (url.includes('/api/v1/nodes')) return { body: [{ connection: 'site', connection_name: 'Site', host: 'pve1.example', node: 'pve1', deployments: ['ex1'], capacity: { cpus: 64, cpu_usage: 0.5, memory_total: 100, memory_free: 10 }, locked: true, lock_holder: 'ex1', lock: { deployment: 'ex1', job: 'j9', pid: 41, since: '2026-12-18T10:00:00+00:00' } }] };
     if (url.includes('/api/v1/audit')) return { body: [{ at: new Date().toISOString(), user: 'blake', method: 'POST', path: '/deployments/ex1/api/v1/deploy', deployment: 'ex1', status: 202 }] };
     return undefined;
   });
@@ -61,7 +61,7 @@ describe('the admin area', () => {
   it('is in the user menu for admins only', async () => {
     app('/', me('admin'));
     fireEvent.click(await screen.findByTitle('admin'));
-    for (const name of ['Platform', 'Users & roles', 'API keys', 'Images & roles', 'Audit log']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    for (const name of ['Platform', 'Deployments', 'Users & roles', 'API keys', 'Images & roles', 'Enclave library', 'Audit log']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
   });
 
   it("isn't for builders", async () => {
@@ -104,14 +104,202 @@ describe('the admin area', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'pve1 ★' })).toHaveClass('warn'));
     expect(screen.getByRole('button', { name: 'pve1 ★' }).title).toContain('Memory 90% used');
     fireEvent.click(screen.getByRole('button', { name: 'pve1 ★' }));
-    expect(screen.getByText(/held by ex1's job/)).toBeInTheDocument();
+    expect(screen.getByText(/held by ex1's/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'job j9' })).toHaveAttribute('href', '/d/ex1/jobs/j9');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('link', { name: 'Audit log' }));
     expect(await screen.findByText('POST /deployments/ex1/api/v1/deploy')).toBeInTheDocument();
   });
 });
 
+describe('the enclave library', () => {
+  const version = (number: number, by: string, note = '') => ({ number, version: `sha256:${number}`, published_by: by, published: '2026-12-01T10:00:00+00:00', note,
+    core: 'grayspace/2026.11', scope: 'full', deployment: 'ex1', description: 'A hospital', sites: 2, hosts: 12 });
+  const serveLibrary = () => {
+    let published = [{ slug: 'city-hospital', publisher: 'blake', mine: true, latest: 2, versions: [version(2, 'cara', 'With the lab network'), version(1, 'blake')] }];
+    return (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/v1/library/enclaves')) return { body: published };
+      if (init?.method !== 'DELETE' || !url.includes('/api/v1/library/enclaves/city-hospital')) return undefined;
+      published = url.endsWith('/versions/2') ? [{ ...published[0], latest: 1, versions: [version(1, 'blake')] }] : [];
+      return { status: 204 };
+    };
+  };
+
+  it('lists who published what, when and from where, and unpublishes a version or an enclave', async () => {
+    const calls = app('/admin/library', me('admin'), undefined, serveLibrary());
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const row = (await screen.findByText('With the lab network')).closest('tr')!;
+    expect(row).toHaveTextContent(/v2 2 sites · 12 hosts.*cara.*ex1.*grayspace\/2026.11.*With the lab network/);
+    expect(screen.getByText('city-hospital').closest('tr')!).toHaveTextContent('2 published');
+    expect(screen.getByText(/Unpublishing leaves the copies deployments have made/)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital version 2' })); });
+    expect(confirm).toHaveBeenCalledWith('Unpublish version 2 of city-hospital? Deployments that copied it keep their copies.');
+    expect(calls.some((c) => c.init?.method === 'DELETE' && c.url.endsWith('/api/v1/library/enclaves/city-hospital/versions/2'))).toBe(true);
+    await waitFor(() => expect(screen.queryByText('With the lab network')).not.toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital' })); });
+    expect(calls.some((c) => c.init?.method === 'DELETE' && c.url.endsWith('/api/v1/library/enclaves/city-hospital'))).toBe(true);
+    expect(await screen.findByText(/Nothing is published yet/)).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('unpublishes nothing without a yes, and says when the server refuses', async () => {
+    const library = serveLibrary();
+    const calls = app('/admin/library', me('admin'), undefined, (url, init) => (init?.method === 'DELETE' ? { status: 403, body: { detail: 'Only its publisher and admins unpublish it' } } : library(url, init)));
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Unpublish city-hospital' }));
+    expect(calls.some((c) => c.init?.method === 'DELETE')).toBe(false);
+    confirm.mockReturnValue(true);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unpublish city-hospital' })); });
+    expect(await screen.findByText('Only its publisher and admins unpublish it')).toBeInTheDocument();
+    expect(screen.getByText('city-hospital')).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+});
+
+describe('every deployment', () => {
+  const EX1 = deployment('ex1', { name: 'Exercise', owner: 'blake', members: [{ user: 'uma', access: 'use' }], placement: { connection: 'site', node: 'pve1' },
+    proxmox: { node: 'pve1' }, core: { status: 'healthy' },
+    summary: { instances_live: 2, instances_failed: 1, active_job: { id: 'j9', kind: 'rollout', state: 'running', stage: 'create:mb' }, draft: { saved: true, changes: true } } });
+  const LAB = deployment('lab', { name: 'Lab', owner: 'cara', placement: { connection: 'site', node: 'pve2' }, proxmox: { node: 'pve2' },
+    worker: { state: 'crashed', restarts: 3 }, core: null, summary: null });
+  const row = (id: string) => screen.getByRole('link', { name: `${id} members` }).closest('tr')!;
+
+  it('lists them all with their owner, where they run, their state and their job', async () => {
+    app('/admin/deployments', me('admin'), [LAB, EX1]);
+    expect(await screen.findByRole('link', { name: 'Exercise' })).toHaveAttribute('href', '/d/ex1');
+    expect(row('ex1')).toHaveTextContent('blake');
+    expect(row('ex1')).toHaveTextContent('site · pve1');
+    expect(row('ex1')).toHaveTextContent('Deploying');
+    expect(row('ex1')).toHaveTextContent('2 live · 1 failed');
+    expect(screen.getByRole('link', { name: 'Deploy: create mb' })).toHaveAttribute('href', '/d/ex1/jobs/j9');
+    expect(row('lab')).toHaveTextContent('Worker down');
+    expect(row('lab')).toHaveTextContent('unknown');
+    // By ID at first; a header sorts
+    expect(screen.getAllByRole('link', { name: /members$/ }).map((a) => a.getAttribute('aria-label'))).toEqual(['ex1 members', 'lab members']);
+    fireEvent.click(screen.getByRole('button', { name: 'Owner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Owner ▴' }));
+    expect(screen.getAllByRole('link', { name: /members$/ }).map((a) => a.getAttribute('aria-label'))).toEqual(['lab members', 'ex1 members']);
+    fireEvent.change(screen.getByLabelText('Search deployments'), { target: { value: 'pve2' } });
+    expect(screen.queryByRole('link', { name: 'Exercise' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Lab' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search deployments'), { target: { value: 'nothing' } });
+    expect(screen.getByText('No deployments match.')).toBeInTheDocument();
+  });
+
+  it('says what each allocates, and unknown for one whose backend is down', async () => {
+    app('/admin/deployments', me('admin'), [LAB, { ...EX1, summary: { ...EX1.summary!, usage: { guests: 159, cores: 183, memory_mib: 51968, disk_gib: 1276 } } }]);
+    await screen.findByRole('link', { name: 'Exercise' });
+    expect(row('ex1')).toHaveTextContent('159 guests · 183 cores · 50.8 GiB memory · 1.2 TiB disk');
+    expect(row('lab').querySelectorAll('td')[6]).toHaveTextContent('unknown');
+  });
+
+  it("says who holds a cluster's lock", async () => {
+    app('/admin/deployments', me('admin'), [EX1]);
+    expect(await screen.findByRole('link', { name: 'job j9' })).toHaveAttribute('href', '/d/ex1/jobs/j9');
+    expect(screen.getByText(/held by ex1's/)).toBeInTheDocument();
+  });
+
+  it("isn't for builders", async () => {
+    app('/admin/deployments', me('builder', 'blake'), [EX1]);
+    expect(await screen.findByText('The admin area is for admins.')).toBeInTheDocument();
+  });
+
+  it('hands one to another builder', async () => {
+    const calls = app('/admin/deployments', me('admin'), [EX1], (url, init) =>
+      (url.endsWith('/api/v1/deployments/ex1') && init?.method === 'PATCH' ? { body: { ...EX1, owner: 'cara' } } : undefined));
+    fireEvent.click(await screen.findByRole('button', { name: "Change ex1's owner" }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('blake stays as a member with build access');
+    expect(screen.getByRole('button', { name: 'Change the owner' })).toBeDisabled();
+    // Users don't own deployments, and blake owns it already
+    await waitFor(() => expect(Array.from((screen.getByLabelText('New owner') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['', 'cara']));
+    fireEvent.change(screen.getByLabelText('New owner'), { target: { value: 'cara' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Change the owner' })); });
+    const patch = calls.find((c) => c.url.endsWith('/api/v1/deployments/ex1') && c.init?.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init?.body))).toEqual({ owner: 'cara' });
+    expect(await screen.findByText('cara owns ex1 now')).toBeInTheDocument();
+  });
+
+  it('destroys what one has deployed, once its ID is typed', async () => {
+    const idle = { ...EX1, summary: { ...EX1.summary!, active_job: null } };
+    const calls = app('/admin/deployments', me('admin'), [idle, LAB], (url, init) =>
+      (url.includes('/deployments/ex1/api/v1/core') && init?.method === 'DELETE' ? { status: 202, body: [{ id: 'j1' }, { id: 'j2' }, { id: 'j3' }] } : undefined));
+    // What a backend that doesn't answer has can't be destroyed through it
+    expect(await screen.findByRole('button', { name: "Destroy lab's resources" })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: "Destroy ex1's resources" }));
+    expect(screen.getByRole('button', { name: 'Destroy' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: 'ex1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Destroy' })); });
+    expect(calls.find((c) => c.init?.method === 'DELETE')!.url).toMatch(/\/deployments\/ex1\/api\/v1\/core\?destroy_instances=true$/);
+    expect(await screen.findByText('Destroying ex1: 3 jobs queued')).toBeInTheDocument();
+  });
+
+  it("removes one by force when its backend doesn't answer, and says why it can't", async () => {
+    let refuse = true;
+    const calls = app('/admin/deployments', me('admin'), [EX1, LAB], (url, init) => {
+      if (!(url.includes('/api/v1/deployments/lab') && init?.method === 'DELETE')) return undefined;
+      if (refuse) return { status: 409, body: { detail: 'terraform/terraform.tfstate has 3 resource(s)' } };
+      return { status: 204 };
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove lab' }));
+    expect(screen.getByText("Its backend isn't answering, so it can't say what is deployed.")).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: 'lab' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove by force' })); });
+    expect(await screen.findByText('terraform/terraform.tfstate has 3 resource(s)')).toBeInTheDocument();
+    refuse = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove by force' })); });
+    expect(calls.filter((c) => c.init?.method === 'DELETE').map((c) => c.url.split('/api/v1/')[1])).toEqual(['deployments/lab?force=true', 'deployments/lab?force=true']);
+    expect(await screen.findByText('Removed lab')).toBeInTheDocument();
+  });
+
+  it('removes one whose backend answers the usual way', async () => {
+    const calls = app('/admin/deployments', me('admin'), [EX1], (url, init) =>
+      (url.endsWith('/api/v1/deployments/ex1') && init?.method === 'DELETE' ? { status: 204 } : undefined));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove ex1' }));
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: 'ex1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove' })); });
+    expect(calls.find((c) => c.init?.method === 'DELETE')!.url).toMatch(/\/api\/v1\/deployments\/ex1$/);
+  });
+
+  it('force-cancels a job', async () => {
+    const calls = app('/admin/deployments', me('admin'), [EX1], (url, init) =>
+      (url.endsWith('/force-cancel') && init?.method === 'POST' ? { body: { job: { id: 'j9', state: 'cancelled' }, restarted: true } } : undefined));
+    fireEvent.click(await screen.findByRole('button', { name: "Force-cancel ex1's job" }));
+    expect(screen.getByRole('dialog')).toHaveTextContent("the deployment's backend is restarted");
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Force-cancel' })); });
+    expect(calls.find((c) => c.init?.method === 'POST')!.url).toMatch(/\/api\/v1\/deployments\/ex1\/jobs\/j9\/force-cancel$/);
+    expect(await screen.findByText("ex1's job is cancelled; its backend was restarted")).toBeInTheDocument();
+  });
+});
+
 describe('the platform', () => {
+  it("shows a connection's resources: what its nodes use, and what each deployment allocates there", async () => {
+    const GIB = 2 ** 30;
+    const nodes = [{ connection: 'site', connection_name: 'Site', host: 'pve1.example', node: 'pve1', deployments: ['ex1', 'lab', 'old'], locked: false, lock_holder: null, lock: null,
+      capacity: { cpus: 64, cpu_usage: 0.25, memory_total: 256 * GIB, memory_free: 64 * GIB, storage: 'local-lvm', storage_total: 4000 * GIB, storage_free: 1000 * GIB,
+        filestore: 'local', filestore_total: 100 * GIB, filestore_free: 40 * GIB },
+      usage: { ex1: { guests: 159, cores: 183, memory_mib: 51968, disk_gib: 1276 }, lab: { guests: 5, cores: 9, memory_mib: 8192 + 512, disk_gib: 100 }, old: null } }];
+    app('/admin/platform', me('admin'), undefined, (url) => (url.includes('/api/v1/nodes') ? { body: nodes } : undefined));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resources of site' }));
+    const pve1 = await screen.findByRole('group', { name: 'Resources of pve1' });
+    // The node's own figures, and that they are something else than the allocations
+    expect(pve1).toHaveTextContent('In use now, from Proxmox');
+    expect(pve1).toHaveTextContent('75% · 192 GiB of 256 GiB');
+    expect(pve1).toHaveTextContent('Images and templates (local)');
+    expect(pve1).toHaveTextContent('Allocated to deployments: what their guests were given');
+    const cells = (id: string) => Array.from(within(pve1).getByRole('link', { name: id }).closest('tr')!.querySelectorAll('td')).map((td) => td.textContent);
+    // Its share of the node's 64 CPUs, 256 GiB and 4000 GiB: allocations can pass 100%
+    expect(cells('ex1')).toEqual(['ex1', '159', '183 · 286%', '50.8 GiB · 20%', '1.2 TiB · 32%']);
+    expect(cells('lab')).toEqual(['lab', '5', '9 · 14%', '8.5 GiB · 3%', '100 GiB · 3%']);
+    expect(cells('old')).toEqual(['old', "unknown: its backend isn't answering"]);
+    expect(within(pve1).getByText('Allocated').closest('tr')).toHaveTextContent('Allocated (without 1 unknown)164192 · 300%59.3 GiB · 23%1.3 TiB · 34%');
+    // A node nothing reported
+    expect(screen.getByText(/not listed by the nodes' report yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resources of site' }));
+    expect(screen.queryByRole('group', { name: 'Resources of pve1' })).not.toBeInTheDocument();
+  });
+
   it('shows the connections, tests one, and adds one with its nodes', async () => {
     const calls = app('/admin/platform', me('admin'));
     expect(await screen.findByText('pve1.example:8006')).toBeInTheDocument();

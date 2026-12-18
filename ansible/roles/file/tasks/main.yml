@@ -1,8 +1,8 @@
 ---
 - name: Collect role settings
   ansible.builtin.set_fact:
-    file_share: "{{ (slice_role_vars.file | default({})).share_name | default(file_share_name) }}"
-    file_guest: "{{ (slice_role_vars.file | default({})).guest_ok | default(file_guest_ok) | bool }}"
+    file_share: "{{ (gs_role_vars.file | default({})).share_name | default(file_share_name) }}"
+    file_guest: "{{ (gs_role_vars.file | default({})).guest_ok | default(file_guest_ok) | bool }}"
 
 - name: Install Samba
   ansible.builtin.include_role:

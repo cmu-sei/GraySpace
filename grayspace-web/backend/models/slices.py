@@ -18,10 +18,25 @@ from models.instances import AllocationPreview
 LABEL = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 SLUG = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
 PREFIX = r"^[a-z][a-z0-9]{0,7}$"
+# A published enclave's version, <slug>@<number>
+LIBRARY_REF = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?@[1-9][0-9]{0,8}$"
 DOMAIN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 FQDN = r"^(\*\.)?([a-z0-9_]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 
 RESERVED_SLUGS = {"base"}
+# A login user's name: what useradd takes everywhere (lowercase, at most 32 characters)
+LOGIN_USER = r"^[a-z_][a-z0-9_-]{0,31}$"
+# Accounts GraySpace or the images have (root; grayspace on VMs; user, the desktop images' session)
+# and the usual system accounts. Configure refuses any other account the guest has below UID 1000
+RESERVED_LOGINS = {
+    "root", "grayspace", "administrator", "user", "adm", "bin", "daemon", "sys", "sync", "games", "man", "lp", "mail",
+    "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "nobody", "operator", "halt", "shutdown", "ftp", "sshd",
+    "messagebus", "dbus", "systemd-network", "systemd-resolve", "systemd-timesync", "systemd-coredump", "polkitd", "syslog",
+    "_apt", "postfix", "dovecot", "dovenull", "bind", "named", "nginx", "apache", "postgres", "mysql", "frr", "dnsmasq",
+    "chrony", "ntp", "tss", "rpc", "tcpdump", "uuidd",
+}
+SSH_KEY_TYPES = ("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+                 "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
 HOSTNAME = r"([a-z0-9_]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.?"
 
 
@@ -47,6 +62,28 @@ def record_data_problem(rtype: str, data: str) -> Optional[str]:
 
 class SpecModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def public_key_problem(key: str) -> Optional[str]:
+    """An authorized_keys line that is only a public key: 'type base64 [comment]', one line, no
+    options (command=, from=) before it. None if fine."""
+    import base64
+    import binascii
+
+    if "\n" in key or "\r" in key or len(key) > 8192:
+        return "A public key is one line"
+    parts = key.strip().split(None, 2)
+    if len(parts) < 2 or parts[0] not in SSH_KEY_TYPES:
+        return f"A public key starts with its type ({', '.join(SSH_KEY_TYPES[:3])}, …), then the key; options before it aren't taken"
+    try:
+        blob = base64.b64decode(parts[1], validate=True)
+    except (binascii.Error, ValueError):
+        return "The key after the type isn't base64"
+    # The blob names its own type first (a length and the name)
+    name = parts[0].encode()
+    if blob[:4] != len(name).to_bytes(4, "big") or blob[4:4 + len(name)] != name:
+        return f"The key isn't a {parts[0]} key"
+    return None
 
 
 class Attach(SpecModel):
@@ -114,6 +151,43 @@ class Size(SpecModel):
     disk: int = Field(..., ge=1, le=4096, description="GiB")
 
 
+class Login(SpecModel):
+    """An account on a host for the people who use it, made when the host is configured (Linux)."""
+
+    user: str = Field(..., pattern=LOGIN_USER, description="The account's name: lowercase letters, digits, - and _, not one "
+                      "the guest has already (root, grayspace, user, system accounts)")
+    password: Optional[str] = Field(
+        None, min_length=5, max_length=128,
+        description="The account's password. Stored in the spec as written, readable by everyone who can read the enclave. "
+        "Omitted: the deployment's router password, as every other guest account has, and no secret is in the spec")
+    ssh_keys: List[str] = Field(default_factory=list, max_length=16, description="Public keys that may log in as the account "
+                                "(authorized_keys lines without options), beside the core's key, which the web console uses")
+    sudo: bool = Field(False, description="Let the account run anything as root with sudo, without a password")
+
+    @field_validator("user")
+    @classmethod
+    def _not_reserved(cls, user):
+        if user in RESERVED_LOGINS:
+            raise ValueError(f"'{user}' is an account guests have already; choose another name")
+        return user
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, value):
+        if value is not None and any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("The password can't have control characters")
+        return value
+
+    @field_validator("ssh_keys")
+    @classmethod
+    def _keys(cls, keys):
+        for i, key in enumerate(keys):
+            problem = public_key_problem(key)
+            if problem:
+                raise ValueError(f"ssh_keys[{i}]: {problem}")
+        return [key.strip() for key in keys]
+
+
 class Host(SpecModel):
     """A host in a site segment, or an internet host placed on the core itself."""
 
@@ -132,6 +206,15 @@ class Host(SpecModel):
     crucible: bool = Field(
         False, description="Register the host (every copy, with count) in the core's Player view, for participants to see"
     )
+    role_vars: Dict[str, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="This host's values for its roles' variables (since 1.45; every copy, with count), keyed by role like the "
+        "enclave's role_vars. A value replaces the enclave's for that variable, whole: lists and objects are not merged. "
+        "Variables a role marks per_host: false (in /roles) are the enclave's alone",
+    )
+    login: Optional[Login] = Field(
+        None, description="An account for the host's users (since 1.46; every copy, with count): the web console opens as it, "
+        "and on a desktop image the desktop is its session. Linux hosts; not Windows or OCI images")
 
     @model_validator(mode="after")
     def _placement(self):
@@ -227,7 +310,9 @@ class SliceSpec(SpecModel):
     tls: List[Tls] = Field(default_factory=list)
     conditions: Conditions = Field(default_factory=Conditions)
     role_vars: Dict[str, Dict[str, Any]] = Field(
-        default_factory=dict, description="Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)"
+        default_factory=dict,
+        description="Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars "
+        "replace them variable by variable (since 1.45)",
     )
 
     @field_validator("slug")
@@ -258,9 +343,17 @@ class Finding(BaseModel):
     suggestion: Optional[Any] = Field(None, description="A value that would resolve the finding if put at path")
 
 
+class LibraryRef(BaseModel):
+    """The published enclave a stored version is a copy of (the server's library, /api/v1/library/enclaves)."""
+
+    slug: str = Field(..., pattern=SLUG, description="Its slug in the library, which the copy may be stored under another")
+    number: int = Field(..., ge=1, description="The published version")
+
+
 class SliceVersion(BaseModel):
     version: str = Field(..., description="sha256:<hex> of the spec's content")
     created: str
+    library: Optional[LibraryRef] = Field(None, description="Since 1.47: the published enclave this version was copied from")
 
 
 class SliceSummary(BaseModel):
@@ -269,6 +362,8 @@ class SliceSummary(BaseModel):
     description: str
     owner: Optional[str] = None
     latest: Optional[str] = Field(None, description="The most recently stored version")
+    library: Optional[LibraryRef] = Field(None, description="Since 1.47: the published enclave the latest version was copied from; "
+                                          "null for a spec of the deployment's own")
     versions: List[SliceVersion] = Field(default_factory=list)
     instances: List[str] = Field(default_factory=list, description="Live instances of the slice")
 

@@ -84,6 +84,36 @@ export const pointsToFit = (features: Feature[]): LatLng[] => {
   return points.map(([lat, lng]) => [lat, lng + 360 * Math.round((first - lng) / 360)]);
 };
 
+/** A site's network open on the map: its feature's id (instance/site) added to the expanded ones, or taken out */
+export const toggleExpanded = (expanded: string[], site: string): string[] =>
+  (expanded.includes(site) ? expanded.filter((id) => id !== site) : [...expanded, site]);
+
+/** A click on a site's marker: when and where on the screen */
+export interface MarkerClick { id: string; at: number; x: number; y: number }
+
+/**
+ * Whether a click at this time and place on the screen is the second of a double click that began
+ * on a marker. Counted here, not left to the browser's dblclick on the marker: the first click
+ * selects the enclave, the pane opens and the map moves under the pointer, so the second lands
+ * beside the marker.
+ */
+export const isDoubleClick = (first: MarkerClick | null, at: number, x: number, y: number): boolean =>
+  Boolean(first && at >= first.at && at - first.at <= 500 && Math.abs(x - first.x) <= 5 && Math.abs(y - first.y) <= 5);
+
+/** A longitude on the world copy nearest the map's center: the copy of a marker that is in view */
+export const nearestCopy = (lng: number, center: number): number => lng + 360 * Math.round((center - lng) / 360);
+
+/**
+ * How big a site's network panel is on a map of this size, and the padding that brings its anchor
+ * far enough into view for the panel above it: no more than the map leaves room for.
+ */
+export const siteOverlayBox = (mapWidth: number, mapHeight: number): { width: number; height: number; padTop: number; padSide: number } => {
+  const width = Math.max(280, Math.min(680, mapWidth - 60));
+  const height = Math.max(160, Math.min(440, mapHeight - 180));
+  // Above the anchor: the panel, its heading and the popup's frame and tip. Beside it: half the panel, clear of the zoom control
+  return { width, height, padTop: Math.max(0, Math.min(height + 110, mapHeight - 40)), padSide: Math.max(0, Math.min(width / 2 + 70, mapWidth / 2 - 20)) };
+};
+
 /** Apply a feature.update (or /ws link_state_update) to the collection without refetching geometry. */
 export const applyFeatureUpdate = (
   collection: FeatureCollection | null,

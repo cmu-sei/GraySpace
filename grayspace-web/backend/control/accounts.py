@@ -15,8 +15,10 @@ import asyncio
 import contextlib
 import fcntl
 import hmac
+import json
 import secrets
 import time
+from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -43,6 +45,7 @@ from control.models import (
     Providers,
     SessionInfo,
     UpdateUser,
+    Usage,
     User,
 )
 from control.settings import settings
@@ -396,6 +399,21 @@ def _locked(host: Optional[str]) -> bool:
     return False
 
 
+def _lock_holder(host: Optional[str]) -> Optional[Dict]:
+    """Who holds the cluster's lock, by the record they wrote into the file after taking it
+    (services/slices/runner.py node_lock, scripts/with-node-lock.sh). Believed only while its process
+    lives: a holder that was killed leaves its record, and one from before the record (an adopted tree
+    on older code) writes none, so what is there may be the holder before it. Call it while the lock is held."""
+    try:
+        record = json.loads(registry.lock_file(host).read_text())
+        pid = int(record["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not Path(f"/proc/{pid}").exists():
+        return None
+    return {k: record.get(k) or None for k in ("deployment", "job", "command", "since")} | {"pid": pid}
+
+
 async def _worker_summary(deployment_id: str) -> Optional[Dict]:
     if not supervisor.running(deployment_id):
         return None
@@ -408,7 +426,7 @@ async def _worker_summary(deployment_id: str) -> Optional[Dict]:
 @admin_router.get("/nodes", response_model=List[Node], dependencies=[Depends(auth.require("nodes:read"))])
 async def get_nodes():
     """The Proxmox nodes: every node of every connection (Admin > Platform), and where adopted trees
-    run; their capacity, which deployments, and whether a job holds the cluster's lock."""
+    run; their capacity, which deployments and what each allocates there, and who holds the cluster's lock."""
     from control import platform, probes
 
     groups: Dict[tuple, List[str]] = {}
@@ -436,11 +454,19 @@ async def get_nodes():
 
     async def capacity(key, members):
         reported = next((found[i]["capacity"] for i in members if found[i] and found[i].get("capacity")), None)
-        if reported is None and key[0] is not None:
-            conn = platform.proxmox(key[0])
-            node = platform.node(conn, key[1]) if conn else None
-            reported = await probes.capacity(conn, node) if node else None
+        conn = platform.proxmox(key[0]) if key[0] is not None else None
+        node = platform.node(conn, key[1]) if conn else None
+        if reported is None and node:
+            reported = await probes.capacity(conn, node)
+        elif reported and node and node.get("filestore") and not settings.simulate:
+            # A worker reports the storage its guests' disks are on; the images' is the connection's to ask
+            reported = {**reported, **await probes.filestore(conn, node)}
         return Capacity(**{k: v for k, v in reported.items() if k in Capacity.model_fields}) if reported else None
+
+    def usage(deployment_id):
+        """What the deployment's worker says it allocates; None when it didn't answer (or is too old to say)."""
+        reported = (found[deployment_id] or {}).get("usage")
+        return Usage(**reported) if reported else None
 
     keys = list(groups)
     capacities = await asyncio.gather(*(capacity(k, groups[k]) for k in keys))
@@ -448,8 +474,11 @@ async def get_nodes():
     nodes = []
     for (connection, node), cap in zip(keys, capacities, strict=True):
         members = groups[(connection, node)]
-        holder = next((i for i in members if found[i] and (found[i].get("active_job") or {}).get("state") == "running"), None)
         host = hosts.get((connection, node))
+        locked = _locked(host)
+        # Not guessed from the deployments' running jobs: one of those may be waiting for the lock
+        holder = _lock_holder(host) if locked else None
         nodes.append(Node(connection=connection, connection_name=names.get(connection), host=host, node=node, deployments=members,
-                          locked=_locked(host), lock_holder=holder, capacity=cap))
+                          locked=locked, lock_holder=(holder or {}).get("deployment"), lock=holder, capacity=cap,
+                          usage={i: usage(i) for i in members}))
     return nodes

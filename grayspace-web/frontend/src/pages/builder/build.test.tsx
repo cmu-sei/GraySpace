@@ -1,10 +1,12 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../../auth/AuthProvider';
 import { apiService } from '../../services/api';
+import { clearToken, setToken } from '../../services/auth';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { DeploymentsProvider } from '../../shell/DeploymentsProvider';
-import { deployment, fakeServer, SilentWebSocket } from '../../testing';
+import { deployment, fakeServer, me, SilentWebSocket } from '../../testing';
 import { EnclaveSpec } from '../../types/build';
 import { BuildWizard } from './BuildWizard';
 import { newNames } from './CertificatesStep';
@@ -12,7 +14,7 @@ import { DnsStep } from './DnsStep';
 import { ReadinessChecks } from './ReadinessChecks';
 import { Builder } from './useBuilder';
 import { EnclaveEditor } from './EnclaveEditor';
-import { missingRoleVars, RoleVariables } from './RoleVariables';
+import { missingRoleVars, RoleVariables, withoutRole, withRoleVar } from './RoleVariables';
 
 // The preview's map (react-leaflet doesn't load in jest): what it would draw
 jest.mock('../../components/MapView', () => ({
@@ -245,6 +247,151 @@ describe('the enclave editor', () => {
     expect(last().role_vars).toBeUndefined();
   });
 
+  it("opens a host's own variables under its row, the enclave's value behind each, and resets one", () => {
+    const files: EnclaveSpec = {
+      ...BANK,
+      hosts: [
+        { name: 'files', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['file'] },
+        { name: 'archive', count: 3, segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['file'] },
+        { name: 'web01', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['web'] },
+      ],
+      role_vars: { file: { share_name: 'office' } },
+    };
+    const changes: EnclaveSpec[] = [];
+    const Editor: React.FC = () => {
+      const [spec, setSpec] = React.useState(files);
+      return <EnclaveEditor spec={spec} caps={CAPS as never} readOnly={false} onChange={(next) => { setSpec(next); changes.push(next); }} />;
+    };
+    render(<Editor />);
+    const last = () => changes[changes.length - 1];
+    // web has no variables: no button for web01
+    expect(screen.queryByRole('button', { name: 'Vars of web01' })).toBeNull();
+    const button = screen.getByRole('button', { name: 'Vars of archive' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/archive's own values \(all 3 copies\)/)).toBeInTheDocument();
+    const share = screen.getByLabelText('archive file share_name');
+    expect(share).toHaveAttribute('placeholder', 'office');
+    expect(screen.getByRole('option', { name: 'default (true)' })).toBeInTheDocument();
+    fireEvent.change(share, { target: { value: 'archive' } });
+    expect(last().hosts![1].role_vars).toEqual({ file: { share_name: 'archive' } });
+    expect(last().hosts![0].role_vars).toBeUndefined();
+    expect(last().role_vars).toEqual({ file: { share_name: 'office' } });
+    expect(button).toHaveTextContent('Vars (1)');
+    fireEvent.click(screen.getByRole('button', { name: "Reset archive file share_name to the enclave's value" }));
+    expect(last().hosts![1].role_vars).toBeUndefined();
+    expect(button).toHaveTextContent(/^Vars$/);
+  });
+
+  it("offers a host only the variables a role doesn't keep for the enclave, and clears those of a role it lost", () => {
+    const caps = { ...CAPS, roles: [...CAPS.roles, { name: 'ghosts-client', description: 'GHOSTS', os_families: ['ubuntu'], variables: {
+      api_url: { description: 'The API', required: true, per_host: false },
+      client_url: { description: 'The client', required: true },
+      timeline: { description: 'A timeline' },
+    } }] };
+    const spec: EnclaveSpec = {
+      ...BANK,
+      hosts: [{ name: 'ws', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['ghosts-client'],
+        role_vars: { file: { share_name: 'x' }, 'ghosts-client': { timeline: { Status: 'Run' } } } }],
+      role_vars: { 'ghosts-client': { api_url: 'http://ghosts/api' } },
+    };
+    const changes: EnclaveSpec[] = [];
+    render(<EnclaveEditor spec={spec} caps={caps as never} readOnly={false} onChange={(next) => changes.push(next)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Vars of ws' }));
+    expect(screen.queryByLabelText('ws ghosts-client api_url')).toBeNull();
+    expect(screen.getByText('(api_url: one value for the enclave)')).toBeInTheDocument();
+    expect(screen.getByLabelText('ws ghosts-client client_url')).toBeInTheDocument();
+    // Structured values stay in YAML
+    expect(screen.getByLabelText('ws ghosts-client timeline')).toHaveTextContent('{"Status":"Run"} (YAML)');
+    fireEvent.click(screen.getByRole('button', { name: "Clear ws's variables of file" }));
+    expect(changes[changes.length - 1].hosts![0].role_vars).toEqual({ 'ghosts-client': { timeline: { Status: 'Run' } } });
+  });
+
+  it('finds the required variables missing as the server does: per host, from the enclave or the host', () => {
+    const roles = [{ name: 'ghosts-client', description: '', os_families: ['ubuntu'], variables: {
+      api_url: { description: '', required: true, per_host: false },
+      client_url: { description: '', required: true },
+    } }];
+    const host = (name: string, own?: Record<string, unknown>) => ({
+      name, segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['ghosts-client'], ...(own ? { role_vars: { 'ghosts-client': own } } : {}),
+    });
+    const spec = (hosts: EnclaveSpec['hosts'], vars?: Record<string, unknown>): EnclaveSpec =>
+      ({ ...BANK, hosts, role_vars: vars ? { 'ghosts-client': vars } : undefined });
+    // No host has one: the enclave's to set
+    expect(missingRoleVars(spec([host('a'), host('b')], { api_url: 'u' }), roles)).toEqual(['ghosts-client.client_url']);
+    // Every host has its own
+    expect(missingRoleVars(spec([host('a', { client_url: 'x' }), host('b', { client_url: 'y' })], { api_url: 'u' }), roles)).toEqual([]);
+    // One has, one hasn't: the host's
+    expect(missingRoleVars(spec([host('a', { client_url: 'x' }), host('b')], { api_url: 'u' }), roles)).toEqual(['b: ghosts-client.client_url']);
+    // A host's value doesn't stand in for an enclave-wide variable
+    expect(missingRoleVars(spec([host('a', { client_url: 'x', api_url: 'u' })]), roles)).toEqual(['ghosts-client.api_url']);
+    // The enclave's value is every host's
+    expect(missingRoleVars(spec([host('a'), host('b', { client_url: 'x' })], { api_url: 'u', client_url: 'c' }), roles)).toEqual([]);
+  });
+
+  it("sets and removes a host's variable without touching the enclave's", () => {
+    const spec: EnclaveSpec = { ...BANK, hosts: [{ ...BANK.hosts![0] }, { name: 'b', segment: 'hq-lan', image: 'i', roles: ['file'] }] };
+    const set = withRoleVar(spec, 'file', 'share_name', 's', 1);
+    expect(set.hosts![1].role_vars).toEqual({ file: { share_name: 's' } });
+    expect(set.hosts![0]).toEqual(spec.hosts![0]);
+    expect(set.role_vars).toEqual(spec.role_vars);
+    expect('role_vars' in withRoleVar(set, 'file', 'share_name', undefined, 1).hosts![1]).toBe(false);
+    expect('role_vars' in withoutRole(set, 'file', 1).hosts![1]).toBe(false);
+    expect(withoutRole(set, 'web').role_vars).toBeUndefined();
+  });
+
+  it("sets a host's login user under its row: a name, an optional masked password and sudo", () => {
+    const changes: EnclaveSpec[] = [];
+    render(<Harness onChange={(s) => changes.push(s)} />);
+    const last = () => changes[changes.length - 1].hosts![0];
+    const button = screen.getByRole('button', { name: 'Login user of web01' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    // Nothing set: no login in the spec, and nothing to give a password or sudo to
+    expect(screen.getByLabelText('web01 login password')).toBeDisabled();
+    expect(screen.getByLabelText('web01 login sudo')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'Analyst' } });
+    expect(screen.getByText(/A name of lowercase letters/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'analyst' } });
+    expect(screen.queryByText(/A name of lowercase letters/)).toBeNull();
+    expect(last().login).toEqual({ user: 'analyst' });
+    expect(button).toHaveTextContent('Login: analyst');
+    const password = screen.getByLabelText('web01 login password');
+    expect(password).toHaveAttribute('type', 'password');
+    expect(password).toHaveAttribute('placeholder', 'the router password');
+    fireEvent.change(password, { target: { value: 'hunter22' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show web01 login password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst', password: 'hunter22', sudo: true });
+    // Emptied and unticked, they leave the spec: the account takes the router password
+    fireEvent.change(password, { target: { value: '' } });
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the login user of web01' }));
+    expect('login' in last()).toBe(false);
+    expect(last()).toMatchObject({ name: 'web01', roles: ['web'] });
+  });
+
+  it("keeps a login user's SSH keys, edited in YAML, and offers none for Windows and OCI hosts", () => {
+    const caps = { ...CAPS, images: [...CAPS.images, { name: 'windows-2022', type: 'vm', os_family: 'windows', description: '' },
+      { name: 'ghosts-pandora', type: 'oci', os_family: 'oci', description: '' }] };
+    const spec: EnclaveSpec = { ...BANK, hosts: [
+      { name: 'ws', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', login: { user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'] } },
+      { name: 'win', segment: 'hq-lan', image: 'windows-2022' },
+      { name: 'news', segment: 'hq-lan', image: 'ghosts-pandora' },
+    ] };
+    const changes: EnclaveSpec[] = [];
+    render(<EnclaveEditor spec={spec} caps={caps as never} readOnly={false} onChange={(s) => changes.push(s)} />);
+    expect(screen.queryByRole('button', { name: 'Login user of win' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Login user of news' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Login user of ws' }));
+    expect(screen.getByText('1 SSH key (YAML)')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('ws login sudo'));
+    expect(changes[changes.length - 1].hosts![0].login).toEqual({ user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'], sudo: true });
+  });
+
   it('offers the base ISPs and their locations', () => {
     render(<Harness onChange={() => undefined} />);
     fireEvent.change(screen.getByLabelText('ISP'), { target: { value: 'Comcast' } });
@@ -323,6 +470,24 @@ describe('the GHOSTS client', () => {
     expect(missingRoleVars(ghosts('grayspace-ghosts-lxc', {}), roles, images)).toEqual(['ghosts-client.api_url']);
     // An image the catalog doesn't have is the server's finding, not this one
     expect(missingRoleVars(ghosts('gone'), roles, images)).toEqual([]);
+  });
+
+  it("shows no placeholder for a variable whose default is null", () => {
+    const web: typeof roles = [{ name: 'web', description: '', image_types: ['lxc'], os_families: ['ubuntu'], variables: { site_title: { description: 'Title', default: null } } } as never];
+    const spec: EnclaveSpec = { ...BANK, hosts: [{ name: 'www', segment: 'hq-dmz', image: 'grayspace-ubuntu-lxc', roles: ['web'] }] };
+    render(<RoleVariables spec={spec} roles={web} images={images} disabled={false} onChange={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: /Role variables/ }));
+    expect(screen.getByLabelText('web site_title')).toHaveAttribute('placeholder', '');
+  });
+
+  it("takes a host's own client_url for one whose image has no client built in", () => {
+    const ws = (name: string, image: string, own?: string) =>
+      ({ name, segment: 'hq-lan', image, roles: ['ghosts-client'], ...(own ? { role_vars: { 'ghosts-client': { client_url: own } } } : {}) });
+    const of = (...hosts: ReturnType<typeof ws>[]): EnclaveSpec => ({ ...BANK, hosts, role_vars: { 'ghosts-client': { api_url: 'http://ghosts:5000/api' } } });
+    expect(missingRoleVars(of(ws('a', 'grayspace-ubuntu-lxc', 'http://x/c.zip'), ws('b', 'grayspace-ghosts-lxc')), roles, images)).toEqual([]);
+    // One host without, while another sets its own: that host's to set
+    expect(missingRoleVars(of(ws('a', 'grayspace-ubuntu-lxc', 'http://x/c.zip'), ws('b', 'grayspace-ubuntu-lxc'), ws('c', 'grayspace-ghosts-lxc')), roles, images))
+      .toEqual(['b: ghosts-client.client_url']);
   });
 
   it('says which image has it built in, while client_url is missing', () => {
@@ -470,6 +635,21 @@ describe('the builder', () => {
       expect(calls.some((c) => c.url.includes('/api/v1/instances'))).toBe(false);
     });
 
+    it('draws its planned network when asked, as a picture with nothing to select', async () => {
+      review('create');
+      await screen.findByText('mb-hq-edge', undefined, { timeout: 3000 });
+      expect(screen.queryByRole('group', { name: 'Planned network of meridian-bank' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show the network' }));
+      const drawn = screen.getByRole('group', { name: 'Planned network of meridian-bank' });
+      expect(within(drawn).getByRole('img', { name: 'Core router lum-chi, Lumen, Chicago' })).toBeInTheDocument();
+      expect(within(drawn).getByRole('img', { name: /^Edge router mb-hq-edge, site hq, NAT, uplink 209.151.130.2 to lum-chi/ })).toBeInTheDocument();
+      expect(within(drawn).getByRole('img', { name: 'Host mb-web01, on hq-lan, roles web, 192.168.0.11, public 209.151.130.3' })).toBeInTheDocument();
+      expect(within(drawn).getAllByRole('img', { name: /^Host / })).toHaveLength(7);  // all of them, not the list's first rows
+      expect(within(drawn).queryByRole('button')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide the network' }));
+      expect(screen.queryByRole('group', { name: 'Planned network of meridian-bank' })).toBeNull();
+    });
+
     it('keeps it folded for an instance the plan keeps, with a link to its page', async () => {
       review('keep');
       const summary = await screen.findByText('What it is made of', undefined, { timeout: 3000 });
@@ -553,5 +733,173 @@ describe('the builder', () => {
     expect(await screen.findByLabelText('Build meridian-bank')).toBeDisabled();
     expect(screen.getByText(/building needs build access/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '＋ New enclave' })).not.toBeInTheDocument();
+  });
+});
+
+describe('published enclaves', () => {
+  const HOSPITAL: EnclaveSpec = { ...BANK, slug: 'city-hospital', prefix: 'ch', description: 'A hospital' };
+  const version = (number: number, extra = {}) => ({ number, version: `sha256:h${number}`, published_by: 'blake', published: '2026-12-01T10:00:00+00:00',
+    note: number === 2 ? 'With the lab network' : '', core: 'grayspace/2026.11', scope: 'full', deployment: 'ex2', description: 'A hospital', sites: 1, hosts: 1, ...extra });
+  const published = (slug = 'city-hospital', versions = [version(2), version(1)]) => ({ slug, publisher: 'blake', mine: false, latest: versions[0].number, versions });
+  const summary = (slug: string, from: string, number: number) => ({ slug, kind: 'slice', description: 'A hospital', latest: `sha256:h${number}`,
+    library: { slug: from, number }, versions: [{ version: `sha256:h${number}`, created: '', library: { slug: from, number } }], instances: [] });
+  const body = (c: { init?: RequestInit }) => JSON.parse(String(c.init!.body));
+
+  /** The server's library, and a deployment that stores what it is given: copied[slug] is the published enclave and version it has. */
+  const library = (list: unknown[], copied: Record<string, [string, number]> = {}, extra: Parameters<typeof serve>[0] = () => undefined) => serve((url, init) => {
+    const answer = extra(url, init);
+    if (answer) return answer;
+    if (url.endsWith('/api/v1/library/enclaves')) return { body: list };
+    const found = url.match(/\/api\/v1\/library\/enclaves\/([a-z-]+)\/versions\/(\d+)(\/use)?$/);
+    if (found && found[3]) {
+      const slug = body({ init }).store_as || found[1];
+      copied[slug] = [found[1], Number(found[2])];
+      return { body: { deployment: 'ex1', slug, version: `sha256:h${found[2]}`, created: true, library: { slug: found[1], number: Number(found[2]) }, findings: [] } };
+    }
+    if (found) return { body: { ...version(Number(found[2])), slug: found[1], spec: { ...HOSPITAL, slug: found[1] } } };
+    const own = [{ slug: 'meridian-bank', kind: 'slice', description: 'A bank', versions: [{ version: 'sha256:1', created: '' }], instances: [] }];
+    if (url.endsWith('/api/v1/enclaves')) return { body: [...own, ...Object.entries(copied).map(([slug, [from, n]]) => summary(slug, from, n))] };
+    const stored = Object.keys(copied).find((slug) => url.endsWith(`/api/v1/enclaves/${slug}`));
+    if (stored) return { body: { ...summary(stored, ...copied[stored]), version: `sha256:h${copied[stored][1]}`, spec: { ...HOSPITAL, slug: stored } } };
+    if (init?.method === 'PUT' && url.includes('/api/v1/enclaves/')) return { body: { slug: body({ init }).slug, version: 'sha256:1', created: true, findings: [] } };
+    return undefined;
+  });
+
+  it('are listed with their versions, checked against this core, and added as a copy the draft pins', async () => {
+    const calls = library([published()]);
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published city-hospital' }));
+    expect(screen.getByText('With the lab network').parentElement)
+      .toHaveTextContent(/Published by blake on .* from ex2 · 1 sites · 1 hosts · valid on grayspace\/2026.11 when published/);
+    expect(await screen.findByText('Valid')).toBeInTheDocument();
+    const checked = calls.find((c) => c.url.includes('/api/v1/enclaves/city-hospital/validate'))!;
+    expect(checked.url).toContain('core=grayspace%2F2026.11');
+    expect(checked.url).toContain('core_only=true');
+    // An older version is one choice away
+    fireEvent.change(screen.getByLabelText('city-hospital version'), { target: { value: '1' } });
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/1'))).toBe(true));
+    fireEvent.change(screen.getByLabelText('city-hospital version'), { target: { value: '2' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    const use = calls.find((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/2/use'))!;
+    expect(body(use)).toEqual({ deployment: 'ex1' });
+    // It is the deployment's now: chosen, read-only, and said to be a copy
+    expect(await screen.findByLabelText('Build city-hospital')).toBeChecked();
+    expect(screen.getByText('Published v2')).toBeInTheDocument();
+    expect(screen.getByText('A copy of the published city-hospital, version 2')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeDisabled();
+    expect(screen.getByText('In this deployment')).toBeInTheDocument();
+    // Without publishing rights (no builder signed in here), nothing is offered to publish
+    expect(screen.queryByRole('button', { name: 'Publish meridian-bank' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next: DNS' }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true));
+    expect(body(calls.find((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')!).enclaves)
+      .toEqual([{ slug: 'city-hospital', prefix: 'ch', version: 'sha256:h2' }]);
+    // The copy was stored by the server: the builder saved no spec
+    expect(calls.some((c) => c.init?.method === 'PUT' && c.url.includes('/api/v1/enclaves/'))).toBe(false);
+  });
+
+  it('asks for another name when the deployment has the slug for something else', async () => {
+    const calls = library([published('meridian-bank')]);
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published meridian-bank' }));
+    const name = screen.getByLabelText('This deployment has an enclave named meridian-bank already. Name the copy:');
+    expect(name).toHaveValue('meridian-bank-2');
+    fireEvent.change(name, { target: { value: 'meridian-bank' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'their-bank' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    expect(body(calls.find((c) => c.url.endsWith('/versions/2/use'))!)).toEqual({ deployment: 'ex1', store_as: 'their-bank' });
+    expect(await screen.findByLabelText('Build their-bank')).toBeChecked();
+    expect(screen.getByText('In this deployment as their-bank')).toBeInTheDocument();
+  });
+
+  it('says why the server refused a copy', async () => {
+    library([published()], {}, (url) => (url.endsWith('/use') ? { status: 409, body: { detail: "An enclave 'city-hospital' is here already" } } : undefined));
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published city-hospital' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    expect(await screen.findByText("An enclave 'city-hospital' is here already")).toBeInTheDocument();
+    expect(screen.queryByLabelText('Build city-hospital')).not.toBeInTheDocument();
+  });
+
+  it('offers a newer version to a copy, and Customize makes an enclave of your own from it', async () => {
+    const calls = library([published()], { 'city-hospital': ['city-hospital', 1] }, (url) => (url.endsWith('/api/v1/draft')
+      ? { body: { core: { version: 'grayspace/2026.11', scope: 'full', configure: true }, enclaves: [{ slug: 'city-hospital', prefix: 'hosp', version: 'sha256:h1' }] } } : undefined));
+    wizard('enclaves');
+    expect(await screen.findByText('Published v1')).toBeInTheDocument();
+    expect(screen.getByText('v1 here')).toBeInTheDocument();
+    // A copy can be removed from the deployment, though not edited
+    expect(screen.getByRole('button', { name: 'Delete city-hospital' })).toBeEnabled();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeDisabled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use v2' })); });
+    expect(calls.some((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/2/use'))).toBe(true);
+    expect(await screen.findByText('Published v2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use v2' })).not.toBeInTheDocument();
+    // Customize: an editable enclave under a new slug, in the draft in the copy's place
+    fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    expect(screen.getByLabelText('Slug of your copy')).toHaveValue('city-hospital-custom');
+    fireEvent.change(screen.getByLabelText('Slug of your copy'), { target: { value: 'my-hospital' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make my copy' }));
+    expect(screen.getByLabelText('Build my-hospital')).toBeChecked();
+    expect(screen.getByLabelText('Build city-hospital')).not.toBeChecked();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Next: DNS' }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true));
+    const stored = calls.find((c) => c.init?.method === 'PUT' && c.url.endsWith('/api/v1/enclaves/my-hospital'))!;
+    expect(body(stored)).toMatchObject({ slug: 'my-hospital', prefix: 'ch' });
+    expect(body(calls.find((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')!).enclaves).toEqual([{ slug: 'my-hospital', prefix: 'hosp', version: 'sha256:1' }]);
+  });
+
+  describe('publishing', () => {
+    const DRY = { slug: 'meridian-bank', number: 1, version: 'sha256:1', core: 'grayspace/2026.11', scope: 'full', valid: true, findings: [], published: null,
+      sensitive: [{ path: 'role_vars.ad-dc.admin_password', kind: 'secret', value: null, count: 1 },
+        { path: 'role_vars.ghosts-client.timeline', kind: 'address', value: 'http://10.4.0.20:5000/api', count: 3 }] };
+    const signedIn = (role: 'builder' | 'user', extra: Parameters<typeof serve>[0] = () => undefined) => {
+      setToken('gss_t');
+      const calls = library([], {}, (url, init) => extra(url, init) || (url.endsWith('/api/v1/me') ? { body: me(role, 'blake') }
+        : url.includes('/api/v1/library/enclaves?dry_run=true') ? { body: DRY }
+          : url.endsWith('/api/v1/library/enclaves') && init?.method === 'POST' ? { status: 201, body: { ...DRY, published: version(1) } } : undefined));
+      render(<MemoryRouter future={ROUTER_FUTURE}><AuthProvider><DeploymentsProvider><BuildWizard deployment={deployment('ex1')} step="enclaves" /></DeploymentsProvider></AuthProvider></MemoryRouter>);
+      return calls;
+    };
+    afterEach(() => clearToken());
+
+    it('shows what looks like a secret or a site address first, then publishes with the note', async () => {
+      const calls = signedIn('builder');
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish meridian-bank' }));
+      expect(await screen.findByText(/Everyone who signs in to this GraySpace can read a published enclave/)).toBeInTheDocument();
+      expect(await screen.findByText('Version 1 of meridian-bank, not published before.')).toBeInTheDocument();
+      expect(screen.getByText('role_vars.ad-dc.admin_password').closest('div')).toHaveTextContent('looks like a secret');
+      expect(screen.getByText('role_vars.ghosts-client.timeline').closest('div')).toHaveTextContent('an address http://10.4.0.20:5000/api (3 values)');
+      const dry = calls.find((c) => c.url.includes('dry_run=true'))!;
+      expect(body(dry)).toEqual({ deployment: 'ex1', slug: 'meridian-bank' });
+      fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'As built for the spring exercise' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Publish' })); });
+      const post = calls.find((c) => c.url.endsWith('/api/v1/library/enclaves') && c.init?.method === 'POST')!;
+      expect(body(post)).toEqual({ deployment: 'ex1', slug: 'meridian-bank', note: 'As built for the spring exercise' });
+      await waitFor(() => expect(screen.queryByLabelText('Publish as')).not.toBeInTheDocument());
+    });
+
+    it("can't publish a spec with errors, or under a slug that is someone else's", async () => {
+      const calls = signedIn('builder', (url, init) => (!url.includes('dry_run=true') ? undefined
+        : body({ init }).publish_as === 'city-hospital' ? { status: 403, body: { detail: "'city-hospital' was published by cara: only they and admins publish new versions of it" } }
+          : { body: { ...DRY, valid: false, sensitive: [], findings: [{ code: 'UNKNOWN_IMAGE', severity: 'error', path: 'hosts[0].image', message: "No image 'nope'" }] } }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish meridian-bank' }));
+      expect(await screen.findByText("No image 'nope'")).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+      // What is published is what is stored: the unsaved draft was saved first
+      expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true);
+      fireEvent.change(screen.getByLabelText('Publish as'), { target: { value: 'city-hospital' } });
+      expect(await screen.findByText(/was published by cara/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+      expect(calls.some((c) => c.url.endsWith('/api/v1/library/enclaves') && c.init?.method === 'POST')).toBe(false);
+    });
+
+    it('is for builders and admins', async () => {
+      signedIn('user');
+      expect(await screen.findByLabelText('Build meridian-bank')).toBeInTheDocument();
+      await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).endsWith('/api/v1/me'))).toBe(true));
+      expect(screen.queryByRole('button', { name: 'Publish meridian-bank' })).not.toBeInTheDocument();
+    });
   });
 });

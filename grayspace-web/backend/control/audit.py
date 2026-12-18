@@ -3,8 +3,10 @@
     <root>/audit.jsonl   one JSON object per line, oldest first (0600)
 
 AuditMiddleware records each POST, PUT, PATCH and DELETE once its response starts: the user (or
-service), method, path, the deployment it reached and the status. Sign-ins are recorded by the
-auth routes themselves (record()), since a failed one has no user yet and a body is never logged.
+service), method, path, the deployment it reached and the status, with what the route says it did
+(annotate: the library's publishes, copies and unpublishes, what an admin did to a deployment),
+where the path doesn't tell: a body is never logged. Sign-ins are recorded by the auth routes
+themselves (record()), since a failed one has no user yet.
 """
 import fcntl
 import json
@@ -18,7 +20,7 @@ from control.settings import settings
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # The control plane's own routes; every other /api route is the default deployment's (deprecated alias)
 CONTROL_PREFIXES = ("/api/v1/deployments", "/api/v1/auth", "/api/v1/me", "/api/v1/users", "/api/v1/audit", "/api/v1/nodes", "/api/v1/directory",
-                    "/api/v1/platform")
+                    "/api/v1/platform", "/api/v1/library")
 # Recorded by the routes, with what happened
 SELF_RECORDED = {"/api/v1/auth/login"}
 
@@ -60,6 +62,12 @@ def entries(deployment: Optional[str] = None, user: Optional[str] = None, limit:
     return list(reversed(out))
 
 
+def annotate(scope, deployment: Optional[str] = None, detail: str = "", skip: bool = False) -> None:
+    """From a route, for the entry AuditMiddleware writes for its request: the deployment it touched
+    when the path doesn't name it, what it did, or (skip) that it changed nothing and needs no entry."""
+    scope["grayspace.audit"] = {"deployment": deployment, "detail": detail, "skip": skip}
+
+
 def deployment_of(path: str) -> Optional[str]:
     parts = path.strip("/").split("/")
     if len(parts) >= 2 and parts[0] == "deployments":
@@ -89,8 +97,10 @@ class AuditMiddleware:
             nonlocal recorded
             if message["type"] == "http.response.start" and not recorded:
                 recorded = True
-                record(principal.username if principal else None, scope["method"], scope["path"], message["status"], deployment,
-                       ip=auth.scope_ip(scope))
+                noted = scope.get("grayspace.audit") or {}
+                if not noted.get("skip"):
+                    record(principal.username if principal else None, scope["method"], scope["path"], message["status"],
+                           noted.get("deployment") or deployment, detail=str(noted.get("detail") or "")[:300], ip=auth.scope_ip(scope))
             await send(message)
 
         await self.app(scope, receive, watch)

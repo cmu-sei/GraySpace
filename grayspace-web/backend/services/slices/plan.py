@@ -21,6 +21,7 @@ from models.instances import (
     Wan,
 )
 from models.slices import Attach, Finding, SliceSpec
+from services import usage
 from services.slices.base import BaseContext, BaseRouter, haversine_km
 from services.slices.catalog import EDGE_IMAGE
 
@@ -495,6 +496,10 @@ class Resolver:
                     self.error("INCOMPATIBLE_ROLE", rpath,
                                f"Role '{role}' runs on {' or '.join(t.upper() if t == 'vm' else t for t in known.image_types)} images, "
                                f"not {image.name} ({image.type})")
+            if host.login and image is not None and (image.type == "oci" or image.os_family == "windows"):
+                self.error("UNSUPPORTED_FEATURE", f"{path}.login",
+                           "A login user is made on Linux hosts: " + ("OCI hosts are configured only by env" if image.type == "oci"
+                                                                      else "Windows hosts aren't supported yet"))
             size = host.size.model_dump() if host.size else ({"cores": image.cores, "memory": image.memory, "disk": image.disk} if image else EDGE_SIZE)
 
             site_alloc = None
@@ -539,7 +544,7 @@ class Resolver:
                         site=site_alloc.name, segment=segment.name, bridge=segment.vnet, ip=ip, prefixlen=net.prefixlen,
                         gateway=segment.gateway, public_ip=public_ip, router=None, resolver=site_alloc.resolver,
                         roles=list(host.roles), labels=dict(host.labels), env=dict(host.env), managed=image.type != "oci",
-                        crucible=host.crucible, **size))
+                        crucible=host.crucible, login=host.login.user if host.login else None, **size))
                 else:
                     if router is None:
                         # Reserves an address per expanded host; they are taken one by one below.
@@ -556,7 +561,7 @@ class Resolver:
                         site=None, segment=None, bridge=router.customer_bridge, ip=ip, prefixlen=net.prefixlen,
                         gateway=str(next(net.hosts())), public_ip=ip, router=router.hostname,
                         resolver=resolver.ip if resolver else "", roles=list(host.roles), labels=dict(host.labels),
-                        env=dict(host.env), managed=image.type != "oci", crucible=host.crucible, **size))
+                        env=dict(host.env), managed=image.type != "oci", crucible=host.crucible, login=host.login.user if host.login else None, **size))
 
         # A site's domain controller is its other hosts' resolver, so they find the domain (and the
         # internal zone, when the DC has the dns role). The DC keeps the base resolver, which its DNS
@@ -652,30 +657,74 @@ class Resolver:
                 self.error("LINK_OWNED", path, f"{canonical} already has conditions set by {self.taken.links[canonical]}")
 
         # --- Role variables ---
-        used_roles = {r for h in spec.hosts for r in h.roles}
-        for role_name, values in spec.role_vars.items():
+        # The enclave's role_vars are every host's; a host's own replace them variable by variable
+        # (render.effective_role_vars). A required variable must have a value for each host with
+        # the role, from either. The finding is the enclave's when no host has one, a host's when
+        # others do.
+        for role_name in spec.role_vars:
             if role_name not in self.roles or role_name in INTERNAL_ROLES:
                 self.warning("UNKNOWN_ROLE", f"role_vars.{role_name}", f"No role '{role_name}'; its variables are ignored")
+        for k, host in enumerate(spec.hosts):
+            for role_name, values in host.role_vars.items():
+                path = f"hosts[{k}].role_vars.{role_name}"
+                role = self.roles.get(role_name)
+                if role is None or role_name in INTERNAL_ROLES:
+                    self.warning("UNKNOWN_ROLE", path, f"No role '{role_name}'; its variables are ignored")
+                    continue
+                if role_name not in host.roles:
+                    self.warning("UNUSED_ROLE_VARS", path, f"{host.name} doesn't have the role '{role_name}'; its variables are ignored")
+                    continue
+                for var in values:
+                    meta = role.variables.get(var)
+                    if meta is not None and not meta.per_host:
+                        self.error("ENCLAVE_WIDE_ROLE_VAR", f"{path}.{var}",
+                                   f"{var} of role '{role_name}' is one value for the enclave: set role_vars.{role_name}.{var}, not a host's")
+        # The mail role makes an account per mailbox, without a shell: not the login user's
+        for k, host in enumerate(spec.hosts):
+            if host.login and "mail" in host.roles:
+                mailboxes = {**spec.role_vars.get("mail", {}), **host.role_vars.get("mail", {})}.get("users") or []
+                if any(isinstance(m, dict) and m.get("name") == host.login.user for m in mailboxes):
+                    self.error("DUPLICATE_NAME", f"hosts[{k}].login.user",
+                               f"'{host.login.user}' is a mailbox of the mail role on {host.name}; the login user needs a name of its own")
+        used_roles = {r for h in spec.hosts for r in h.roles}
         for role_name in sorted(used_roles):
             role = self.roles.get(role_name)
             if not role:
                 continue
             values = spec.role_vars.get(role_name, {})
+            with_role = [(k, h) for k, h in enumerate(spec.hosts) if role_name in h.roles]
             for var, meta in role.variables.items():
-                if meta.required and var not in values:
+                if not meta.required or var in values:
+                    continue
+                lacking = [(k, h) for k, h in with_role if not meta.per_host or var not in h.role_vars.get(role_name, {})]
+                if len(lacking) == len(with_role):
                     self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}", f"Role '{role_name}' needs {var}: {meta.description}")
+                    continue
+                for k, h in lacking:
+                    self.error("MISSING_ROLE_VAR", f"hosts[{k}].role_vars.{role_name}.{var}",
+                               f"Role '{role_name}' needs {var} for {h.name}, which other hosts set themselves: {meta.description}")
         for (role_name, var), feature in IMAGE_PROVIDES.items():
             if role_name not in self.roles or var in spec.role_vars.get(role_name, {}):
                 continue
             # A host whose image is unknown already has its own finding
-            without = [h for h in spec.hosts if role_name in h.roles and h.image in self.images and feature not in self.images[h.image].features]
-            if without:
-                lacking = sorted({h.image for h in without})
-                built_in = sorted(name for name, image in self.images.items() if feature in image.features)
+            needing = [(k, h) for k, h in enumerate(spec.hosts)
+                       if role_name in h.roles and h.image in self.images and feature not in self.images[h.image].features]
+            without = [(k, h) for k, h in needing if var not in h.role_vars.get(role_name, {})]
+            if not without:
+                continue
+            built_in = sorted(name for name, image in self.images.items() if feature in image.features)
+            has = f" ({', '.join(built_in)} {'have' if len(built_in) > 1 else 'has'})" if built_in else ""
+            if len(without) == len(needing):
+                lacking = sorted({h.image for _, h in without})
                 self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}",
-                           f"Role '{role_name}' needs {var} for {', '.join(h.name for h in without)}: "
-                           f"{', '.join(lacking)} {'have' if len(lacking) > 1 else 'has'} no built-in {feature}"
-                           + (f" ({', '.join(built_in)} {'have' if len(built_in) > 1 else 'has'})" if built_in else ""))
+                           f"Role '{role_name}' needs {var} for {', '.join(h.name for _, h in without)}: "
+                           f"{', '.join(lacking)} {'have' if len(lacking) > 1 else 'has'} no built-in {feature}{has}")
+                continue
+            # As a required variable: the host's finding when other hosts set their own
+            for k, h in without:
+                self.error("MISSING_ROLE_VAR", f"hosts[{k}].role_vars.{role_name}.{var}",
+                           f"Role '{role_name}' needs {var} for {h.name}, which other hosts set themselves: "
+                           f"{h.image} has no built-in {feature}{has}")
 
         if any(f.severity == "error" for f in self.findings):
             return None
@@ -699,13 +748,8 @@ def resolve(spec: SliceSpec, ctx: BaseContext, images: Dict[str, Image], roles: 
 
 
 def required_capacity(allocation: Allocation) -> dict:
-    hosts = [{"cores": h.cores, "memory": h.memory, "disk": h.disk} for h in allocation.hosts] + [EDGE_SIZE for _ in allocation.sites]
-    return {
-        "guests": len(hosts),
-        "cores": sum(h["cores"] for h in hosts),
-        "memory_mib": sum(h["memory"] for h in hosts),
-        "disk_gib": sum(h["disk"] for h in hosts),
-    }
+    """What an instance allocates: its hosts and an edge router for each site (services/usage.py)."""
+    return usage.total([{"cores": h.cores, "memory": h.memory, "disk": h.disk} for h in allocation.hosts] + [EDGE_SIZE for _ in allocation.sites])
 
 
 def capacity_findings(allocation: Allocation, capacity) -> List[Finding]:

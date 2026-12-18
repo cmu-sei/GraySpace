@@ -2,13 +2,17 @@ description: A Samba Active Directory domain controller for the site
 os_families: [ubuntu, debian]
 # Samba's sysvol needs extended attributes and ACLs an unprivileged container lacks
 image_types: [vm]
+# per_host: false: one directory for the enclave's sites, not a host's own (a host's role_vars can't set them)
 variables:
   realm:
     description: The Kerberos realm / DNS domain of the directory, e.g. corp.meridian-bank.com
     required: true
+    per_host: false
   domain:
     description: The NetBIOS domain name, e.g. MERIDIAN
     required: true
+    per_host: false
   admin_password:
     description: Password of the domain Administrator
     required: true
+    per_host: false

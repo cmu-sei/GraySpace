@@ -1,14 +1,16 @@
 /**
- * One enclave spec, edited in a form (sites, hosts and role variables) or as YAML (everything): both
- * edit the same spec. Fields the form doesn't show (conditions, env, size, labels, publish, internet
- * hosts, multiple attachments) are kept as they are, and edited in YAML.
+ * One enclave spec, edited in a form (sites, hosts with their login user and own role variables, and
+ * the enclave's role variables) or as YAML (everything): both edit the same spec. Fields the form
+ * doesn't show (conditions, env, size, labels, publish, internet hosts, multiple attachments, a
+ * login user's SSH keys) are kept as they are, and edited in YAML.
  */
 import React, { useEffect, useState } from 'react';
 import { parse, stringify } from 'yaml';
 import { Capabilities, EnclaveSpec, Host, Site } from '../../types/build';
 import { Tip } from '../../components/Tip';
+import { canHaveLogin, HostLogin } from './HostLogin';
 import { RolePicker } from './RolePicker';
-import { RoleVariables } from './RoleVariables';
+import { hasHostVariables, hostVariableCount, HostVariables, missingRoleVars, RoleVariables } from './RoleVariables';
 
 const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
@@ -62,6 +64,13 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
   const setSite = (i: number, site: Site) => onChange({ ...spec, sites: sites.map((s, j) => (j === i ? site : s)) });
   const setHost = (i: number, host: Host) => onChange({ ...spec, hosts: hosts.map((h, j) => (j === i ? host : h)) });
   const disabled = readOnly;
+  const roles = caps?.roles || [];
+  // The hosts whose own role variables or login user are open, under their rows (by position, as the rows are)
+  const [openVars, setOpenVars] = useState<number[]>([]);
+  const toggleVars = (i: number) => setOpenVars(openVars.includes(i) ? openVars.filter((x) => x !== i) : [...openVars, i]);
+  const [openLogin, setOpenLogin] = useState<number[]>([]);
+  const toggleLogin = (i: number) => setOpenLogin(openLogin.includes(i) ? openLogin.filter((x) => x !== i) : [...openLogin, i]);
+  const lacking = missingRoleVars(spec, roles, images);
 
   return (
     <div>
@@ -117,10 +126,11 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
       )}
       <div className="gs-muted" style={{ margin: '12px 0 4px' }}>Hosts</div>
       <table className="gs-table gs-form-table">
-        <thead><tr><th>Host</th><th>Count</th><th>Segment</th><th>Image</th><th>Roles</th>{player && <th>Player view <Tip text="In the deployment's Player view by default; its teams are chosen in the Player view step" /></th>}<th /></tr></thead>
+        <thead><tr><th>Host</th><th>Count</th><th>Segment</th><th>Image</th><th>Roles</th>{player && <th>Player view <Tip text="In the deployment's Player view by default; its teams are chosen in the Player view step" /></th>}<th /><th /></tr></thead>
         <tbody>
           {hosts.map((host, i) => (
-            <tr key={i}>
+            <React.Fragment key={i}>
+            <tr>
               <td><input aria-label="Host name" disabled={disabled} value={host.name} onChange={(e) => setHost(i, { ...host, name: e.target.value })} /></td>
               <td style={{ width: 60 }}><input aria-label="Count" type="number" min={1} disabled={disabled} value={host.count ?? 1}
                 onChange={(e) => setHost(i, { ...host, count: Number(e.target.value) > 1 ? Number(e.target.value) : undefined })} /></td>
@@ -138,12 +148,42 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
                   {!images.some((im) => im.name === host.image) && <option>{host.image}</option>}
                 </select>
               </td>
-              <td><RolePicker value={host.roles || []} roles={caps?.roles || []} disabled={disabled}
+              <td><RolePicker value={host.roles || []} roles={roles} disabled={disabled}
                 imageType={images.find((im) => im.name === host.image)?.type}
                 onChange={(roles) => setHost(i, { ...host, roles })} /></td>
               {player && <td><input type="checkbox" aria-label="Player view" disabled={disabled} checked={Boolean(host.crucible)} onChange={(e) => setHost(i, { ...host, crucible: e.target.checked || undefined })} /></td>}
-              <td>{!disabled && <button className="gs-x" title="Remove the host" onClick={() => onChange({ ...spec, hosts: hosts.filter((_, j) => j !== i) })}>×</button>}</td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {canHaveLogin(host, images.find((im) => im.name === host.image)) && (
+                  <button className="gs-btn ghost sm" type="button" aria-expanded={openLogin.includes(i)} aria-label={`Login user of ${host.name}`}
+                    title="An account for the host's users, which the web console opens as" onClick={() => toggleLogin(i)}>
+                    Login{host.login?.user ? `: ${host.login.user}` : ''}
+                  </button>
+                )}
+                {hasHostVariables(host, roles) && (
+                  <button className="gs-btn ghost sm" type="button" aria-expanded={openVars.includes(i)} aria-label={`Vars of ${host.name}`}
+                    title="This host's own values for its roles' variables, in place of the enclave's" onClick={() => toggleVars(i)}>
+                    Vars{hostVariableCount(host) > 0 && ` (${hostVariableCount(host)})`}
+                    {lacking.some((m) => m.startsWith(`${host.name}: `)) && <span title="A required value is not set" style={{ color: 'var(--gs-bad)' }}> *</span>}
+                  </button>
+                )}
+              </td>
+              <td>{!disabled && <button className="gs-x" title="Remove the host" onClick={() => { setOpenVars([]); setOpenLogin([]); onChange({ ...spec, hosts: hosts.filter((_, j) => j !== i) }); }}>×</button>}</td>
             </tr>
+            {openLogin.includes(i) && (
+              <tr>
+                <td colSpan={player ? 8 : 7}>
+                  <HostLogin host={host} disabled={disabled} onChange={(next) => setHost(i, next)} />
+                </td>
+              </tr>
+            )}
+            {openVars.includes(i) && hasHostVariables(host, roles) && (
+              <tr>
+                <td colSpan={player ? 8 : 7}>
+                  <HostVariables spec={spec} host={i} roles={roles} images={images} disabled={disabled} onChange={onChange} />
+                </td>
+              </tr>
+            )}
+            </React.Fragment>
           ))}
         </tbody>
       </table>
@@ -153,7 +193,7 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
           ＋ Host
         </button>
       )}
-      <RoleVariables spec={spec} roles={caps?.roles || []} images={images} disabled={disabled} onChange={onChange} />
+      <RoleVariables spec={spec} roles={roles} images={images} disabled={disabled} onChange={onChange} />
       <div className="gs-muted" style={{ marginTop: 10, fontSize: 11 }}>
         Link conditions, internet hosts and dual-homed sites are edited in YAML.
       </div>

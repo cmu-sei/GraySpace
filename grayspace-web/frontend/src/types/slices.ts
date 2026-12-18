@@ -82,9 +82,16 @@ export interface SliceSpec {
   role_vars?: Record<string, Record<string, unknown>>;
 }
 
+/** The published enclave a stored version is a copy of (contract 1.47) */
+export interface LibraryRef {
+  slug: string;
+  number: number;
+}
+
 export interface SliceVersion {
   version: string;
   created: string;
+  library?: LibraryRef | null;
 }
 
 export interface SliceSummary {
@@ -93,6 +100,8 @@ export interface SliceSummary {
   description: string;
   owner?: string | null;
   latest?: string | null;
+  /** The published enclave the latest version was copied from; none for a spec of the deployment's own */
+  library?: LibraryRef | null;
   versions: SliceVersion[];
   instances: string[];
 }

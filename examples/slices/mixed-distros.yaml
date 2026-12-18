@@ -1,7 +1,8 @@
 # An office on GraySpace's other Linux images: a Debian 13 domain controller (a VM, for Samba's
 # sysvol) with the site's DNS, Debian 13 containers for files, mail and a published web server, and
 # Rocky Linux 10 for an intranet web server (a VM, SELinux enforcing; Proxmox's nodes need AVX2)
-# and an archive share (a container).
+# and an archive share (a container). The two file servers name their shares themselves: a host's
+# role_vars replace the enclave's for that host.
 #
 #   task slice:up SLICE=examples/slices/mixed-distros.yaml
 apiVersion: grayspace/v1
@@ -23,6 +24,8 @@ hosts:
     segment: md-lan
     image: grayspace-debian-lxc
     roles: [file]
+    role_vars:
+      file: { share_name: staff }
   - name: mail
     segment: md-lan
     image: grayspace-debian-lxc
@@ -41,6 +44,8 @@ hosts:
     segment: md-lan
     image: grayspace-rocky-lxc
     roles: [file]
+    role_vars:
+      file: { share_name: archive }
 dns:
   domains:
     - { domain: tidewater-supply.com, hosting_server: dns-ovh }

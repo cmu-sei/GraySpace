@@ -1,7 +1,7 @@
 ---
 - name: Collect role settings
   ansible.builtin.set_fact:
-    web_title: "{{ (slice_role_vars.web | default({})).site_title | default(web_site_title) }}"
+    web_title: "{{ (gs_role_vars.web | default({})).site_title | default(web_site_title) }}"
     web_tls: "{{ slice_hosts[inventory_hostname].certificate is not none }}"
 
 - name: Install nginx

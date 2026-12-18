@@ -57,6 +57,16 @@ and the core routers they attach to, its address on each segment, NAT or routed,
 **Start**), the internet hosts, and the instance's DNS names and certificates. **⚙ Manage** opens
 the instance's Manage panel on the Enclaves page. The pane follows the instance's events.
 
+A site's diamond expands in place: **Show network** beside the site in the pane, or a double click
+on the diamond, opens the site's part of the [network diagram](#slices-and-instances) (the core
+routers it attaches to, its edge router, segments and hosts) in a panel anchored at the diamond.
+The map moves just enough to show it, and the panel then stays at its diamond while the map is
+panned and zoomed, until its **×**, **Hide network** or another double click closes it; a click on
+the empty map or another selection leaves it open. Each site has its own panel, so several can be
+open, and the one last touched is on top. Selecting a node in it says what it is, with its
+addresses and status; the hosts' cards and actions are the pane's. A double click on a diamond
+doesn't zoom the map.
+
 The **enclave search dropdown** in the sub-bar, beside the routers', lists the instances on the
 map and finds one by its ID, its enclave's slug or the name of a site or internet host. Choosing
 one fits the map to its markers (centers on a single one) and opens its pane. Like the router
@@ -84,14 +94,24 @@ uplink's address and the core router it attaches to, its address on each segment
 address and a **Console**), then its hosts as cards (address, image, management address, DNS names
 and roles) and their **Desktop**, **Console**, **Stop** and **Start**; internet hosts come last.
 **Map** jumps to a site.
+**List** / **Network** switches the hosts between those cards and a diagram of the instance's
+network: the core routers it attaches to on the left, then each site's edge router, its segments
+and their hosts (a segment's hosts wrap into rows), and the internet hosts at their core routers.
+Each kind has its own shape (the legend under the diagram names them), uplinks and gateways carry
+their addresses, and a guest's status is a mark: filled when running, a ring otherwise. Selecting a
+node (a click, or Tab and Enter) shows the host's card with the same actions, or the edge router's
+row, under the diagram; selecting it again clears it. A wide diagram shrinks to fit and then
+scrolls sideways rather than becoming unreadable.
 **⚙ Manage** has the rest: **Reset actions**, DNS records, certificates, the jobs (stage
 and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An instance with no hosts
 yet (being built, or failed) opens on Manage.
-An instance has its own address, `/d/<deployment>/enclaves/<instance>`, and `?view=manage` opens
-its Manage panel; an address that names no instance says so beside the list.
+An instance has its own address, `/d/<deployment>/enclaves/<instance>`; `?view=network` opens it
+on its network and `?view=manage` on its Manage panel. An address that names no instance says so
+beside the list.
 Before an enclave is built, the builder's **Review** step lists what its instance will be made of
 (each site's edge router, the hosts with their roles and planned addresses, DNS domains and
-records, certificates), under its row in the plan; see
+records, certificates), under its row in the plan, and **Show the network** draws the same diagram
+from the planned addresses; see
 [Building a deployment](deployments.md#building-a-deployment-the-draft-and-the-rollout).
 Creating and destroying instances runs jobs where the API runs (the GraySpace container); see
 [Slices](slices.md#jobs).

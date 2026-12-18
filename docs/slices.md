@@ -46,7 +46,7 @@ The examples in `examples/slices/`:
 | `routed-campus.yaml` | A routed site with a public /24, dual-homed to Lumen and Arelion over eBGP |
 | `windows-office.yaml` | A mail server, a Samba AD domain controller and file server, and a Windows GHOSTS client (needs a local Windows image) |
 | `residential-customer.yaml` | A household behind a home router on Comcast, with a desktop in the browser (`grayspace-desktop`) |
-| `kali-workstation.yaml` | A red team's Kali desktop behind a home router on MTS (`grayspace-kali-desktop`) |
+| `kali-workstation.yaml` | A red team's Kali desktop behind a home router on MTS (`grayspace-kali-desktop`), with a login user of its own |
 | `mixed-distros.yaml` | An office on Debian 13 and Rocky Linux 10: a domain controller VM with the site's DNS, file, mail and web containers, an intranet web server VM (SELinux enforcing) and an archive share |
 
 ## Placement
@@ -112,6 +112,9 @@ hosts:
     size: { cores: 1, memory: 1024, disk: 8 }      # default: the image's size
     labels: { ghosts.pool: tellers }               # free-form, returned in the manifest
     crucible: true                                 # in the Player view by default (every copy)
+    role_vars:                                     # this host's own values, over the enclave's (every copy)
+      ghosts-client: { timeline: … }
+    login: { user: teller, sudo: false }           # an account for the host's users (every copy); see Login users
   - name: news
     internet: { isp: Arelion, location: Ashburn }
     image: ghosts-pandora
@@ -130,8 +133,63 @@ role_vars:
   ghosts-client: { client_url: …, api_url: …, api_host: … }
 ```
 
+`role_vars` are the enclave's: every host with a role reads the same values. A host may have
+`role_vars` of its own (contract 1.45), shaped the same: its value for a variable replaces the
+enclave's for that host, and the role's other variables stay the enclave's. A value is replaced
+whole (a host's `mail.users` is its list, not added to the enclave's), and a counted host gives
+every copy the same. Some variables are one value for the enclave, since something beside the host
+reads them (`per_host: false` in the role's metadata and in `GET /api/v1/roles`): `ghosts-client`'s
+`api_url` and `api_host`, which make every client's management route and firewall rule, and
+`ad-dc`'s `realm`, `domain` and `admin_password`. `examples/slices/mixed-distros.yaml` names its
+two file servers' shares this way.
+
 The JSON Schema is `openapi/grayspace-slice-v1.json`. Storing a spec that changes content makes a
 new version (`sha256:…` of its content, defaults left out); instances pin a version.
+
+### Login users
+
+A host's `login` (contract 1.46) is an account for the people who use the host, beside the one
+GraySpace configures it through (`root` on a container, `grayspace` on a VM, which stay as they
+are):
+
+```yaml
+login:
+  user: analyst             # lowercase letters, digits, - and _; at most 32 characters
+  password: …               # optional, 5 to 128 characters; see below
+  ssh_keys: [ssh-ed25519 AAAA… analyst@laptop]   # optional public keys, without options
+  sudo: true                # optional, default false: sudo for everything, without a password
+```
+
+- Configure makes the account (`grayspace-host`'s `login.yml`) with a home and a shell, on Linux
+  hosts of any family. On a Windows host or an OCI image `login` is the error
+  `UNSUPPORTED_FEATURE`: Windows accounts aren't built yet. A counted host gives every copy the
+  same account.
+- **Password.** Without `password` the account takes the deployment's router password, as every
+  other guest account does, and no secret is in the spec: the job passes it to Ansible in its
+  environment, never in a file, and the guest sets it with `chpasswd` over stdin. A `password` in
+  the spec is stored in the spec as written, in clear, and anyone who can read the enclave
+  (`GET /api/v1/enclaves/{slug}`, the builder, an export) reads it: use one only for an account
+  whose password the exercise hands out anyway. The server keeps spec files and the variables it
+  writes for Ansible readable by itself alone (0600).
+- **Keys.** The account accepts the core's SSH key, so the web console (Console on the host)
+  opens as the login user instead of `root` or `grayspace`, and the `ssh_keys` given. The file
+  is written whole at every configure.
+- **sudo** is off unless `sudo: true`, which lets the account run anything as root without a
+  password (as `grayspace` on VMs); configure installs `sudo` where the image lacks it.
+- **Names.** `root`, `grayspace`, `administrator`, `user` (the desktop images' session account)
+  and the usual system accounts (`daemon`, `www-data`, `sshd`, `postfix`, …) are refused when the
+  spec is read (`INVALID_SPEC`); configure fails on any other account the guest already has below
+  UID 1000. A mailbox of the host's `mail` role can't be the login user (`DUPLICATE_NAME`).
+- **Desktops.** On a host whose image has the `desktop` feature (`grayspace-desktop`,
+  `grayspace-kali-desktop`) the desktop is the login user's: configure names it in a drop-in for
+  each of the image's units (the display, the session, VNC and websockify, which otherwise run as
+  `user`) and restarts them, and its home has the desktop's settings and icons from the image's
+  `/etc/skel`, as `user`'s has. `user` stays on the host, unused, with no password. The desktop's
+  credential and proxy don't change.
+- The check stage logs in as the account with the core's key and fails if it can't, or if a
+  desktop's display and session aren't running as it.
+- A spec is pinned by its instance, so an account changes with a new instance. A configure that
+  runs again applies the password, keys and sudo as the spec has them; it never removes an account.
 
 ### Defaults and allocation
 
@@ -156,7 +214,7 @@ warning doesn't.
 |---|---|
 | `INVALID_SPEC` | The spec doesn't parse (with the field path), or a field is ignored (warning) |
 | `NO_SITE` | The enclave has no sites (contract 1.37) |
-| `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice |
+| `DUPLICATE_NAME` | A site, segment, host, hostname or domain is defined twice, or a host's login user is one of its `mail` role's mailboxes |
 | `UNKNOWN_ROUTER` | No such router, ISP or location in the deployed core, or the router isn't at the ISP/location given |
 | `NO_CUSTOMER_NET` | The router (or every router matching) has no customer network |
 | `NO_STATIC_ADDRESSES` | Not enough free static addresses on the router, counting other instances |
@@ -167,8 +225,10 @@ warning doesn't.
 | `UNKNOWN_SEGMENT`, `UNKNOWN_HOST`, `UNKNOWN_DOMAIN`, `UNKNOWN_LINK` | A reference to something the spec or core doesn't have |
 | `UNKNOWN_IMAGE`, `UNKNOWN_ROLE` | Not in the catalog (`GET /api/v1/images`, `/roles`) |
 | `INCOMPATIBLE_ROLE` | The role doesn't support the image's OS family or type (a role's `image_types`, e.g. `ad-dc` runs only on VMs); OCI images take no roles |
-| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing, or `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) |
-| `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, or a certificate for an image that can't serve one |
+| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing: every host with the role needs the enclave's value or its own. The path is the enclave's (`role_vars.<role>.<name>`) when no host has one, and the host's (`hosts[n].role_vars.<role>.<name>`) when others set their own. Also `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) and has none of its own |
+| `ENCLAVE_WIDE_ROLE_VAR` | A host's `role_vars` set a variable that is one value for the enclave (`per_host: false`): set it in the enclave's |
+| `UNUSED_ROLE_VARS` | A host's `role_vars` name a role the host doesn't have (warning; they are ignored). A role that doesn't exist is `UNKNOWN_ROLE`, a warning here and in the enclave's `role_vars` |
+| `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, a certificate for an image that can't serve one, or a `login` on a Windows or OCI host |
 | `HOSTNAME_TAKEN`, `PREFIX_TAKEN` | Used by the core or another live instance |
 | `UNKNOWN_TLD`, `UNKNOWN_HOSTING_SERVER`, `UNKNOWN_CA` | Not in the deployed core |
 | `DNS_NAME_TAKEN` | The domain or name belongs to another instance or the overlay |
@@ -197,7 +257,8 @@ desktop to its own credential, which only the proxy sends: an HMAC of the instan
 under the deployment's key (`desktop.key` in its data directory, made on first use; replacing it
 changes every password at the next configure). The browser never sees it, and the check stage
 fails if a desktop answers without it. Desktops made before this keep answering anyone until
-their instance is created again.
+their instance is created again. The session is `user`'s, or the host's login user's when the spec
+gives it one (Login users).
 
 `grayspace-ubuntu-lxc` (`packer/ubuntu-lxc/`) is the container for Ubuntu hosts: Proxmox's Ubuntu
 24.04 template with the packages of the roles that run in a container (`dns`, `file`, `mail`, `web`,
@@ -267,7 +328,8 @@ again. Image builds and configure run one script for it,
 `ansible/roles/grayspace-host/files/motd.sh`. Windows hosts have no such message.
 
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
-the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
+the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read
+(each with a description, whether it is required, its default, and `per_host: false` when hosts can't set their own):
 
 | Role | OS families | Does |
 |---|---|---|
@@ -275,7 +337,7 @@ the image types they run on when not every type (`image_types`: `ad-dc` needs a 
 | `ghosts-client` | ubuntu, debian, rocky, kali, windows | Uses the GHOSTS client the image has (`grayspace-ghosts-lxc`), or downloads it from `client_url` (needed for hosts on any other image; a host on `grayspace-ghosts-lxc` keeps the image's client either way). Writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
 | `mail` | ubuntu, debian, rocky | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
 | `dns` | ubuntu, debian, rocky | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
-| `file` | ubuntu, debian, rocky | A Samba share |
+| `file` | ubuntu, debian, rocky | A Samba share (`share_name`, `guest_ok`) |
 | `ad-dc` | ubuntu, debian | A Samba AD domain controller (`realm`, `domain`, `admin_password`); needs a VM image. The other hosts of its site use it as their resolver (the first DC, if several), and it forwards to the core resolver; it serves and registers only its simulated address |
 
 GraySpace also applies internal roles: `grayspace-host` on every managed guest (no management
@@ -375,13 +437,37 @@ sessions; without a configured token they return 503. Browsers may call the API 
 | `GET /core/dns` | Every zone the simulated DNS serves with its records (all but the SOA), and the resolvers. Each zone and record has an `origin`: `base`, `overlay` (web UI or core preset) or `instance` |
 | `GET /capabilities`, `/attachment-points` | What a slice can use: images, roles, `slice_features`, `jobs` (slice jobs) and `core_jobs`, management subnet, slice pool, DNS, CAs, ISPs, capacity (CPU, memory, storage); routers with free static addresses |
 | `GET /enclaves`, `GET/PUT/DELETE /enclaves/{slug}` | Stored enclaves and versions. `PUT` returns the version and findings. Also at the deprecated `/slices` |
-| `POST /enclaves/{slug}/validate`, `/plan` | Findings, with a preview of the sites and hosts an instance would get (planned, nothing is held); a plan job |
+| `POST /enclaves/{slug}/validate`, `/plan` | Findings, with a preview of the sites and hosts an instance would get (planned, nothing is held); a plan job. `?core_only=true` checks against the core alone, without what live instances hold or capacity |
 | `POST /instances`, `GET /instances`, `GET/DELETE /instances/{id}` | Create (a job), list, manifest, destroy (a job) |
 | `POST /instances/{id}/actions` | Runtime actions |
 | `GET /jobs`, `/jobs/{id}`, `/jobs/{id}/log`; `POST /jobs/{id}/cancel`, `/retry` | Progress, streamed log, cancel, retry |
 | `GET/POST /images`, `DELETE /images/{name}`, `GET /roles` | The catalog and local images |
 | `GET /ca/bundle` | The core CAs' root certificates (PEM) |
 | `GET /map` | The map layer |
+
+### Published enclaves
+
+An enclave's spec lives in its deployment's store. The server also keeps a library of **published**
+enclaves that every deployment can add ([Deployments, The enclave library](deployments.md#the-enclave-library);
+`/api/v1/library/enclaves`, at the server's root, not under a deployment):
+
+- **Publish** one of a deployment's stored enclaves (the builder's Enclaves step, Publish…; builders
+  and admins). It must have no errors on that deployment's core, which is recorded with the
+  version: on another core the same spec may get `UNKNOWN_*` findings. Everyone who signs in can read
+  a published spec, so the form first lists the role variables and container environment variables
+  that look like secrets or addresses of the site.
+- **Add** a published version to a deployment (the Published list in the same step, which checks it
+  against this deployment's core first). The server copies the spec into the deployment's store and
+  the draft pins the copy's version, so nothing else changes: instances are built from the store
+  as before, and later versions or unpublishing never reach a deployment. The enclave's `library`
+  (`GET /enclaves`) says which published enclave and version it is a copy of; that is kept beside
+  the spec, whose hash it doesn't change.
+- A copy is read-only in the builder. **Customize** makes an enclave of the deployment's own from it
+  under a new slug; a newer published version is offered as it appears and goes on top of the copy.
+- When the deployment already has the slug for something else, the copy is stored under another.
+  The slug is part of the spec, so that copy's version (hash) differs from the published one.
+
+The examples in `examples/slices/` aren't published by default.
 
 ## Living alongside the core
 

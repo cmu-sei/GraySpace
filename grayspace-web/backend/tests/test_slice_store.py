@@ -37,6 +37,50 @@ class Slices(unittest.TestCase):
         self.assertIsNone(store.get_slice("test-bank", "sha256:" + "f" * 64))
         self.assertIsNone(store.get_slice("nope"))
 
+    def test_a_stored_spec_is_its_owners_alone(self):
+        """A spec may hold passwords in clear (login.password, role_vars), so only the server reads its file."""
+        spec = SliceSpec.model_validate(MINIMAL)
+        version, _ = store.put_slice(spec)
+        path = store._version_file("test-bank", version)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        # One stored before, world-readable, is closed when it is stored again
+        path.chmod(0o644)
+        store.put_slice(spec)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(store.get_slice("test-bank", version)[1], spec)
+
+    def test_a_published_enclaves_copy_says_where_it_came_from(self):
+        """Beside the spec, in the index: the version (the spec's hash) is the same with or without it."""
+        spec = SliceSpec.model_validate(MINIMAL)
+        v1, created = store.put_slice(spec, {"slug": "test-bank", "number": 2})
+        self.assertEqual((v1, created), (spec.version(), True))
+        summary = store.list_slices()[0]
+        self.assertEqual(summary.library.model_dump(), {"slug": "test-bank", "number": 2})
+        self.assertEqual(summary.versions[0].library.number, 2)
+        self.assertEqual(store.get_slice("test-bank")[1], spec)
+        self.assertNotIn("library", store.read_json(store._version_file("test-bank", v1)))
+        # Storing it again without saying so keeps it; another version of the same published enclave goes on top
+        store.put_slice(spec)
+        self.assertEqual(store.list_slices()[0].library.number, 2)
+        newer = SliceSpec.model_validate({**MINIMAL, "description": "v3"})
+        store.put_slice(newer, {"slug": "test-bank", "number": 3})
+        self.assertEqual([v.library.number for v in store.list_slices()[0].versions], [2, 3])
+        # An edit of the deployment's own is no copy: the enclave is the deployment's again
+        store.put_slice(SliceSpec.model_validate({**MINIMAL, "description": "mine"}))
+        self.assertIsNone(store.list_slices()[0].library)
+
+    def test_a_copy_doesnt_go_on_top_of_another_spec(self):
+        own = SliceSpec.model_validate(MINIMAL)
+        v1, _ = store.put_slice(own)
+        with self.assertRaises(store.SlugTaken):
+            store.put_slice(SliceSpec.model_validate({**MINIMAL, "description": "published"}), {"slug": "test-bank", "number": 1})
+        with self.assertRaises(store.SlugTaken):  # a copy of another published enclave
+            store.put_slice(SliceSpec.model_validate({**MINIMAL, "description": "other"}), {"slug": "other", "number": 1})
+        self.assertEqual([v.version for v in store.list_slices()[0].versions], [v1])
+        # The deployment's own content, published from here, stays its own
+        self.assertEqual(store.put_slice(own, {"slug": "test-bank", "number": 1}), (v1, False))
+        self.assertIsNone(store.list_slices()[0].library)
+
     def test_names_are_checked(self):
         self.assertIsNone(store.get_slice("../etc"))
         store.put_slice(SliceSpec.model_validate(MINIMAL))

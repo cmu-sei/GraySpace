@@ -3,6 +3,7 @@
 # that send this host's HTTP Basic credential, which the web UI's desktop proxy does
 # (grayspace-web/backend/services/slices/desktop.py). x11vnc stays on localhost with no password.
 # The drop-in covers desktop images built before their unit read the credential itself.
+# The desktop is the image's user's ("user"), or the host's login user's when the spec gives it one.
 - name: Create the GraySpace configuration directory
   ansible.builtin.file:
     path: /etc/grayspace
@@ -38,17 +39,89 @@
     mode: "0644"
   register: gs_desktop_unit
 
+# With a login user (login in the spec; login.yml made the account before this), the desktop is
+# that account's: the image's units run the display, the session, VNC and websockify as its own
+# user, "user", and a drop-in beside each names the login user instead. Its home has the desktop's
+# settings from /etc/skel, where the images keep them, as user's home does. The units are stopped
+# before the change and the display's socket removed: one left by the old user's Xvfb would keep
+# the new one from starting.
+- name: Run the desktop as the login user
+  when: gs.login is defined
+  vars:
+    # In start order: the display, the session, VNC, the WebSocket bridge
+    gs_desktop_units: [xvfb, fluxbox, x11vnc, websockify]
+  block:
+    - name: Check the login user's home for the desktop's settings
+      ansible.builtin.stat:
+        path: "{{ gs_login_account.home }}/.fluxbox"
+      register: gs_desktop_home
+
+    # Only a home made before the account was the desktop's (a new one has them already): it gets
+    # the image's skeleton, as a new account does
+    - name: Give the login user the desktop's settings
+      ansible.builtin.shell: |
+        cp -a /etc/skel/. "$GS_HOME/"
+        chown -R "$GS_USER:" "$GS_HOME"
+      args:
+        executable: /bin/sh
+      environment:
+        GS_HOME: "{{ gs_login_account.home }}"
+        GS_USER: "{{ gs.login.user }}"
+      changed_when: true
+      when: not gs_desktop_home.stat.exists
+
+    - name: Create the desktop units' drop-in directories
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.service.d"
+        state: directory
+        mode: "0755"
+      loop: "{{ gs_desktop_units }}"
+
+    - name: Name the login user in the desktop's units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service.d/60-grayspace-login.conf"
+        content: |
+          # Written by GraySpace: the desktop is the host's login user's (login in the enclave's spec)
+          [Service]
+          User={{ gs.login.user }}
+        mode: "0644"
+      loop: "{{ gs_desktop_units }}"
+      register: gs_desktop_user
+
+    - name: Stop the desktop to change its user  # noqa: no-handler (in this order, before websockify starts)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ gs_desktop_units | reverse | list }}"
+      when: gs_desktop_user is changed
+
+    - name: Remove the old display's socket and lock  # noqa: no-handler (in this order, before websockify starts)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/tmp/.X11-unix/X0, /tmp/.X0-lock]
+      when: gs_desktop_user is changed
+
+    - name: Start the desktop as the login user  # noqa: no-handler (in this order, before websockify starts)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      loop: "{{ gs_desktop_units | reject('equalto', 'websockify') | list }}"
+      when: gs_desktop_user is changed
+
 - name: Restart websockify with the credential
   ansible.builtin.systemd:
     name: websockify
     state: restarted
     enabled: true
     daemon_reload: true
-  when: gs_desktop_env is changed or gs_desktop_unit is changed
+  when: gs_desktop_env is changed or gs_desktop_unit is changed or gs_desktop_user | default({}) is changed
 
 - name: Start websockify
   ansible.builtin.systemd:
     name: websockify
     state: started
     enabled: true
-  when: not (gs_desktop_env is changed or gs_desktop_unit is changed)
+  when: not (gs_desktop_env is changed or gs_desktop_unit is changed or gs_desktop_user | default({}) is changed)

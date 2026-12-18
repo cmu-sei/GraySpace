@@ -1,5 +1,6 @@
-"""The console logs in to an enclave VM as the user it takes logins as, and to every other guest as
-the configured account (a Linux VM's root is told to log in as grayspace and disconnected)."""
+"""The console logs in to an enclave host as its login user when the spec gives it one, else to a VM
+as the user it takes logins as, and to every other guest as the configured account (a Linux VM's
+root is told to log in as grayspace and disconnected)."""
 
 import asyncio
 import unittest
@@ -10,13 +11,14 @@ from services import console_service as module
 from services.slices import store
 
 
-def host(hostname, type, os_family="ubuntu"):
-    return SimpleNamespace(hostname=hostname, type=type, os_family=os_family)
+def host(hostname, type, os_family="ubuntu", login=None):
+    return SimpleNamespace(hostname=hostname, type=type, os_family=os_family, login=login)
 
 
 INSTANCES = [
     SimpleNamespace(allocation=SimpleNamespace(hosts=[
         host("e1-web", "lxc"), host("e1-dc", "vm"), host("e1-win", "vm", "windows"),
+        host("e1-ws", "lxc", login="analyst"), host("e1-app", "vm", login="dev"),
     ])),
     SimpleNamespace(allocation=None),  # an instance that failed before allocating
 ]
@@ -32,6 +34,10 @@ class LoginUser(unittest.TestCase):
 
     def test_a_windows_vm_is_reached_as_administrator(self):
         self.assertEqual(self.login_user("e1-win"), "Administrator")
+
+    def test_a_host_with_a_login_user_is_reached_as_it(self):
+        self.assertEqual(self.login_user("e1-ws"), "analyst")
+        self.assertEqual(self.login_user("e1-app"), "dev")
 
     def test_containers_and_core_guests_keep_the_configured_account(self):
         self.assertIsNone(self.login_user("e1-web"))

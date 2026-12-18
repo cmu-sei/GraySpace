@@ -213,6 +213,16 @@ def login_user(h: Optional[HostAllocation]) -> str:
     return "Administrator" if h.os_family == "windows" else "grayspace"
 
 
+def console_user(h: HostAllocation) -> Optional[str]:
+    """The account the web console opens on an enclave host, and the check stage logs in as to see
+    that it can: the host's login user (the spec's login) when it has one; else, as before, the
+    account a VM takes logins as, and None for a container: the configured account
+    (settings.ssh_username, root). Ansible's own access is login_user(), whatever the spec says."""
+    if h.login:
+        return h.login
+    return login_user(h) if h.type == "vm" else None
+
+
 def _ansible_connection(h: Optional[HostAllocation]) -> str:
     user = login_user(h)
     if user == "root":
@@ -252,20 +262,55 @@ def dns_names(spec) -> Dict[str, List[str]]:
     return out
 
 
+def effective_role_vars(enclave: dict, host: dict, roles: Iterable[str]) -> dict:
+    """A host's variables for the roles it overrides (Host.role_vars), each role's whole set: the
+    enclave's values with the host's replacing them variable by variable. A value is replaced
+    whole (lists and objects are not merged). Roles the host doesn't have, and roles it sets
+    nothing for, are left out: the enclave's apply as they are."""
+    roles = set(roles)
+    return {role: {**(enclave.get(role) or {}), **values} for role, values in host.items() if values and role in roles}
+
+
+def host_role_vars(spec) -> Dict[str, dict]:
+    """A spec's per-host role variables, by the host's name in the spec (HostAllocation.spec_name)."""
+    return {h.name: h.role_vars for h in spec.hosts if h.role_vars}
+
+
+def host_logins(spec) -> Dict[str, dict]:
+    """A spec's login users, by the host's name in the spec (HostAllocation.spec_name), as
+    grayspace-host's login.yml reads them. password is there only when the spec gives one: without,
+    the role takes the deployment's router password from the job's environment
+    (TF_VAR_router_password), which is in no file GraySpace writes for Ansible. The core's public
+    key, which the account also accepts, is read by the role from beside the inventory's key."""
+    out = {}
+    for h in spec.hosts:
+        if h.login:
+            out[h.name] = {"user": h.login.user, "sudo": h.login.sudo, "ssh_keys": list(h.login.ssh_keys)}
+            if h.login.password is not None:
+                out[h.name]["password"] = h.login.password
+    return out
+
+
 def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca_bundle: Optional[str],
                  certificates: Dict[str, dict], neighbors: Optional[Dict[str, list]] = None,
-                 desktop_passwords: Optional[Dict[str, str]] = None, *, deployment: str = "", enclave: str = "",
-                 names: Optional[Dict[str, List[str]]] = None) -> dict:
+                 desktop_passwords: Optional[Dict[str, str]] = None,
+                 host_role_vars: Optional[Dict[str, dict]] = None, logins: Optional[Dict[str, dict]] = None, *,
+                 deployment: str = "", enclave: str = "", names: Optional[Dict[str, List[str]]] = None) -> dict:
     """ansible/slice-inventory/<id>.vars.json, passed with -e @: everything roles need per host.
 
     certificates: {hostname: {cert, key}} file paths. neighbors: {edge: [{ip, asn, router}]} for
     routed sites' BGP sessions with base routers. desktop_passwords: {hostname: password} for
-    desktop hosts (services/slices/desktop.py); the vars file is written 0600. deployment (its ID),
-    enclave (the slug) and names ({host name: its DNS names}, dns_names) are for the guests' login
-    message (grayspace-host's motd.yml).
+    desktop hosts (services/slices/desktop.py); the vars file is written 0600. host_role_vars:
+    {spec host name: its role_vars}; a host with some gets role_vars, which grayspace-host's
+    facts.yml puts over slice_role_vars (gs_role_vars, what the roles read), and a host without
+    renders as it did before hosts had any. logins: {spec host name: its login user} (host_logins),
+    for the hosts that have one. deployment (its ID), enclave (the slug) and names ({host name: its
+    DNS names}, dns_names) are for the guests' login message (grayspace-host's motd.yml).
     """
     neighbors = neighbors or {}
     desktop_passwords = desktop_passwords or {}
+    host_role_vars = host_role_vars or {}
+    logins = logins or {}
     names = names or {}
     edges = {}
     for site in alloc.sites:
@@ -309,6 +354,11 @@ def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca
         }
         if h.hostname in desktop_passwords:
             hosts[h.hostname]["desktop_password"] = desktop_passwords[h.hostname]
+        overrides = effective_role_vars(spec_role_vars, host_role_vars.get(h.spec_name) or {}, h.roles)
+        if overrides:
+            hosts[h.hostname]["role_vars"] = overrides
+        if h.spec_name in logins:
+            hosts[h.hostname]["login"] = logins[h.spec_name]
     return {
         "slice_instance": alloc.prefix,
         "slice_deployment": deployment,

@@ -1,16 +1,19 @@
 /**
  * The deployment's enclave instances. An instance opens on its sites and their hosts (cards with
- * Desktop, Console, Stop); Manage has its reset, DNS records, certificates, jobs and
+ * Desktop, Console, Stop), as a list or as its network (a diagram whose selected node shows the
+ * host's card or the edge's row); Manage has its reset, DNS records, certificates, jobs and
  * Destroy. Which enclaves are built is the builder's (Configuration); here they are used.
- * The open instance is the URL's (/d/:dep/enclaves/:id), and ?view=manage its Manage panel.
+ * The open instance is the URL's (/d/:dep/enclaves/:id), with ?view=network or ?view=manage.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
 import { EdgeRow } from '../../components/EdgeRow';
 import { HostCard, hostGroups } from '../../components/HostCard';
 import { ACTIVE, InstanceState } from '../../components/InstanceState';
 import { Tip } from '../../components/Tip';
+import { EnclaveTopology } from '../../components/topology/EnclaveTopology';
+import { describe, fromManifest, internetRouters } from '../../components/topology/graph';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
 import { APIError, apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
@@ -20,7 +23,9 @@ import { JobDetail, StatePill } from '../jobs/JobDetail';
 
 const enclaveOf = (i: { enclave?: { slug: string; version: string }; slice: { slug: string; version: string } }) => i.enclave ?? i.slice;
 
-type Panel = 'hosts' | 'manage';
+// The hosts as a list or as the network, or Manage
+type Panel = 'hosts' | 'network' | 'manage';
+const PANELS: Panel[] = ['hosts', 'network', 'manage'];
 
 interface Props {
   deployment: Deployment;
@@ -46,11 +51,17 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
   const [desktopImages, setDesktopImages] = useState<Set<string>>(new Set());
   // The URL names an instance there isn't
   const [missing, setMissing] = useState(false);
-  // Hosts (sites and their hosts) or Manage (actions, records, jobs, Destroy), from ?view=; without it, it follows the state
+  // Hosts (sites and their hosts, listed or drawn) or Manage (actions, records, jobs, Destroy), from ?view=; without it, it follows the state
   const [params, setParams] = useSearchParams();
-  const asked = params.get('view');
-  const panel: Panel | null = asked === 'manage' || asked === 'hosts' ? asked : null;
+  const asked = params.get('view') as Panel | null;
+  const panel: Panel | null = asked && PANELS.includes(asked) ? asked : null;
   const setPanel = useCallback((view: Panel) => setParams({ view }, { replace: true }), [setParams]);
+  // Hosts goes back to whichever of the list and the network was last shown
+  const hostsAs = useRef<Panel>('hosts');
+  if (panel === 'hosts' || panel === 'network') hostsAs.current = panel;
+  // The network's selected node, and where the map layer puts the instance's internet hosts (the manifest doesn't say)
+  const [node, setNode] = useState<string | null>(null);
+  const [routers, setRouters] = useState<Record<string, string>>({});
   const canBuild = canIn(deployment, 'build');
   const canOperate = canIn(deployment, 'operate');
 
@@ -97,6 +108,8 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
     setError(null);
     setMessage(null);
     setMissing(false);
+    setNode(null);
+    setRouters({});
     loadSelected();
   }, [selectedId, loadSelected]);
 
@@ -153,6 +166,17 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
   // A built instance opens on its hosts; one being built, failed or destroyed on its jobs
   const tab: Panel = panel ?? (view && !view.hosts.length && view.state !== 'ready' ? 'manage' : 'hosts');
   const groups = view ? hostGroups(view.sites, view.hosts) : [];
+  const graph = useMemo(() => (view ? fromManifest(view, routers) : { nodes: [], links: [] }), [view, routers]);
+  const internet = tab === 'network' && Boolean(view?.hosts.some((h) => !h.site));
+  useEffect(() => {
+    if (!internet || !selectedId) return undefined;
+    let current = true;
+    apiService.getMap(selectedId).then((layer) => current && setRouters(internetRouters(layer.features))).catch(() => undefined);
+    return () => { current = false; };
+  }, [internet, selectedId]);
+  const chosen = graph.nodes.find((n) => n.id === node);
+  const chosenHost = chosen?.hostname ? view?.hosts.find((h) => h.hostname === chosen.hostname) : undefined;
+  const chosenSite = chosen?.kind === 'edge' ? view?.sites.find((s) => s.name === chosen.site) : undefined;
 
   return (
     <div className="gs-page gs-dark">
@@ -197,8 +221,14 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
                   </span>
                   <Tip text={`Version ${enclaveOf(view).version.replace('sha256:', '').slice(0, 12)}${view.core ? `, ${view.core.scope} core` : ''}. Created ${new Date(view.created).toLocaleString()}.`} />
                   <span className="gs-spacer" />
+                  {tab !== 'manage' && (
+                    <div className="gs-seg" role="group" aria-label="Hosts as">
+                      <button className={tab === 'hosts' ? 'on' : ''} aria-pressed={tab === 'hosts'} onClick={() => setPanel('hosts')}>List</button>
+                      <button className={tab === 'network' ? 'on' : ''} aria-pressed={tab === 'network'} onClick={() => setPanel('network')}>Network</button>
+                    </div>
+                  )}
                   <div className="gs-seg" role="group" aria-label="Instance view">
-                    <button className={tab === 'hosts' ? 'on' : ''} aria-pressed={tab === 'hosts'} onClick={() => setPanel('hosts')}>Hosts</button>
+                    <button className={tab !== 'manage' ? 'on' : ''} aria-pressed={tab !== 'manage'} onClick={() => setPanel(hostsAs.current)}>Hosts</button>
                     <button className={tab === 'manage' ? 'on' : ''} aria-pressed={tab === 'manage'} onClick={() => setPanel('manage')}>⚙ Manage</button>
                   </div>
                 </h3>
@@ -231,6 +261,26 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, 
                   ))}
                   {groups.length === 0 && <div className="gs-box"><div className="gs-muted">{ready ? 'No hosts.' : 'Hosts appear here once the instance is built.'}</div></div>}
                 </>
+              ) : tab === 'network' ? (
+                <div className="gs-box">
+                  {graph.nodes.length === 0 ? <div className="gs-muted">{ready ? 'No hosts.' : 'Its network appears here once the instance is built.'}</div> : (
+                    <>
+                      <EnclaveTopology graph={graph} label={`Network of ${view.id}`} selected={node} onSelect={(n) => setNode(n.id === node ? null : n.id)} />
+                      {/* Stays in sight under a diagram taller than the page */}
+                      {chosen ? (
+                        <div className="gs-topo-detail" aria-label={`Selected: ${chosen.label}`} role="region">
+                          {chosenHost ? (
+                            <HostCard host={chosenHost} multiSegment canOperate={canOperate} ready={ready} busy={Boolean(busy)} desktop={desktopImages.has(chosenHost.image)}
+                              onDesktop={onOpenDesktop} onConsole={onOpenConsole} onPower={(action) => act({ action, target: chosenHost.hostname }, chosenHost.hostname)} />
+                          ) : chosenSite ? (
+                            <EdgeRow site={chosenSite} onConsole={canOperate ? onOpenConsole : undefined} />
+                          ) : <div>{describe(chosen)}</div>}
+                          <button className="gs-btn ghost sm" aria-label="Clear the selection" onClick={() => setNode(null)}>×</button>
+                        </div>
+                      ) : <div className="gs-muted gs-topo-hint">Select a host for its card and actions, or an edge router for its addresses.</div>}
+                    </>
+                  )}
+                </div>
               ) : (
                 <>
                   {(ready || canBuild) && (

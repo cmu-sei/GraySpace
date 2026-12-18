@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { Section } from '../../shell/sections';
@@ -10,9 +10,10 @@ import { Workspace } from './Workspace';
 
 // Leaflet doesn't load in jest: the map's markers as buttons, and what it is told is selected
 jest.mock('../../components/MapView', () => ({
-  MapView: ({ onRouterSelect, onLinkSelect, onEnclaveSelect, onMapClick, selectedEnclave, selectedRouterHostname, centerOn, fitTo }: {
+  MapView: ({ onRouterSelect, onLinkSelect, onEnclaveSelect, onMapClick, selectedEnclave, selectedRouterHostname, centerOn, fitTo, expandedSites, onToggleSite }: {
     onRouterSelect: (h: string) => void; onLinkSelect: (l: object) => void; onEnclaveSelect: (i: string) => void; onMapClick: () => void;
     selectedEnclave: string | null; selectedRouterHostname: string | null; centerOn: object | null; fitTo: object | null;
+    expandedSites: string[]; onToggleSite: (site: string) => void;
   }) => (
     <div>
       <button onClick={() => onEnclaveSelect('one')}>site one/hq</button>
@@ -22,13 +23,21 @@ jest.mock('../../components/MapView', () => ({
       <button onClick={onMapClick}>empty map</button>
       <div data-testid="highlighted">{selectedEnclave ?? 'none'} {selectedRouterHostname ?? 'none'}</div>
       <div data-testid="shown">{JSON.stringify(centerOn ?? fitTo)}</div>
+      <button onClick={() => { onEnclaveSelect('one'); onToggleSite('one/branch'); }}>double-click site one/branch</button>
+      {expandedSites.map((site) => <button key={site} onClick={() => onToggleSite(site)}>collapse {site}</button>)}
+      <div data-testid="expanded">{expandedSites.join(' ') || 'none'}</div>
     </div>
   ),
 }));
 
 const ref = { slug: 'residential-customer', version: 'sha256:1' };
 const summary = (id: string) => ({ id, slice: ref, enclave: ref, state: 'ready', created: '2026-11-16T00:00:00+00:00', updated: '2026-11-16T00:00:00+00:00', error: null, hosts: 0, sites: 0, last_job: null });
-const instance = (id: string) => ({ ...summary(id), core: null, sites: [], hosts: [], dns: [], certificates: [], stages_done: [], jobs: [] });
+const site = (name: string, router: string) => ({
+  name, router, isp: 'Lumen', location: 'Chicago', wan_ip: '209.151.130.2', routed: false, public_prefix: null, edge: `one-${name}-edge`,
+  wans: [{ router, isp: 'Lumen', asn: 3356, location: 'Chicago', customer_net: '209.151.130.0/24', bridge: 'v332', ip: '209.151.130.2', gateway: '209.151.130.1' }],
+  segments: [{ name: `${name}-lan`, cidr: '192.168.0.0/24', gateway: '192.168.0.1' }],
+});
+const instance = (id: string) => ({ ...summary(id), core: null, sites: id === 'one' ? [site('hq', 'lum-chi'), site('branch', 'com-nyc')] : [], hosts: [], dns: [], certificates: [], stages_done: [], jobs: [] });
 
 const marker = (id: string, kind: string, lng: number, lat: number, properties: object) => (
   { type: 'Feature', id, geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id, kind, state: 'ready', ...properties } });
@@ -204,5 +213,50 @@ describe("the map's enclave search", () => {
     await choose('news', 'two');
     expect(shown()).toBe('{"lat":39,"lng":-77}');
     expect(await screen.findByRole('heading', { level: 2, name: 'two' })).toBeInTheDocument();
+  });
+});
+
+describe("a site's network on the map", () => {
+  const expanded = () => screen.getByTestId('expanded').textContent;
+  const inSite = (name: string) => within((screen.getByRole('heading', { level: 3, name: new RegExp(`^Site ${name}`) })));
+
+  it("opens from the enclave pane, one per site, and the pane's button closes it", async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'site one/hq' }));
+    await screen.findByRole('heading', { level: 3, name: /^Site hq/ });
+    expect(expanded()).toBe('none');
+    fireEvent.click(inSite('hq').getByRole('button', { name: 'Show network' }));
+    expect(expanded()).toBe('one/hq');
+    fireEvent.click(inSite('branch').getByRole('button', { name: 'Show network' }));
+    expect(expanded()).toBe('one/hq one/branch');
+    fireEvent.click(inSite('hq').getByRole('button', { name: 'Hide network' }));
+    expect(expanded()).toBe('one/branch');
+    expect(inSite('hq').getByRole('button', { name: 'Show network' })).toBeInTheDocument();
+  });
+
+  it('opens by a double click on the diamond, which the pane then shows as open, and closes by its own control', async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'double-click site one/branch' }));
+    expect(expanded()).toBe('one/branch');
+    await screen.findByRole('heading', { level: 3, name: /^Site branch/ });
+    expect(inSite('branch').getByRole('button', { name: 'Hide network' })).toHaveAttribute('aria-pressed', 'true');
+    expect(inSite('hq').getByRole('button', { name: 'Show network' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'collapse one/branch' }));
+    expect(expanded()).toBe('none');
+    expect(inSite('branch').getByRole('button', { name: 'Show network' })).toBeInTheDocument();
+  });
+
+  it('stays open when the selection is cleared, another is made, or another view is shown', async () => {
+    open('/d/ex1/map');
+    fireEvent.click(await screen.findByRole('button', { name: 'double-click site one/branch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'empty map' }));
+    expect(screen.queryByRole('heading', { level: 2, name: 'one' })).toBeNull();
+    expect(expanded()).toBe('one/branch');
+    fireEvent.click(screen.getByRole('button', { name: 'router lum-chi' }));
+    await screen.findByRole('heading', { level: 2, name: 'lum-chi' });
+    expect(expanded()).toBe('one/branch');
+    fireEvent.click(screen.getByRole('button', { name: 'to dns' }));
+    await waitFor(() => expect(at()).toBe('/d/ex1/dns'));
+    expect(expanded()).toBe('one/branch');
   });
 });

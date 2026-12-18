@@ -6,8 +6,9 @@ import { API_BASE_URL, APIError, deploymentPath, websocketOrigin } from '../serv
 import { CatalogImage, CatalogRole } from '../types/slices';
 import { authHeaders, reportUnauthorized, withToken } from '../services/auth';
 import {
-  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DesktopAccess, DirectoryEntry, Discovery, LoginResponse, Me,
-  Member, NodeInfo, OidcLogoutResponse, OneTimePassword, Platform, ProxmoxConnectionWrite, SwitcherApp, SessionInfo, UpdateDeployment, User,
+  AuditEntry, ConnectionTest, CreateDeployment, CreateUser, CrucibleConnectionWrite, Deployment, DesktopAccess, DirectoryEntry, Discovery, ForceCancel, LoginResponse, Me,
+  Member, NodeInfo, OidcLogoutResponse, OneTimePassword, Platform, ProxmoxConnectionWrite, PublishedEnclave, PublishedSpec, PublishRequest,
+  PublishResult, SwitcherApp, SessionInfo, UpdateDeployment, UseResult, User,
 } from '../types/control';
 
 const message = (detail: unknown, fallback: string): string => {
@@ -69,7 +70,14 @@ export const control = {
 
   updateDeployment: (id: string, body: UpdateDeployment) =>
     call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(body) }),
-  deleteDeployment: (id: string) => call<void>(`/api/v1/deployments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // force (admins): though its backend doesn't answer, when its Terraform state files hold no resources
+  deleteDeployment: (id: string, force = false) =>
+    call<void>(`/api/v1/deployments/${encodeURIComponent(id)}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
+  // Admins: cancel a job, restarting the deployment's backend if the job doesn't stop
+  forceCancelJob: (id: string, job: string) =>
+    call<ForceCancel>(`/api/v1/deployments/${encodeURIComponent(id)}/jobs/${encodeURIComponent(job)}/force-cancel`, { method: 'POST' }),
+  // A deployment's enclave instances and then its core, from the admin area: the jobs, the core's last
+  destroyResources: (id: string) => call<{ id: string }[]>(`${deploymentPath(id)}/api/v1/core?destroy_instances=true`, { method: 'DELETE' }),
   restartDeployment: (id: string) => call<Deployment>(`/api/v1/deployments/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
   directory: () => call<DirectoryEntry[]>('/api/v1/directory'),
 
@@ -99,6 +107,19 @@ export const control = {
     call<{ restart_pending: string[] }>(`/api/v1/platform/crucible/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(body) }),
   deleteCrucible: (id: string) => call<void>(`/api/v1/platform/crucible/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   testCrucible: (id: string) => call<ConnectionTest>(`/api/v1/platform/crucible/${encodeURIComponent(id)}/test`, { method: 'POST' }),
+
+  // The enclave library: enclaves published for every deployment (contract 1.47)
+  library: () => call<PublishedEnclave[]>('/api/v1/library/enclaves'),
+  publishedSpec: (slug: string, number: number) => call<PublishedSpec>(`/api/v1/library/enclaves/${encodeURIComponent(slug)}/versions/${number}`),
+  // dryRun: what publishing would do, with the findings and what looks like a secret or a site address
+  publishEnclave: (body: PublishRequest, dryRun = false) =>
+    call<PublishResult>(`/api/v1/library/enclaves${dryRun ? '?dry_run=true' : ''}`, { method: 'POST', ...json(body) }),
+  // A copy in the deployment's own store, under storeAs when it has the slug for something else
+  copyPublished: (slug: string, number: number, deployment: string, storeAs?: string) =>
+    call<UseResult>(`/api/v1/library/enclaves/${encodeURIComponent(slug)}/versions/${number}/use`,
+      { method: 'POST', ...json({ deployment, ...(storeAs ? { store_as: storeAs } : {}) }) }),
+  unpublish: (slug: string, number?: number) =>
+    call<void>(`/api/v1/library/enclaves/${encodeURIComponent(slug)}${number === undefined ? '' : `/versions/${number}`}`, { method: 'DELETE' }),
 
   // A deployment's catalog, from the admin area (outside the deployment's own views)
   images: (id: string) => call<CatalogImage[]>(`${deploymentPath(id)}/api/v1/images`),

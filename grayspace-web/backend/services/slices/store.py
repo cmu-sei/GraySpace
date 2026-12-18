@@ -1,7 +1,7 @@
 """Files for slices, instances and jobs under settings.data_dir.
 
     slices/<slug>/index.json             versions, newest last
-    slices/<slug>/versions/<hex>.json    one spec per content hash
+    slices/<slug>/versions/<hex>.json    one spec per content hash (0600: specs may hold passwords)
     instances/<id>.json                  instance record, allocations included
     instances/<id>/                      certificates and keys the instance issued
     instances/archive/<id>-<time>.json   destroyed instances whose ID was reused
@@ -118,20 +118,38 @@ def _version_file(slug: str, version: str) -> Path:
     return _slice_dir(slug) / "versions" / f"{digest}.json"
 
 
-def put_slice(spec: SliceSpec) -> tuple:
-    """Store a spec. Returns (version, created); created is False when the content is stored already."""
+class SlugTaken(Exception):
+    """A published enclave's copy would go on top of a spec that isn't one of its copies."""
+
+
+def put_slice(spec: SliceSpec, library: Optional[dict] = None) -> tuple:
+    """Store a spec. Returns (version, created); created is False when the content is stored already.
+
+    library: the published enclave it is a copy of ({slug, number}), kept with the version in the
+    index: the spec, and so its hash, is the same with or without it. Such a copy goes under a slug
+    that is free, or whose latest version is a copy of the same published enclave (another version
+    of it); on top of anything else it is SlugTaken. Content the slug has already stays whose it
+    was: the deployment's own version (the one it was published from) doesn't become a copy."""
     version = spec.version()
     with locked():
         index_path = _slice_dir(spec.slug) / "index.json"
         index = read_json(index_path) or {"slug": spec.slug, "versions": []}
         created = not any(v["version"] == version for v in index["versions"])
+        if library and created and index["versions"] and (index["versions"][-1].get("library") or {}).get("slug") != library["slug"]:
+            raise SlugTaken(spec.slug)
         if created:
-            write_json(_version_file(spec.slug, version), spec.canonical())
+            # 0600: a spec may hold passwords in clear (a host's login.password, role_vars)
+            write_json(_version_file(spec.slug, version), spec.canonical(), mode=0o600)
             index["versions"].append({"version": version, "created": now()})
         else:
+            # A version stored before specs were written 0600
+            with contextlib.suppress(OSError):
+                os.chmod(_version_file(spec.slug, version), 0o600)
             # Storing an older version again makes it the latest.
             entry = next(v for v in index["versions"] if v["version"] == version)
             index["versions"] = [v for v in index["versions"] if v["version"] != version] + [entry]
+        if library and (created or index["versions"][-1].get("library")):
+            index["versions"][-1]["library"] = {"slug": library["slug"], "number": library["number"]}
         index["description"] = spec.description
         index["owner"] = spec.owner
         write_json(index_path, index)
@@ -173,6 +191,7 @@ def list_slices() -> List[SliceSummary]:
                 description=index.get("description") or "",
                 owner=index.get("owner"),
                 latest=index["versions"][-1]["version"] if index["versions"] else None,
+                library=index["versions"][-1].get("library") if index["versions"] else None,
                 versions=[SliceVersion(**v) for v in index["versions"]],
                 instances=[i.id for i in live if i.slice.slug == index["slug"]],
             )

@@ -92,7 +92,7 @@ class SignIn(Base):
         headers = self.login("bob")
         me = self.client.get("/api/v1/me", headers=headers).json()
         self.assertEqual((me["user"]["username"], me["role"], me["kind"]), ("bob", "builder", "user"))
-        self.assertEqual(me["permissions"], ["deployments:create"])
+        self.assertEqual(me["permissions"], ["deployments:create", "library:publish"])
         self.assertNotIn("password", me["user"])
         self.assertEqual(self.client.post("/api/v1/auth/logout", headers=headers).status_code, 204)
         self.assertEqual(self.client.get("/api/v1/me", headers=headers).status_code, 401)

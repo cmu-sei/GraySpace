@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "GraySpace Terrain API",
-    "description": "What the simulated internet offers and how it is doing, and the enclaves built at its edge: the\ndeployed core version, its inventory (routers, links and core services with their addresses and status)\nand DNS (every zone and record), shipped versions and their snapshots, capabilities, attachment points, enclaves,\ninstances and their manifests, jobs, images and roles, the CA bundle and the map layer. The core itself is deployed,\nconfigured and destroyed through the API too.\n\nOne GraySpace runs several deployments, each a core and the enclaves on it. `GET /api/v1/deployments` lists them;\nevery other route is a deployment's, under its base URL `/deployments/{deployment}` (so the core is\n`/deployments/abc/api/v1/core`). Without the prefix, a route reaches the default deployment: that alias is\ndeprecated. A client such as GHOSTS takes the deployment's base URL as its GraySpace address.\n\nEvery route needs a bearer token, sent as `Authorization: Bearer <token>`: the server's service token\n(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's: a session token from `POST /api/v1/auth/login`\nor a Keycloak sign-in (`GET /api/v1/auth/oidc/login`), or, where the server trusts a Keycloak realm, that\nrealm's access token for the `grayspace` audience.\nA person sees only the deployments they own or are a member of (others are 404), and may only do what their\naccess there allows (403 otherwise): `GET /api/v1/me` gives their role, and each deployment's `my_access`\nwhat they may do in it.\nLive updates come over the deployment's `/api/v1/events` websocket (`grayspace-events-v1.json`); deployments\nbeing created, changed and removed over `/api/v1/deployments/events` (`grayspace-deployments-events-v1.json`).\n\n**From nothing deployed to a core and a slice** (paths relative to the deployment's base URL):\n\n0. `POST /api/v1/deployments` with `{\"id\": \"abd\"}` (at the server's root), unless the deployment exists. It runs on the\n   default Proxmox connection; `placement` chooses another, or another node (`GET /api/v1/platform`).\n1. `GET /api/v1/core/preflight?version=grayspace/2026.11&scope=tier1`: is the site ready? Fix every `error`.\n2. `POST /api/v1/core/deploy` with `{\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}`: returns a job.\n3. `GET /api/v1/jobs/{id}` (or its streamed `/log`, or `/events`) until it succeeds; then `GET /api/v1/core` is `healthy`.\n4. `PUT /api/v1/enclaves/{slug}` with an enclave spec (`grayspace-enclave-v1.json`); fix any error findings.\n5. `POST /api/v1/instances` with `{\"enclave\": \"<slug>\"}`: returns a job; when it succeeds, `GET /api/v1/instances/{id}` is the manifest.\n\nOr in one job: `PUT /api/v1/draft` with the core and the enclave instances the deployment should have\n(`{\"core\": {\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}, \"enclaves\": [{\"slug\": \"<slug>\", \"prefix\": \"bk\"}]}`),\n`GET /api/v1/deploy/plan` to see what would change, then `POST /api/v1/deploy`: a rollout job that destroys what the\ndraft no longer has, deploys or updates the core, and creates the instances, each as a child job (`GET /api/v1/jobs?parent={id}`).\nChange the draft and deploy again to change the deployment. Since 1.8 the draft's core may name a\npreset (`preset`), a saved set of runtime changes the rollout applies once the core is built. Since 1.10\nthe draft's `player` is the deployment's Player view: its applications, teams, and which core and enclave VMs\neach team sees (`GET /api/v1/player/guests`); the rollout applies it last, in its `player` stage.\nSince 1.11 a Proxmox connection may set `apply_parallelism` and `plan_parallelism`, Terraform's parallelism for the\ndeployments placed on it (applies and destroys: how many guests are created at once; plans).\nSince 1.12 a deployment's `options.use_custom_image` is deprecated and ignored: every deployment's Alpine guests use\nthe GraySpace image.\nSince 1.13 the core has no `grafana` guest (the web app has the dashboards): `GET /api/v1/player/guests` no longer\nlists it, and a draft's Player guest that names it is dropped (since 1.17 without a warning, when the draft is read or saved).\nSince 1.14 `GET /api/v1/player` has the view's `url` in Player's UI.\nSince 1.15 the draft's `player.assign` gives every guest of the core or of an enclave instance to teams; `player.guests`\nlists the guests whose teams differ.\nSince 1.16 `GET /api/v1/core/preview` (then `/api/v1/base/preview`) is a shipped version's map before it is deployed, and a Crucible connection may\nset `player_url`, Player's UI when it isn't the Player API URL without /api.\nSince 1.18 the core has no clients: a core version is ISPs, routers, links, DNS servers and CAs, and hosts on the\nsimulated internet are enclaves (`grayspace/2026.11`; `grayspace/2026.10` is retired). The inventory's `clients`, a\nversion summary's `clients` and the capabilities' `host_features` are deprecated and always empty or 0, `guest.update`\nno longer comes for a `client`, and `client.move` is no longer a core action (a preset that has one lists it in its\n`problems`), and a draft's Player guest that names one is dropped without a warning. An image with the `desktop`\nfeature (`grayspace-desktop`) is a desktop in the browser.\nSince 1.19 enclaves have no presets: an enclave is what its spec builds, and a variant is another enclave. The routes\n`/api/v1/enclaves/{slug}/presets` and `/api/v1/instances/{id}/presets` are gone, a draft's `enclaves[].preset` is\ndeprecated and ignored, an instance and a planned instance no longer have `preset` and `active_preset`, and the plan has\nno `preset:<id>` stages. An instance's actions are live changes its reset undoes. Core presets are unchanged.\nSince 1.20 `POST /api/v1/enclaves/{slug}/validate` takes `instance`, a draft's prefix, to check the spec as that\ninstance: when it is live and built from the enclave, its prefix, DNS names and links are its own, not conflicts.\nSince 1.21 a role can name the image types it runs on (`image_types`, e.g. `[vm]` for `ad-dc`), and a host whose image\nis another type gets `INCOMPATIBLE_ROLE`.\nSince 1.22 a rollout resumes only while the draft is the one it deployed: after the draft changes, retrying it is refused\n(409; deploy instead), and `GET /api/v1/deploy/plan` has `resumable_rollout`, the last rollout when it can still be\nretried. A destroyed instance is no longer managed by the draft, however it was destroyed.\nSince 1.23 a Proxmox connection chooses the proxy its deployments' guests install packages through (`proxy_mode`: `site`,\nthe site file's, by default; `none`; or `custom`, with `proxy` and `no_proxy`).\nSince 1.24 the hosts of a site with a domain controller (an `ad-dc` host) use it as their resolver (an allocated host's\n`resolver`); the DC keeps the core resolver, its DNS's forwarder. A site's `resolver` is still the core's.\nSince 1.25 the core has no GHOSTS VM: enclave hosts run GHOSTS clients (the `ghosts-client` role), which report to a\nGHOSTS server outside the simulated internet. A deployment's `options.deploy_ghosts` is deprecated and ignored,\n`GET /api/v1/player/guests` no longer lists `ghosts`, a draft's Player guest that names it is dropped without a warning,\nand the core preflight has no `ghosts-vm` check.\nSince 1.26 the base is called the core. Its routes are at `/api/v1/core` (`/api/v1/core/presets` and `/actions` too), and\n`/api/v1/base` is their deprecated alias. Responses name it `core` as well as `base`: a draft's and a plan's `core`,\na deployment's `core` and its summary's `last_core_job`, a manifest's `core`, capabilities' `core`, `core_jobs` and\n`core_jobs_unavailable_reason`, and the Player guests' `core`. A draft takes `core` or `base` (both, only if they are the same),\nand enclave validation and presets `?core=` or `?base=`. The `base` names are deprecated and go in 2.0. Values keep their\nnames until then: the `base` rollout stage, job kinds such as `deploy_base`, a job's `base` target, the `base` Player\nscope and DNS origin, and the `base` enclave.\nSince 1.27 the core actions (`POST /api/v1/core/actions`) include `interface.down` and `interface.up`, with a target\n`hostname:interface`: a router's interface on a link between two routers (one end of the link: its peer's interface\nstays up, and the BGP session and OSPF adjacency over the link time out) or on its customer network, which cuts off\nthe enclave instances attached there (the answer's `attached_instances`). Reset changes brings it up, and a preset\nmay hold `interface.down`. A link with an interface shut down is held by the core, like one with conditions: an\ninstance's link actions on it get `LINK_OWNED`, and an enclave can't take it over.\nSince 1.28 a Proxmox connection can put the Proxmox firewall on the management NIC of every guest of its deployments, so\nusers of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with\nthe addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there\n(`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).\nSince 1.29 management isolation is the default: a new Proxmox connection is `enforce` unless it sets `management_firewall`,\nso creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode\n(`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the\ndatacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall\npermissions. The guests' IP filter follows their DHCP leases. Only admins see and use a Proxmox connection that isn't at\n`enforce`: for everyone else `GET /api/v1/platform` leaves it out (its `default_proxmox` is then the first that is), and a\ndeployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where\n`ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a\nmanagement rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).\nSince 1.31 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace-rocky-lxc` and `grayspace-rocky-vm`\nimages), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has\nno domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13\nimages (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.\nSince 1.32 an image's `os_family` may be `kali`: the `grayspace-kali-desktop` image (feature `desktop`), a Kali\nworkstation with its command line tools, Burp Suite and Wireshark, which the `ghosts-client` role supports.\nSince 1.33 an image has an `os_version`, the OS release (e.g. `24.04`; none for application containers), and the\nshipped images' descriptions say what an image adds without repeating its OS release or the roles it supports: a\nrole's `os_families` and `image_types` say which images it runs on.\nSince 1.34 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`\nwith only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,\nand an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from\nthe other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer\n(it was `unknown`, which also means a deployed core whose health can't be read).\nA core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:\nGraySpace uploads no snippets, so the file storage needs only `vztmpl` content.\nSince 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach the guests on the management network\nthrough (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime\nactions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose\nclient runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.\nSince 1.36 Player opens a deployment's desktop hosts in GraySpace's desktop page,\n`/d/{deployment}/desktop/{hostname}` at the server's public address, in a new tab, rather than in Proxmox's console. A\nmember of a Player team that sees a desktop may open it (its websocket, `/ws/desktop/{hostname}`) without being the\ndeployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is\ntheirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and\n`GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).\nSince 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it\ncan't be created. A draft that would create or replace an instance with one has a problem in `GET /api/v1/deploy/plan`\nand can't be rolled out, so no destroy stage runs first. Internet hosts go beside a site, not instead of one. An\nenclave saved without a site is still stored, and gets the finding when it is validated.\nSince 1.38 a core deploy that fails once it has made guests leaves the core deployed (`core.status` is its health, not\n`not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer\nresumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and\n`resumable_rollout` is null, as after a change to the draft.\nSince 1.39 `GET /api/v1/capabilities` offers an enclave only where it can attach: an ISP's `locations` are those where\none of its routers has a customer network, and an ISP without any is left out. Attaching elsewhere was already the\nerror `NO_CUSTOMER_NET`.\nSince 1.40 a deployment's `summary.active_job` is the job as it was started: during a rollout the rollout itself, whose\n`stage` says where it is (`base`, `create:<id>`), not the job that stage runs; an enclave's job only when it was\nstarted on its own; and a queued destroy of the core while its enclaves are destroyed first.\nSince 1.41 each core CA's web app has its own accounts, which users of the simulated internet register themselves: a\nuser issues, sees and revokes their own certificates there and nobody else's. An account is one CA's. The page is\nserved over HTTPS on port 8443, with a certificate the CA issues to itself (step-ca has 443), and port 80 redirects\nthere. What GraySpace issues on a CA (an enclave's certificates, the web UI's CA view) belongs to `grayspace`, a name\nno account can take, so no user of a CA's page sees or revokes an enclave's certificate; GraySpace lists every\ncertificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and\nrevokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked\ncertificate until it expires. A deployed core's CAs change at their next configure.\nSince 1.42 `GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core's ISPs with\ntheir routers and services, an enclave's hosts, and for a rollout a branch for each stage that builds something. A\nguest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and\nAnsible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build\nnothing.\nSince 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management\naddress and image).\nValidating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and\nhosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance\nallocates again.\nThe map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.\nSince 1.44 a deployment can retry a failed rollout by itself: its options `auto_retry` (off unless set) and\n`auto_retry_attempts` (2; at most 5), which change at any time. The retry is a job like one a person asks for\n(`retry_of`, resuming at the failed stage), by `auto-retry`, with `retry_number`, `retry_limit` and `not_before`: it is\nqueued until then (a minute after the first failure, five after later ones), so deploys and core jobs answer 409\nmeanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the\npreflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,\nwhich ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.\n\nTear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a\njob: poll it, read its log, cancel it, or retry it from the stage that failed.",
-    "version": "1.44.0"
+    "description": "What the simulated internet offers and how it is doing, and the enclaves built at its edge: the\ndeployed core version, its inventory (routers, links and core services with their addresses and status)\nand DNS (every zone and record), shipped versions and their snapshots, capabilities, attachment points, enclaves,\ninstances and their manifests, jobs, images and roles, the CA bundle and the map layer. The core itself is deployed,\nconfigured and destroyed through the API too.\n\nOne GraySpace runs several deployments, each a core and the enclaves on it. `GET /api/v1/deployments` lists them;\nevery other route is a deployment's, under its base URL `/deployments/{deployment}` (so the core is\n`/deployments/abc/api/v1/core`). Without the prefix, a route reaches the default deployment: that alias is\ndeprecated. A client such as GHOSTS takes the deployment's base URL as its GraySpace address.\n\nEvery route needs a bearer token, sent as `Authorization: Bearer <token>`: the server's service token\n(`GRAYSPACE_API_TOKEN`), which may do everything, or a person's: a session token from `POST /api/v1/auth/login`\nor a Keycloak sign-in (`GET /api/v1/auth/oidc/login`), or, where the server trusts a Keycloak realm, that\nrealm's access token for the `grayspace` audience.\nA person sees only the deployments they own or are a member of (others are 404), and may only do what their\naccess there allows (403 otherwise): `GET /api/v1/me` gives their role, and each deployment's `my_access`\nwhat they may do in it.\nLive updates come over the deployment's `/api/v1/events` websocket (`grayspace-events-v1.json`); deployments\nbeing created, changed and removed over `/api/v1/deployments/events` (`grayspace-deployments-events-v1.json`).\n\n**From nothing deployed to a core and a slice** (paths relative to the deployment's base URL):\n\n0. `POST /api/v1/deployments` with `{\"id\": \"abd\"}` (at the server's root), unless the deployment exists. It runs on the\n   default Proxmox connection; `placement` chooses another, or another node (`GET /api/v1/platform`).\n1. `GET /api/v1/core/preflight?version=grayspace/2026.11&scope=tier1`: is the site ready? Fix every `error`.\n2. `POST /api/v1/core/deploy` with `{\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}`: returns a job.\n3. `GET /api/v1/jobs/{id}` (or its streamed `/log`, or `/events`) until it succeeds; then `GET /api/v1/core` is `healthy`.\n4. `PUT /api/v1/enclaves/{slug}` with an enclave spec (`grayspace-enclave-v1.json`); fix any error findings.\n5. `POST /api/v1/instances` with `{\"enclave\": \"<slug>\"}`: returns a job; when it succeeds, `GET /api/v1/instances/{id}` is the manifest.\n\nOr in one job: `PUT /api/v1/draft` with the core and the enclave instances the deployment should have\n(`{\"core\": {\"version\": \"grayspace/2026.11\", \"scope\": \"tier1\"}, \"enclaves\": [{\"slug\": \"<slug>\", \"prefix\": \"bk\"}]}`),\n`GET /api/v1/deploy/plan` to see what would change, then `POST /api/v1/deploy`: a rollout job that destroys what the\ndraft no longer has, deploys or updates the core, and creates the instances, each as a child job (`GET /api/v1/jobs?parent={id}`).\nChange the draft and deploy again to change the deployment. Since 1.8 the draft's core may name a\npreset (`preset`), a saved set of runtime changes the rollout applies once the core is built. Since 1.10\nthe draft's `player` is the deployment's Player view: its applications, teams, and which core and enclave VMs\neach team sees (`GET /api/v1/player/guests`); the rollout applies it last, in its `player` stage.\nSince 1.11 a Proxmox connection may set `apply_parallelism` and `plan_parallelism`, Terraform's parallelism for the\ndeployments placed on it (applies and destroys: how many guests are created at once; plans).\nSince 1.12 a deployment's `options.use_custom_image` is deprecated and ignored: every deployment's Alpine guests use\nthe GraySpace image.\nSince 1.13 the core has no `grafana` guest (the web app has the dashboards): `GET /api/v1/player/guests` no longer\nlists it, and a draft's Player guest that names it is dropped (since 1.17 without a warning, when the draft is read or saved).\nSince 1.14 `GET /api/v1/player` has the view's `url` in Player's UI.\nSince 1.15 the draft's `player.assign` gives every guest of the core or of an enclave instance to teams; `player.guests`\nlists the guests whose teams differ.\nSince 1.16 `GET /api/v1/core/preview` (then `/api/v1/base/preview`) is a shipped version's map before it is deployed, and a Crucible connection may\nset `player_url`, Player's UI when it isn't the Player API URL without /api.\nSince 1.18 the core has no clients: a core version is ISPs, routers, links, DNS servers and CAs, and hosts on the\nsimulated internet are enclaves (`grayspace/2026.11`; `grayspace/2026.10` is retired). The inventory's `clients`, a\nversion summary's `clients` and the capabilities' `host_features` are deprecated and always empty or 0, `guest.update`\nno longer comes for a `client`, and `client.move` is no longer a core action (a preset that has one lists it in its\n`problems`), and a draft's Player guest that names one is dropped without a warning. An image with the `desktop`\nfeature (`grayspace-desktop`) is a desktop in the browser.\nSince 1.19 enclaves have no presets: an enclave is what its spec builds, and a variant is another enclave. The routes\n`/api/v1/enclaves/{slug}/presets` and `/api/v1/instances/{id}/presets` are gone, a draft's `enclaves[].preset` is\ndeprecated and ignored, an instance and a planned instance no longer have `preset` and `active_preset`, and the plan has\nno `preset:<id>` stages. An instance's actions are live changes its reset undoes. Core presets are unchanged.\nSince 1.20 `POST /api/v1/enclaves/{slug}/validate` takes `instance`, a draft's prefix, to check the spec as that\ninstance: when it is live and built from the enclave, its prefix, DNS names and links are its own, not conflicts.\nSince 1.21 a role can name the image types it runs on (`image_types`, e.g. `[vm]` for `ad-dc`), and a host whose image\nis another type gets `INCOMPATIBLE_ROLE`.\nSince 1.22 a rollout resumes only while the draft is the one it deployed: after the draft changes, retrying it is refused\n(409; deploy instead), and `GET /api/v1/deploy/plan` has `resumable_rollout`, the last rollout when it can still be\nretried. A destroyed instance is no longer managed by the draft, however it was destroyed.\nSince 1.23 a Proxmox connection chooses the proxy its deployments' guests install packages through (`proxy_mode`: `site`,\nthe site file's, by default; `none`; or `custom`, with `proxy` and `no_proxy`).\nSince 1.24 the hosts of a site with a domain controller (an `ad-dc` host) use it as their resolver (an allocated host's\n`resolver`); the DC keeps the core resolver, its DNS's forwarder. A site's `resolver` is still the core's.\nSince 1.25 the core has no GHOSTS VM: enclave hosts run GHOSTS clients (the `ghosts-client` role), which report to a\nGHOSTS server outside the simulated internet. A deployment's `options.deploy_ghosts` is deprecated and ignored,\n`GET /api/v1/player/guests` no longer lists `ghosts`, a draft's Player guest that names it is dropped without a warning,\nand the core preflight has no `ghosts-vm` check.\nSince 1.26 the base is called the core. Its routes are at `/api/v1/core` (`/api/v1/core/presets` and `/actions` too), and\n`/api/v1/base` is their deprecated alias. Responses name it `core` as well as `base`: a draft's and a plan's `core`,\na deployment's `core` and its summary's `last_core_job`, a manifest's `core`, capabilities' `core`, `core_jobs` and\n`core_jobs_unavailable_reason`, and the Player guests' `core`. A draft takes `core` or `base` (both, only if they are the same),\nand enclave validation and presets `?core=` or `?base=`. The `base` names are deprecated and go in 2.0. Values keep their\nnames until then: the `base` rollout stage, job kinds such as `deploy_base`, a job's `base` target, the `base` Player\nscope and DNS origin, and the `base` enclave.\nSince 1.27 the core actions (`POST /api/v1/core/actions`) include `interface.down` and `interface.up`, with a target\n`hostname:interface`: a router's interface on a link between two routers (one end of the link: its peer's interface\nstays up, and the BGP session and OSPF adjacency over the link time out) or on its customer network, which cuts off\nthe enclave instances attached there (the answer's `attached_instances`). Reset changes brings it up, and a preset\nmay hold `interface.down`. A link with an interface shut down is held by the core, like one with conditions: an\ninstance's link actions on it get `LINK_OWNED`, and an enclave can't take it over.\nSince 1.28 a Proxmox connection can put the Proxmox firewall on the management NIC of every guest of its deployments, so\nusers of the simulation can't reach the management network (`management_firewall`: `off`, `audit` or `enforce`), with\nthe addresses GraySpace reaches the guests from (`management_sources`, required) and what the guests may reach there\n(`management_allow`, e.g. the proxy and the management resolver, reachable only while GraySpace configures them).\nSince 1.29 management isolation is the default: a new Proxmox connection is `enforce` unless it sets `management_firewall`,\nso creating one needs `management_sources` (or `management_firewall: off`), and a connection always reports its mode\n(`off` for one made before 1.29 without it). Under enforce, the core preflight's `mgmt_firewall` check is an error while the\ndatacenter firewall is off, and a connection's test checks the datacenter firewall and the credentials' firewall\npermissions. The guests' IP filter follows their DHCP leases. Only admins see and use a Proxmox connection that isn't at\n`enforce`: for everyone else `GET /api/v1/platform` leaves it out (its `default_proxmox` is then the first that is), and a\ndeployment placed on it, or with no placement while none is, gets 422. A connection's `ghosts_api` lists where\n`ghosts-client` hosts may report: an enclave's GHOSTS API (`role_vars.ghosts-client.api_url` or `api_host`) gets a\nmanagement rule only when it is one of these, and validation warns otherwise (`GHOSTS_API_NOT_ALLOWED`).\nSince 1.31 an image's `os_family` may be `rocky` (Rocky Linux 10, the `grayspace-rocky-lxc` and `grayspace-rocky-vm`\nimages), which the `dns`, `file`, `mail`, `web` and `ghosts-client` roles support; `ad-dc` doesn't (Rocky's Samba has\nno domain controller). Rocky VMs get an x86-64-v3 CPU, so the Proxmox nodes need AVX2. The catalog also has Debian 13\nimages (`grayspace-debian-lxc`, `grayspace-debian-vm`), `os_family` `debian` as before.\nSince 1.32 an image's `os_family` may be `kali`: the `grayspace-kali-desktop` image (feature `desktop`), a Kali\nworkstation with its command line tools, Burp Suite and Wireshark, which the `ghosts-client` role supports.\nSince 1.33 an image has an `os_version`, the OS release (e.g. `24.04`; none for application containers), and the\nshipped images' descriptions say what an image adds without repeating its OS release or the roles it supports: a\nrole's `os_families` and `image_types` say which images it runs on.\nSince 1.34 a deployment's member with build access may set its `router_password` on its own (`PATCH /api/v1/deployments/{id}`\nwith only that field), while nothing is deployed; the password needs at least 5 characters and no control characters,\nand an empty one clears it (the site's `TF_VAR_router_password` then applies). The core preflight checks it apart from\nthe other settings, as `router_password`. A deployment's `core.status` is `unreachable` when its backend didn't answer\n(it was `unknown`, which also means a deployed core whose health can't be read).\nA core preflight check may have a `detail`, why it matters or when it applies. The `ssh` check is a warning, not an error:\nGraySpace uploads no snippets, so the file storage needs only `vztmpl` content.\nSince 1.35 a Proxmox connection can name a SOCKS5 proxy its deployments reach the guests on the management network\nthrough (`management_proxy`, `socks5://host:port`, no credentials): Ansible, the server's SSH (consoles and runtime\nactions), Prometheus and desktops, for a server that reaches the cluster only over HTTPS, such as through a tunnel whose\nclient runs beside it. The Proxmox API is reached as before. A connection's test checks that the proxy answers SOCKS5.\nSince 1.36 Player opens a deployment's desktop hosts in GraySpace's desktop page,\n`/d/{deployment}/desktop/{hostname}` at the server's public address, in a new tab, rather than in Proxmox's console. A\nmember of a Player team that sees a desktop may open it (its websocket, `/ws/desktop/{hostname}`) without being the\ndeployment's member, when they sign in through Keycloak in the realm Player uses; nothing else of the deployment is\ntheirs. `GET /api/v1/deployments/{id}/desktops/{hostname}` says whether the caller may open a desktop and how, and\n`GET /api/v1/player` lists the desktops with the Player teams that see them (`desktops`).\nSince 1.37 an enclave has at least one site: validating one without any is the error `NO_SITE` (path `sites`), so it\ncan't be created. A draft that would create or replace an instance with one has a problem in `GET /api/v1/deploy/plan`\nand can't be rolled out, so no destroy stage runs first. Internet hosts go beside a site, not instead of one. An\nenclave saved without a site is still stored, and gets the finding when it is validated.\nSince 1.38 a core deploy that fails once it has made guests leaves the core deployed (`core.status` is its health, not\n`not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer\nresumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and\n`resumable_rollout` is null, as after a change to the draft.\nSince 1.39 `GET /api/v1/capabilities` offers an enclave only where it can attach: an ISP's `locations` are those where\none of its routers has a customer network, and an ISP without any is left out. Attaching elsewhere was already the\nerror `NO_CUSTOMER_NET`.\nSince 1.40 a deployment's `summary.active_job` is the job as it was started: during a rollout the rollout itself, whose\n`stage` says where it is (`base`, `create:<id>`), not the job that stage runs; an enclave's job only when it was\nstarted on its own; and a queued destroy of the core while its enclaves are destroyed first.\nSince 1.41 each core CA's web app has its own accounts, which users of the simulated internet register themselves: a\nuser issues, sees and revokes their own certificates there and nobody else's. An account is one CA's. The page is\nserved over HTTPS on port 8443, with a certificate the CA issues to itself (step-ca has 443), and port 80 redirects\nthere. What GraySpace issues on a CA (an enclave's certificates, the web UI's CA view) belongs to `grayspace`, a name\nno account can take, so no user of a CA's page sees or revokes an enclave's certificate; GraySpace lists every\ncertificate with its `owner` (the web UI's `GET /api/v1/ca/{hostname}/certificates`, not a route of this contract) and\nrevokes any. Revoking is step-ca's: no CRL or OCSP is configured, so it stops renewal, and clients accept a revoked\ncertificate until it expires. A deployed core's CAs change at their next configure.\nSince 1.42 `GET /api/v1/jobs/{id}/progress` is what a job has made of each guest so far, as a tree: the core's ISPs with\ntheir routers and services, an enclave's hosts, and for a rollout a branch for each stage that builds something. A\nguest is `pending`, `creating`, `created`, `configuring`, `done` or `error`. It is read from the job's Terraform and\nAnsible output, so it follows the log; `tree` is null before the stage that makes the guests and for jobs that build\nnothing.\nSince 1.43 an instance's manifest has each site's edge router as a guest (`sites[].edge_host`: its status, management\naddress and image).\nValidating a spec that resolves returns a `preview` with the findings: the sites (edge router, uplinks, segments) and\nhosts (addresses, image, roles, DNS names) an instance would get. It is planned, not reserved: creating the instance\nallocates again.\nThe map layer's `site` and `internet-host` features carry the `slug` of the enclave their instance was built from.\nSince 1.44 a deployment can retry a failed rollout by itself: its options `auto_retry` (off unless set) and\n`auto_retry_attempts` (2; at most 5), which change at any time. The retry is a job like one a person asks for\n(`retry_of`, resuming at the failed stage), by `auto-retry`, with `retry_number`, `retry_limit` and `not_before`: it is\nqueued until then (a minute after the first failure, five after later ones), so deploys and core jobs answer 409\nmeanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the\npreflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,\nwhich ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.\nSince 1.45 a host of an enclave may have `role_vars` of its own, shaped like the enclave's: its value for a variable\nreplaces the enclave's for that host, whole (every copy, with `count`). A role's variable with `per_host: false` in\n`GET /api/v1/roles` is the enclave's alone (`ghosts-client`'s `api_url` and `api_host`, `ad-dc`'s), and a host that\nsets one is the error `ENCLAVE_WIDE_ROLE_VAR`. `MISSING_ROLE_VAR` is per host: the enclave's value or its own\nsatisfies it. A host's variables for a role it doesn't have are ignored, with the warning `UNUSED_ROLE_VARS`.\nSince 1.46 a host of an enclave may have a `login`: an account for its users (`user`, optional `password` and\n`ssh_keys`, `sudo` off unless true), made when the host is configured, on Linux hosts (on a Windows or OCI host it is\nthe error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every\nother guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console\nopens as the login user, and a desktop host's session is its own.\nSince 1.47 enclaves are published for every deployment: `/api/v1/library/enclaves`, at the server's root, lists them\nwith their numbered versions (who published each, when, from which deployment, and the core it was valid on) and\nreturns a version's spec to anyone signed in. `POST /api/v1/library/enclaves` publishes a deployment's stored spec\n(builders and admins, who must see the deployment): it must resolve without errors on that deployment's core, and\n`?dry_run=true` reports the findings and the variables that look like secrets or site addresses without publishing.\n`POST /api/v1/library/enclaves/{slug}/versions/{number}/use` copies a version into a deployment's own store (build\naccess), so drafts, rollouts and instances use it as any stored enclave and later changes to the library never reach\nthe deployment; the copy's origin is the enclave's `library` (`GET /api/v1/enclaves`), kept beside the spec, whose\nhash it doesn't change. A slug the deployment has for something else is refused (409): `store_as` names another. A\nslug's publisher and admins publish new versions of it and unpublish it (`DELETE`); copies stay.\nValidating with `core_only=true` checks a spec against the core alone, without what live instances hold or capacity.\nSince 1.48 an admin does more to any deployment. `PATCH /api/v1/deployments/{id}` takes `owner`, to hand it to another\nbuilder or admin; the owner before stays as a member, with build access (use for a user).\n`DELETE /api/v1/deployments/{id}?force=true` removes one whose backend doesn't answer, going by the Terraform state files\nin its work tree: refused (409) while any of them has resources, can't be read or is locked by a Terraform run, so no\nguest is left behind. `POST /api/v1/deployments/{id}/jobs/{job}/force-cancel` cancels a job and, if it is still running\na few seconds later, restarts the deployment's backend, which stops the job's Terraform or Ansible and frees the\ncluster's lock. `GET /api/v1/nodes` says who holds a cluster's lock from the holder's own record (`lock`: the\ndeployment, and its job or a command line's task, and since when); `lock_holder` was a guess before, which could name\na job that was waiting for the lock.\nA deployment's `summary.usage` is what it allocates on its node: the guests of its deployed core and of its enclave\ninstances, with the cores, memory and disk they were given (`guests`, `cores`, `memory_mib`, `disk_gib`). These are\nallocations, not use, which is the node's `capacity` from Proxmox. `GET /api/v1/nodes` has each deployment's on the\nnode (`usage`, null for one whose backend didn't answer: unknown, not nothing) and the file storage's capacity\n(`capacity.filestore`, `filestore_total`, `filestore_free`). The core preflight's `capacity` check counts cores too.\n\nTear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a\njob: poll it, read its log, cancel it, or retry it from the stage that failed.",
+    "version": "1.48.0"
   },
   "servers": [
     {
@@ -1406,6 +1406,25 @@
               "type": "string",
               "title": "Slug"
             }
+          },
+          {
+            "name": "library",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?@[1-9][0-9]{0,8}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Since 1.47: the published enclave and version this spec is a copy of, as `<slug>@<number>`. The server sends it when it copies one in from its library (POST /api/v1/library/enclaves/{slug}/versions/{number}/use). Kept beside the spec, not in it, and returned with the enclave (`library`)",
+              "title": "Library"
+            },
+            "description": "Since 1.47: the published enclave and version this spec is a copy of, as `<slug>@<number>`. The server sends it when it copies one in from its library (POST /api/v1/library/enclaves/{slug}/versions/{number}/use). Kept beside the spec, not in it, and returned with the enclave (`library`)"
           }
         ],
         "requestBody": {
@@ -1428,6 +1447,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "With `library`: the slug holds a spec that isn't a copy of that published enclave"
           },
           "422": {
             "description": "Validation Error",
@@ -1575,6 +1597,18 @@
               "title": "Instance"
             },
             "description": "Check it as this instance (a draft's prefix): with that prefix, and when that instance is live and of this enclave, what it holds is its own"
+          },
+          {
+            "name": "core_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Since 1.47: check it against the core alone, leaving out what live instances hold and the node's capacity: whether the spec fits the core, which is what publishing it asks",
+              "default": false,
+              "title": "Core Only"
+            },
+            "description": "Since 1.47: check it against the core alone, leaving out what live instances hold and the node's capacity: whether the spec fits the core, which is what publishing it asks"
           }
         ],
         "requestBody": {
@@ -1787,6 +1821,25 @@
               "type": "string",
               "title": "Slug"
             }
+          },
+          {
+            "name": "library",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?@[1-9][0-9]{0,8}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Since 1.47: the published enclave and version this spec is a copy of, as `<slug>@<number>`. The server sends it when it copies one in from its library (POST /api/v1/library/enclaves/{slug}/versions/{number}/use). Kept beside the spec, not in it, and returned with the enclave (`library`)",
+              "title": "Library"
+            },
+            "description": "Since 1.47: the published enclave and version this spec is a copy of, as `<slug>@<number>`. The server sends it when it copies one in from its library (POST /api/v1/library/enclaves/{slug}/versions/{number}/use). Kept beside the spec, not in it, and returned with the enclave (`library`)"
           }
         ],
         "requestBody": {
@@ -1809,6 +1862,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "With `library`: the slug holds a spec that isn't a copy of that published enclave"
           },
           "422": {
             "description": "Validation Error",
@@ -1958,6 +2014,18 @@
               "title": "Instance"
             },
             "description": "Check it as this instance (a draft's prefix): with that prefix, and when that instance is live and of this enclave, what it holds is its own"
+          },
+          {
+            "name": "core_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Since 1.47: check it against the core alone, leaving out what live instances hold and the node's capacity: whether the spec fits the core, which is what publishing it asks",
+              "default": false,
+              "title": "Core Only"
+            },
+            "description": "Since 1.47: check it against the core alone, leaving out what live instances hold and the node's capacity: whether the spec fits the core, which is what publishing it asks"
           }
         ],
         "requestBody": {
@@ -3200,7 +3268,7 @@
           "deployments"
         ],
         "summary": "Update Deployment",
-        "description": "name and description change any time; placement (a connection and node), options and\nrouter_password only while nothing is deployed, and the worker restarts with them (owners and\nadmins; router_password on its own, members with build access too). The Player options change\nwhile deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default: admins. proxmox\nand credentials are the connection's: refused.",
+        "description": "name and description change any time; placement (a connection and node), options and\nrouter_password only while nothing is deployed, and the worker restarts with them (owners and\nadmins; router_password on its own, members with build access too). The Player options change\nwhile deployed too, and auto_retry and auto_retry_attempts any time, without a restart. default and\nowner: admins. The owner before stays as a member (build access; use for a user). proxmox and\ncredentials are the connection's: refused.",
         "operationId": "update_deployment_api_v1_deployments__deployment_id__patch",
         "security": [
           {
@@ -3256,7 +3324,7 @@
           "deployments"
         ],
         "summary": "Delete Deployment",
-        "description": "Remove a deployment that has nothing deployed. A managed deployment's directory is deleted;\nan adopted tree is only forgotten. Owners and admins.",
+        "description": "Remove a deployment that has nothing deployed. A managed deployment's directory is deleted;\nan adopted tree is only forgotten. Owners and admins.\n\nIts backend says what is deployed, so one that doesn't answer can't be removed. force (admins)\ngoes by the Terraform state files instead: the core's, every enclave instance's workspace, the\nimages' and the Player view's. Any state with resources, one that can't be read, or one a\nTerraform run has locked refuses it (409, naming the file): nothing is removed that would leave\nguests behind. While the backend does answer, what it says is checked as well.",
         "operationId": "delete_deployment_api_v1_deployments__deployment_id__delete",
         "security": [
           {
@@ -3272,11 +3340,26 @@
               "type": "string",
               "title": "Deployment Id"
             }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Admins (since 1.48): remove it though its backend doesn't answer, when every Terraform state in its work tree can be read and has no resources",
+              "default": false,
+              "title": "Force"
+            },
+            "description": "Admins (since 1.48): remove it though its backend doesn't answer, when every Terraform state in its work tree can be read and has no resources"
           }
         ],
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "403": {
+            "description": "force is for admins"
           },
           "409": {
             "description": "Something is still deployed"
@@ -3457,6 +3540,78 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/deployments/{deployment_id}/jobs/{job_id}/force-cancel": {
+      "post": {
+        "tags": [
+          "deployments"
+        ],
+        "summary": "Force Cancel Job",
+        "description": "Stop a job that a cancel doesn't stop (admins, since 1.48). The deployment's backend is asked\nto cancel it (POST /deployments/{id}/api/v1/jobs/{job}/cancel) and gets a few seconds; if the job\nis still running then, or the backend didn't take the cancel, the backend is restarted: it\ninterrupts the job's Terraform or Ansible and kills what doesn't stop, the cluster's lock goes\nwith it, and the job is cancelled when it starts again (failed, as interrupted, when the cancel\nnever reached it). Every other job running in the deployment stops too, as on any restart. A\nqueued job is only cancelled: it never starts.",
+        "operationId": "force_cancel_job_api_v1_deployments__deployment_id__jobs__job_id__force_cancel_post",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deployment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForceCancel"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only admins"
+          },
+          "404": {
+            "description": "No such deployment or job"
+          },
+          "409": {
+            "description": "The job has finished"
           },
           "422": {
             "description": "Validation Error",
@@ -4306,7 +4461,7 @@
           "admin"
         ],
         "summary": "Get Nodes",
-        "description": "The Proxmox nodes: every node of every connection (Admin > Platform), and where adopted trees\nrun; their capacity, which deployments, and whether a job holds the cluster's lock.",
+        "description": "The Proxmox nodes: every node of every connection (Admin > Platform), and where adopted trees\nrun; their capacity, which deployments and what each allocates there, and who holds the cluster's lock.",
         "operationId": "get_nodes_api_v1_nodes_get",
         "responses": {
           "200": {
@@ -4874,6 +5029,416 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/library/enclaves": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List Published",
+        "description": "The enclaves published for every deployment, each with its versions, newest first: who\npublished it, when, from which deployment, and the core it was valid on. Anyone signed in.",
+        "operationId": "list_published_api_v1_library_enclaves_get",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublishedEnclave"
+                  },
+                  "title": "Response List Published Api V1 Library Enclaves Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Publish",
+        "description": "Publish a version of an enclave a deployment has stored, for every deployment to use. The server\nreads the spec from the deployment (you need build access to it: sharing its enclaves is its builders' to decide) and checks it against that deployment's\ncore, the one its draft names, alone: it must resolve without errors there, and that core is\nrecorded with the version. The first to publish a slug is its publisher; new versions of it are\ntheirs and admins' to publish.\n\nEveryone who signs in can read a published spec. `sensitive` lists the role variables and\ncontainer environment variables that look like secrets or addresses of the site; look at them\nin a dry run first. They are a warning: nothing is refused for them.",
+        "operationId": "publish_api_v1_library_enclaves_post",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Check and report, publish nothing: the number it would get, the findings on the deployment's core, and the variables that look like secrets or site addresses",
+              "default": false,
+              "title": "Dry Run"
+            },
+            "description": "Check and report, publish nothing: the number it would get, the findings on the deployment's core, and the variables that look like secrets or site addresses"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "dry_run: what publishing would do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a builder or an admin, no build access to the deployment, or the slug is someone else's"
+          },
+          "404": {
+            "description": "No such deployment (or it isn't yours to see), or no such enclave in it"
+          },
+          "409": {
+            "description": "The deployment has no core chosen, or this content is a version of the slug already"
+          },
+          "422": {
+            "description": "The spec has errors on the deployment's core; detail.findings lists them"
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/library/enclaves/{slug}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Published",
+        "operationId": "get_published_api_v1_library_enclaves__slug__get",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedEnclave"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Unpublish",
+        "description": "Unpublish an enclave with every version. Its publisher and admins. Copies in deployments stay.",
+        "operationId": "unpublish_api_v1_library_enclaves__slug__delete",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not its publisher or an admin"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/library/enclaves/{slug}/versions/{number}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Published Version",
+        "description": "A published version and its spec. Anyone signed in: a published spec is shared with every user\nof this GraySpace, with whatever its role variables hold.",
+        "operationId": "get_published_version_api_v1_library_enclaves__slug__versions__number__get",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedSpec"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Unpublish Version",
+        "description": "Unpublish one version. Its publisher and admins. Copies deployments made of it stay as they\nare, and its number isn't used again.",
+        "operationId": "unpublish_version_api_v1_library_enclaves__slug__versions__number__delete",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not its publisher or an admin"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "servers": [
+        {
+          "url": "/",
+          "description": "The GraySpace server"
+        }
+      ]
+    },
+    "/api/v1/library/enclaves/{slug}/versions/{number}/use": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Use",
+        "description": "Copy a published version into a deployment's own store, where a draft can then pin it\n(`version`) like any stored enclave. Needs build access to the deployment. The copy is the\ndeployment's: later versions, and unpublishing, don't reach it. Where it came from is kept with\nit and returned by the deployment's `GET /api/v1/enclaves` (`library`).\n\nRefused when the deployment already has that slug for something that isn't a copy of this\nenclave; `store_as` stores it under another.",
+        "operationId": "use_api_v1_library_enclaves__slug__versions__number__use_post",
+        "security": [
+          {
+            "GrayspaceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You can't build the deployment"
+          },
+          "404": {
+            "description": "No such version, or no such deployment (or it isn't yours to see)"
+          },
+          "409": {
+            "description": "The deployment uses the slug for a spec that isn't a copy of this enclave: name another (store_as)"
           },
           "422": {
             "description": "Validation Error",
@@ -7403,6 +7968,17 @@
               }
             ]
           },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Usage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it allocates now (since 1.48); null from a backend that doesn't say"
+          },
           "last_core_job": {
             "anyOf": [
               {
@@ -8302,6 +8878,33 @@
         "title": "Finding",
         "description": "A problem or note about a spec. An error blocks an instance; a warning doesn't."
       },
+      "ForceCancel": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job",
+            "description": "The job afterwards, as GET /deployments/{id}/api/v1/jobs/{job} gives it; null when the deployment's backend hasn't answered since"
+          },
+          "restarted": {
+            "type": "boolean",
+            "title": "Restarted",
+            "description": "Whether the deployment's backend was restarted: the job was still running after the cancel, or the backend didn't take the cancel. Every job running in it stopped with it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "restarted"
+        ],
+        "title": "ForceCancel",
+        "description": "What POST /api/v1/deployments/{id}/jobs/{job}/force-cancel did (since 1.48)."
+      },
       "Guests": {
         "properties": {
           "base": {
@@ -8448,6 +9051,25 @@
             "title": "Crucible",
             "description": "Register the host (every copy, with count) in the core's Player view, for participants to see",
             "default": false
+          },
+          "role_vars": {
+            "additionalProperties": {
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Role Vars",
+            "description": "This host's values for its roles' variables (since 1.45; every copy, with count), keyed by role like the enclave's role_vars. A value replaces the enclave's for that variable, whole: lists and objects are not merged. Variables a role marks per_host: false (in /roles) are the enclave's alone"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Login"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An account for the host's users (since 1.46; every copy, with count): the web console opens as it, and on a desktop image the desktop is its session. Linux hosts; not Windows or OCI images"
           }
         },
         "additionalProperties": false,
@@ -9857,6 +10479,29 @@
         ],
         "title": "JobRecord"
       },
+      "LibraryRef": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Slug",
+            "description": "Its slug in the library, which the copy may be stored under another"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Number",
+            "description": "The published version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "number"
+        ],
+        "title": "LibraryRef",
+        "description": "The published enclave a stored version is a copy of (the server's library, /api/v1/library/enclaves)."
+      },
       "LineString": {
         "properties": {
           "type": {
@@ -9944,6 +10589,118 @@
         "type": "object",
         "title": "LinkCondition",
         "description": "Conditions on a core link, applied while the instance exists."
+      },
+      "LockHolder": {
+        "properties": {
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment",
+            "description": "The deployment whose job or task it is"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job",
+            "description": "The job (GET /deployments/{deployment}/api/v1/jobs/{job}); null for a task run from the command line (task apply, destroy, configure)"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command",
+            "description": "What a command line's task runs, e.g. `task apply`"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "When it took the lock"
+          }
+        },
+        "type": "object",
+        "title": "LockHolder",
+        "description": "Who holds a cluster's lock, as they wrote into the lock file after taking it (since 1.48)."
+      },
+      "Login": {
+        "properties": {
+          "user": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+            "title": "User",
+            "description": "The account's name: lowercase letters, digits, - and _, not one the guest has already (root, grayspace, user, system accounts)"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "The account's password. Stored in the spec as written, readable by everyone who can read the enclave. Omitted: the deployment's router password, as every other guest account has, and no secret is in the spec"
+          },
+          "ssh_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Ssh Keys",
+            "description": "Public keys that may log in as the account (authorized_keys lines without options), beside the core's key, which the web console uses"
+          },
+          "sudo": {
+            "type": "boolean",
+            "title": "Sudo",
+            "description": "Let the account run anything as root with sudo, without a password",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "Login",
+        "description": "An account on a host for the people who use it, made when the host is configured (Linux)."
       },
       "LoginRequest": {
         "properties": {
@@ -10495,6 +11252,21 @@
             ],
             "description": "From Proxmox, or a running deployment's capabilities; null when neither answers"
           },
+          "usage": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Usage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Usage",
+            "description": "What each of `deployments` allocates on the node (since 1.48); null for one whose backend didn't answer: unknown, not nothing"
+          },
           "locked": {
             "type": "boolean",
             "title": "Locked",
@@ -10510,7 +11282,18 @@
               }
             ],
             "title": "Lock Holder",
-            "description": "The deployment whose job is running, when one is"
+            "description": "The deployment that holds the lock (`lock.deployment`). Before 1.48, a guess: a deployment on the node with a running job, which could be one waiting for the lock"
+          },
+          "lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LockHolder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who holds the lock; null when nobody does, or the holder left no record that can be believed (its process is gone, or it is an older GraySpace's)"
           }
         },
         "type": "object",
@@ -12142,6 +12925,317 @@
         "title": "ProxmoxSettings",
         "description": "Where the deployment runs, resolved from its placement. Read-only: give a placement."
       },
+      "PublishRequest": {
+        "properties": {
+          "deployment": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]{0,3}$",
+            "title": "Deployment",
+            "description": "A deployment you can build"
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Slug",
+            "description": "One of its stored enclaves"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "A stored version; the latest when unset"
+          },
+          "publish_as": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish As",
+            "description": "The slug to publish it under, when not its own: a new version of a published enclave from a copy that was renamed, or a name that is free"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "description": "What this version is, or what changed",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "deployment",
+          "slug"
+        ],
+        "title": "PublishRequest"
+      },
+      "PublishResult": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug",
+            "description": "The slug in the library"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "The version it became, or with dry_run would become"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "sha256:<hex> of the published spec"
+          },
+          "core": {
+            "type": "string",
+            "title": "Core",
+            "description": "The deployment's core it was checked against (its draft's)"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid",
+            "description": "No errors on that core. Publishing needs it"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "sensitive": {
+            "items": {
+              "$ref": "#/components/schemas/SensitiveValue"
+            },
+            "type": "array",
+            "title": "Sensitive",
+            "description": "Variables that look like secrets or site addresses. Everyone who signs in can read a published spec: a warning, nothing is refused for it"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishedVersion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a dry run"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "number",
+          "version",
+          "core",
+          "scope",
+          "valid",
+          "findings",
+          "sensitive"
+        ],
+        "title": "PublishResult"
+      },
+      "PublishedEnclave": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher",
+            "description": "Who published it first. Only they and admins publish new versions of it or unpublish it; `service` for the service token, whose enclaves are the admins' alone"
+          },
+          "mine": {
+            "type": "boolean",
+            "title": "Mine",
+            "description": "Whether that is you (or you are an admin)"
+          },
+          "latest": {
+            "type": "integer",
+            "title": "Latest",
+            "description": "The newest version's number"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedVersion"
+            },
+            "type": "array",
+            "title": "Versions",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "publisher",
+          "mine",
+          "latest",
+          "versions"
+        ],
+        "title": "PublishedEnclave"
+      },
+      "PublishedSpec": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "1, 2, \u2026: never used twice for a slug, also after unpublishing"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "sha256:<hex> of the spec: the version a deployment gets when it stores the copy under the same slug"
+          },
+          "published_by": {
+            "type": "string",
+            "title": "Published By"
+          },
+          "published": {
+            "type": "string",
+            "title": "Published"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "core": {
+            "type": "string",
+            "title": "Core",
+            "description": "The core version it resolved on without errors when it was published, e.g. grayspace/2026.11. On another core, validate it there first"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "description": "That core's scope: full or tier1"
+          },
+          "deployment": {
+            "type": "string",
+            "title": "Deployment",
+            "description": "The deployment it was published from"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "sites": {
+            "type": "integer",
+            "title": "Sites",
+            "default": 0
+          },
+          "hosts": {
+            "type": "integer",
+            "title": "Hosts",
+            "default": 0
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/SliceSpec-Output"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "version",
+          "published_by",
+          "published",
+          "core",
+          "scope",
+          "deployment",
+          "slug",
+          "spec"
+        ],
+        "title": "PublishedSpec"
+      },
+      "PublishedVersion": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "1, 2, \u2026: never used twice for a slug, also after unpublishing"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "sha256:<hex> of the spec: the version a deployment gets when it stores the copy under the same slug"
+          },
+          "published_by": {
+            "type": "string",
+            "title": "Published By"
+          },
+          "published": {
+            "type": "string",
+            "title": "Published"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "core": {
+            "type": "string",
+            "title": "Core",
+            "description": "The core version it resolved on without errors when it was published, e.g. grayspace/2026.11. On another core, validate it there first"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "description": "That core's scope: full or tier1"
+          },
+          "deployment": {
+            "type": "string",
+            "title": "Deployment",
+            "description": "The deployment it was published from"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "sites": {
+            "type": "integer",
+            "title": "Sites",
+            "default": 0
+          },
+          "hosts": {
+            "type": "integer",
+            "title": "Hosts",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "version",
+          "published_by",
+          "published",
+          "core",
+          "scope",
+          "deployment"
+        ],
+        "title": "PublishedVersion"
+      },
       "PutSliceResult": {
         "properties": {
           "slug": {
@@ -12193,6 +13287,12 @@
               }
             ],
             "title": "Default"
+          },
+          "per_host": {
+            "type": "boolean",
+            "title": "Per Host",
+            "description": "Whether a host's role_vars may set it (since 1.45). False: one value for the enclave, since something beside the host reads it (the GHOSTS API's management route and firewall rule, a site's one directory)",
+            "default": true
           }
         },
         "type": "object",
@@ -12264,6 +13364,48 @@
           "name"
         ],
         "title": "Segment"
+      },
+      "SensitiveValue": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The variable, e.g. role_vars.ghosts-client.api_url, hosts[2].env.DB_PASSWORD, hosts[0].role_vars.mail.users or hosts[1].login.password"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "address"
+            ],
+            "title": "Kind",
+            "description": "secret: its name (or a key inside it) says password, secret, token, key or credential. address: its value has a URL or an IP address"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "The first address found; a secret's value is never returned"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "How many values inside the variable look so",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "kind"
+        ],
+        "title": "SensitiveValue"
       },
       "SessionInfo": {
         "properties": {
@@ -12437,6 +13579,17 @@
             "title": "Latest",
             "description": "The most recently stored version"
           },
+          "library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since 1.47: the published enclave the latest version was copied from; null for a spec of the deployment's own"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/SliceVersion"
@@ -12596,7 +13749,7 @@
             },
             "type": "object",
             "title": "Role Vars",
-            "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)"
+            "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars replace them variable by variable (since 1.45)"
           }
         },
         "additionalProperties": false,
@@ -12691,7 +13844,7 @@
             },
             "type": "object",
             "title": "Role Vars",
-            "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)"
+            "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars replace them variable by variable (since 1.45)"
           }
         },
         "additionalProperties": false,
@@ -12746,6 +13899,17 @@
             "title": "Latest",
             "description": "The most recently stored version"
           },
+          "library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since 1.47: the published enclave the latest version was copied from; null for a spec of the deployment's own"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/SliceVersion"
@@ -12780,6 +13944,17 @@
           "created": {
             "type": "string",
             "title": "Created"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since 1.47: the published enclave this version was copied from"
           }
         },
         "type": "object",
@@ -13160,6 +14335,18 @@
             ],
             "title": "Router Password",
             "description": "Root password of the core's containers: routers, core DNS and CAs, Prometheus (TF_VAR_router_password). Write-only. Set when they are created, so it changes only while nothing is deployed. Members with build access may set it on its own; empty clears it, and the site's TF_VAR_router_password applies"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner",
+            "description": "Admins only (since 1.48): hand the deployment to this builder or admin. The owner before becomes a member, with build access (use for a user), unless they are one already"
           }
         },
         "type": "object",
@@ -13221,6 +14408,107 @@
         },
         "type": "object",
         "title": "UpdateUser"
+      },
+      "Usage": {
+        "properties": {
+          "guests": {
+            "type": "integer",
+            "title": "Guests"
+          },
+          "cores": {
+            "type": "integer",
+            "title": "Cores"
+          },
+          "memory_mib": {
+            "type": "integer",
+            "title": "Memory Mib"
+          },
+          "disk_gib": {
+            "type": "integer",
+            "title": "Disk Gib"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guests",
+          "cores",
+          "memory_mib",
+          "disk_gib"
+        ],
+        "title": "Usage",
+        "description": "What a deployment allocates on its node (since 1.48): the guests of its deployed core and of its\nenclave instances, and what they were given. Allocations, not use: Proxmox overcommits cores and\nthin-provisions disks, and says what the node actually uses (a node's `capacity`)."
+      },
+      "UseRequest": {
+        "properties": {
+          "deployment": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]{0,3}$",
+            "title": "Deployment",
+            "description": "A deployment you can build"
+          },
+          "store_as": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store As",
+            "description": "The slug to store the copy under, when the deployment uses the published one for something else. A renamed copy is another spec, so its version (hash) differs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deployment"
+        ],
+        "title": "UseRequest"
+      },
+      "UseResult": {
+        "properties": {
+          "deployment": {
+            "type": "string",
+            "title": "Deployment"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug",
+            "description": "The slug the copy is stored under in the deployment"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "The stored version, for the draft to pin"
+          },
+          "created": {
+            "type": "boolean",
+            "title": "Created",
+            "description": "False when the deployment had this content under that slug already"
+          },
+          "library": {
+            "$ref": "#/components/schemas/LibraryRef"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "The copy's findings against the deployment's deployed core"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deployment",
+          "slug",
+          "version",
+          "created",
+          "library",
+          "findings"
+        ],
+        "title": "UseResult"
       },
       "User": {
         "properties": {
@@ -13601,6 +14889,41 @@
               }
             ],
             "title": "Storage Free"
+          },
+          "filestore": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filestore",
+            "description": "The node's file storage, for images and templates (since 1.48)"
+          },
+          "filestore_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filestore Total",
+            "description": "Bytes; null when Proxmox wasn't asked or didn't say"
+          },
+          "filestore_free": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filestore Free"
           }
         },
         "type": "object",
@@ -13920,6 +15243,10 @@
     {
       "name": "platform",
       "description": "The Proxmox and Crucible connections deployments run on, defined once by admins. At the server's root"
+    },
+    {
+      "name": "library",
+      "description": "Enclaves published for every deployment: list, read, publish from a deployment, copy into one, unpublish. At the server's root"
     },
     {
       "name": "core",

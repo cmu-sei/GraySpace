@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { control } from '../../api/control';
 import { ConnectionTest, CrucibleConnection, NodeInfo, Platform, ProxmoxConnection } from '../../types/control';
 import { CrucibleConnectionForm, ProxmoxConnectionForm } from './ConnectionForms';
-import { fullness, NodeModal, nodeOf, summary, tone } from './NodeCapacity';
+import { fullness, NodeModal, nodeOf, NodeResources, summary, tone } from './NodeCapacity';
 
 const TONE: Record<string, string> = { ok: 'ok', warning: 'warn', error: 'bad' };
 
@@ -38,6 +38,7 @@ export const PlatformPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
   const [opened, setOpened] = useState<{ c: ProxmoxConnection; name: string } | null>(null);
+  const [resources, setResources] = useState<string[]>([]);
   useEffect(() => {
     const loadNodes = () => control.nodes().then(setNodes).catch(() => undefined);
     loadNodes();
@@ -98,6 +99,8 @@ export const PlatformPage: React.FC = () => {
                 {platform.default_proxmox === c.id && <span className="gs-pill info">default</span>}
                 {status(`proxmox:${c.id}`)}
                 <span className="gs-spacer" />
+                <button className="gs-btn ghost sm" aria-expanded={resources.includes(c.id)} aria-label={`Resources of ${c.id}`}
+                  onClick={() => setResources((open) => (open.includes(c.id) ? open.filter((x) => x !== c.id) : [...open, c.id]))}>Resources</button>
                 <button className="gs-btn ghost sm" onClick={() => test(`proxmox:${c.id}`, () => control.testProxmox(c.id))}>Test</button>
                 <button className="gs-btn ghost sm" onClick={() => setEditing({ kind: 'proxmox', c })}>Edit</button>
                 {platform.default_proxmox !== c.id && <button className="gs-btn ghost sm" onClick={() => act(() => control.setDefaultProxmox(c.id), `${c.id} is the default`)}>Make default</button>}
@@ -130,6 +133,7 @@ export const PlatformPage: React.FC = () => {
                 })}
               </div>
               <Uses ids={c.deployments} />
+              {resources.includes(c.id) && c.nodes.map((n) => <NodeResources key={n.name} name={n.name} n={nodeOf(nodes, c, n.name)} />)}
               {tests[`proxmox:${c.id}`] && tests[`proxmox:${c.id}`] !== 'testing' && <Checks test={tests[`proxmox:${c.id}`] as ConnectionTest} />}
             </div>
           ))}
