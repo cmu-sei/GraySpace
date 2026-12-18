@@ -272,6 +272,26 @@
           "description": "Register the host (every copy, with count) in the core's Player view, for participants to see",
           "title": "Crucible",
           "type": "boolean"
+        },
+        "role_vars": {
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "This host's values for its roles' variables (since 1.45; every copy, with count), keyed by role like the enclave's role_vars. A value replaces the enclave's for that variable, whole: lists and objects are not merged. Variables a role marks per_host: false (in /roles) are the enclave's alone",
+          "title": "Role Vars",
+          "type": "object"
+        },
+        "login": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Login"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An account for the host's users (since 1.46; every copy, with count): the web console opens as it, and on a desktop image the desktop is its session. Linux hosts; not Windows or OCI images"
         }
       },
       "required": [
@@ -343,6 +363,53 @@
         }
       },
       "title": "LinkCondition",
+      "type": "object"
+    },
+    "Login": {
+      "additionalProperties": false,
+      "description": "An account on a host for the people who use it, made when the host is configured (Linux).",
+      "properties": {
+        "user": {
+          "description": "The account's name: lowercase letters, digits, - and _, not one the guest has already (root, grayspace, user, system accounts)",
+          "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+          "title": "User",
+          "type": "string"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 5,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The account's password. Stored in the spec as written, readable by everyone who can read the enclave. Omitted: the deployment's router password, as every other guest account has, and no secret is in the spec",
+          "title": "Password"
+        },
+        "ssh_keys": {
+          "description": "Public keys that may log in as the account (authorized_keys lines without options), beside the core's key, which the web console uses",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Ssh Keys",
+          "type": "array"
+        },
+        "sudo": {
+          "default": false,
+          "description": "Let the account run anything as root with sudo, without a password",
+          "title": "Sudo",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "title": "Login",
       "type": "object"
     },
     "Segment": {
@@ -573,7 +640,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)",
+      "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars replace them variable by variable (since 1.45)",
       "title": "Role Vars",
       "type": "object"
     }

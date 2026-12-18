@@ -108,15 +108,16 @@ class ConsoleManager:
         return None
 
     def _login_user(self, hostname: str) -> Optional[str]:
-        """The account to log in to an enclave VM as (render.login_user: its root refuses logins), or
-        None for every other guest (core routers and services, containers, edges), which keep the
-        configured account."""
+        """The account to open an enclave host's console as (render.console_user): its login user when
+        the spec gives it one, else a VM's own account (its root refuses logins), or None for every
+        other guest (core routers and services, containers, edges), which keep the configured
+        account."""
         from services.slices import render, store
 
         for record in store.live_instances():
             for host in record.allocation.hosts if record.allocation else []:
                 if host.hostname == hostname:
-                    return render.login_user(host) if host.type == "vm" else None
+                    return render.console_user(host)
         return None
 
     async def create_session(

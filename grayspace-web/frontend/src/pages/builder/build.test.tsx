@@ -12,7 +12,7 @@ import { DnsStep } from './DnsStep';
 import { ReadinessChecks } from './ReadinessChecks';
 import { Builder } from './useBuilder';
 import { EnclaveEditor } from './EnclaveEditor';
-import { missingRoleVars, RoleVariables } from './RoleVariables';
+import { missingRoleVars, RoleVariables, withoutRole, withRoleVar } from './RoleVariables';
 
 // The preview's map (react-leaflet doesn't load in jest): what it would draw
 jest.mock('../../components/MapView', () => ({
@@ -245,6 +245,151 @@ describe('the enclave editor', () => {
     expect(last().role_vars).toBeUndefined();
   });
 
+  it("opens a host's own variables under its row, the enclave's value behind each, and resets one", () => {
+    const files: EnclaveSpec = {
+      ...BANK,
+      hosts: [
+        { name: 'files', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['file'] },
+        { name: 'archive', count: 3, segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['file'] },
+        { name: 'web01', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['web'] },
+      ],
+      role_vars: { file: { share_name: 'office' } },
+    };
+    const changes: EnclaveSpec[] = [];
+    const Editor: React.FC = () => {
+      const [spec, setSpec] = React.useState(files);
+      return <EnclaveEditor spec={spec} caps={CAPS as never} readOnly={false} onChange={(next) => { setSpec(next); changes.push(next); }} />;
+    };
+    render(<Editor />);
+    const last = () => changes[changes.length - 1];
+    // web has no variables: no button for web01
+    expect(screen.queryByRole('button', { name: 'Vars of web01' })).toBeNull();
+    const button = screen.getByRole('button', { name: 'Vars of archive' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/archive's own values \(all 3 copies\)/)).toBeInTheDocument();
+    const share = screen.getByLabelText('archive file share_name');
+    expect(share).toHaveAttribute('placeholder', 'office');
+    expect(screen.getByRole('option', { name: 'default (true)' })).toBeInTheDocument();
+    fireEvent.change(share, { target: { value: 'archive' } });
+    expect(last().hosts![1].role_vars).toEqual({ file: { share_name: 'archive' } });
+    expect(last().hosts![0].role_vars).toBeUndefined();
+    expect(last().role_vars).toEqual({ file: { share_name: 'office' } });
+    expect(button).toHaveTextContent('Vars (1)');
+    fireEvent.click(screen.getByRole('button', { name: "Reset archive file share_name to the enclave's value" }));
+    expect(last().hosts![1].role_vars).toBeUndefined();
+    expect(button).toHaveTextContent(/^Vars$/);
+  });
+
+  it("offers a host only the variables a role doesn't keep for the enclave, and clears those of a role it lost", () => {
+    const caps = { ...CAPS, roles: [...CAPS.roles, { name: 'ghosts-client', description: 'GHOSTS', os_families: ['ubuntu'], variables: {
+      api_url: { description: 'The API', required: true, per_host: false },
+      client_url: { description: 'The client', required: true },
+      timeline: { description: 'A timeline' },
+    } }] };
+    const spec: EnclaveSpec = {
+      ...BANK,
+      hosts: [{ name: 'ws', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['ghosts-client'],
+        role_vars: { file: { share_name: 'x' }, 'ghosts-client': { timeline: { Status: 'Run' } } } }],
+      role_vars: { 'ghosts-client': { api_url: 'http://ghosts/api' } },
+    };
+    const changes: EnclaveSpec[] = [];
+    render(<EnclaveEditor spec={spec} caps={caps as never} readOnly={false} onChange={(next) => changes.push(next)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Vars of ws' }));
+    expect(screen.queryByLabelText('ws ghosts-client api_url')).toBeNull();
+    expect(screen.getByText('(api_url: one value for the enclave)')).toBeInTheDocument();
+    expect(screen.getByLabelText('ws ghosts-client client_url')).toBeInTheDocument();
+    // Structured values stay in YAML
+    expect(screen.getByLabelText('ws ghosts-client timeline')).toHaveTextContent('{"Status":"Run"} (YAML)');
+    fireEvent.click(screen.getByRole('button', { name: "Clear ws's variables of file" }));
+    expect(changes[changes.length - 1].hosts![0].role_vars).toEqual({ 'ghosts-client': { timeline: { Status: 'Run' } } });
+  });
+
+  it('finds the required variables missing as the server does: per host, from the enclave or the host', () => {
+    const roles = [{ name: 'ghosts-client', description: '', os_families: ['ubuntu'], variables: {
+      api_url: { description: '', required: true, per_host: false },
+      client_url: { description: '', required: true },
+    } }];
+    const host = (name: string, own?: Record<string, unknown>) => ({
+      name, segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', roles: ['ghosts-client'], ...(own ? { role_vars: { 'ghosts-client': own } } : {}),
+    });
+    const spec = (hosts: EnclaveSpec['hosts'], vars?: Record<string, unknown>): EnclaveSpec =>
+      ({ ...BANK, hosts, role_vars: vars ? { 'ghosts-client': vars } : undefined });
+    // No host has one: the enclave's to set
+    expect(missingRoleVars(spec([host('a'), host('b')], { api_url: 'u' }), roles)).toEqual(['ghosts-client.client_url']);
+    // Every host has its own
+    expect(missingRoleVars(spec([host('a', { client_url: 'x' }), host('b', { client_url: 'y' })], { api_url: 'u' }), roles)).toEqual([]);
+    // One has, one hasn't: the host's
+    expect(missingRoleVars(spec([host('a', { client_url: 'x' }), host('b')], { api_url: 'u' }), roles)).toEqual(['b: ghosts-client.client_url']);
+    // A host's value doesn't stand in for an enclave-wide variable
+    expect(missingRoleVars(spec([host('a', { client_url: 'x', api_url: 'u' })]), roles)).toEqual(['ghosts-client.api_url']);
+    // The enclave's value is every host's
+    expect(missingRoleVars(spec([host('a'), host('b', { client_url: 'x' })], { api_url: 'u', client_url: 'c' }), roles)).toEqual([]);
+  });
+
+  it("sets and removes a host's variable without touching the enclave's", () => {
+    const spec: EnclaveSpec = { ...BANK, hosts: [{ ...BANK.hosts![0] }, { name: 'b', segment: 'hq-lan', image: 'i', roles: ['file'] }] };
+    const set = withRoleVar(spec, 'file', 'share_name', 's', 1);
+    expect(set.hosts![1].role_vars).toEqual({ file: { share_name: 's' } });
+    expect(set.hosts![0]).toEqual(spec.hosts![0]);
+    expect(set.role_vars).toEqual(spec.role_vars);
+    expect('role_vars' in withRoleVar(set, 'file', 'share_name', undefined, 1).hosts![1]).toBe(false);
+    expect('role_vars' in withoutRole(set, 'file', 1).hosts![1]).toBe(false);
+    expect(withoutRole(set, 'web').role_vars).toBeUndefined();
+  });
+
+  it("sets a host's login user under its row: a name, an optional masked password and sudo", () => {
+    const changes: EnclaveSpec[] = [];
+    render(<Harness onChange={(s) => changes.push(s)} />);
+    const last = () => changes[changes.length - 1].hosts![0];
+    const button = screen.getByRole('button', { name: 'Login user of web01' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    // Nothing set: no login in the spec, and nothing to give a password or sudo to
+    expect(screen.getByLabelText('web01 login password')).toBeDisabled();
+    expect(screen.getByLabelText('web01 login sudo')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'Analyst' } });
+    expect(screen.getByText(/A name of lowercase letters/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('web01 login user'), { target: { value: 'analyst' } });
+    expect(screen.queryByText(/A name of lowercase letters/)).toBeNull();
+    expect(last().login).toEqual({ user: 'analyst' });
+    expect(button).toHaveTextContent('Login: analyst');
+    const password = screen.getByLabelText('web01 login password');
+    expect(password).toHaveAttribute('type', 'password');
+    expect(password).toHaveAttribute('placeholder', 'the router password');
+    fireEvent.change(password, { target: { value: 'hunter22' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show web01 login password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst', password: 'hunter22', sudo: true });
+    // Emptied and unticked, they leave the spec: the account takes the router password
+    fireEvent.change(password, { target: { value: '' } });
+    fireEvent.click(screen.getByLabelText('web01 login sudo'));
+    expect(last().login).toEqual({ user: 'analyst' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the login user of web01' }));
+    expect('login' in last()).toBe(false);
+    expect(last()).toMatchObject({ name: 'web01', roles: ['web'] });
+  });
+
+  it("keeps a login user's SSH keys, edited in YAML, and offers none for Windows and OCI hosts", () => {
+    const caps = { ...CAPS, images: [...CAPS.images, { name: 'windows-2022', type: 'vm', os_family: 'windows', description: '' },
+      { name: 'ghosts-pandora', type: 'oci', os_family: 'oci', description: '' }] };
+    const spec: EnclaveSpec = { ...BANK, hosts: [
+      { name: 'ws', segment: 'hq-lan', image: 'grayspace-ubuntu-lxc', login: { user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'] } },
+      { name: 'win', segment: 'hq-lan', image: 'windows-2022' },
+      { name: 'news', segment: 'hq-lan', image: 'ghosts-pandora' },
+    ] };
+    const changes: EnclaveSpec[] = [];
+    render(<EnclaveEditor spec={spec} caps={caps as never} readOnly={false} onChange={(s) => changes.push(s)} />);
+    expect(screen.queryByRole('button', { name: 'Login user of win' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Login user of news' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Login user of ws' }));
+    expect(screen.getByText('1 SSH key (YAML)')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('ws login sudo'));
+    expect(changes[changes.length - 1].hosts![0].login).toEqual({ user: 'teller', ssh_keys: ['ssh-ed25519 AAAA teller'], sudo: true });
+  });
+
   it('offers the base ISPs and their locations', () => {
     render(<Harness onChange={() => undefined} />);
     fireEvent.change(screen.getByLabelText('ISP'), { target: { value: 'Comcast' } });
@@ -323,6 +468,24 @@ describe('the GHOSTS client', () => {
     expect(missingRoleVars(ghosts('grayspace-ghosts-lxc', {}), roles, images)).toEqual(['ghosts-client.api_url']);
     // An image the catalog doesn't have is the server's finding, not this one
     expect(missingRoleVars(ghosts('gone'), roles, images)).toEqual([]);
+  });
+
+  it("shows no placeholder for a variable whose default is null", () => {
+    const web: typeof roles = [{ name: 'web', description: '', image_types: ['lxc'], os_families: ['ubuntu'], variables: { site_title: { description: 'Title', default: null } } } as never];
+    const spec: EnclaveSpec = { ...BANK, hosts: [{ name: 'www', segment: 'hq-dmz', image: 'grayspace-ubuntu-lxc', roles: ['web'] }] };
+    render(<RoleVariables spec={spec} roles={web} images={images} disabled={false} onChange={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: /Role variables/ }));
+    expect(screen.getByLabelText('web site_title')).toHaveAttribute('placeholder', '');
+  });
+
+  it("takes a host's own client_url for one whose image has no client built in", () => {
+    const ws = (name: string, image: string, own?: string) =>
+      ({ name, segment: 'hq-lan', image, roles: ['ghosts-client'], ...(own ? { role_vars: { 'ghosts-client': { client_url: own } } } : {}) });
+    const of = (...hosts: ReturnType<typeof ws>[]): EnclaveSpec => ({ ...BANK, hosts, role_vars: { 'ghosts-client': { api_url: 'http://ghosts:5000/api' } } });
+    expect(missingRoleVars(of(ws('a', 'grayspace-ubuntu-lxc', 'http://x/c.zip'), ws('b', 'grayspace-ghosts-lxc')), roles, images)).toEqual([]);
+    // One host without, while another sets its own: that host's to set
+    expect(missingRoleVars(of(ws('a', 'grayspace-ubuntu-lxc', 'http://x/c.zip'), ws('b', 'grayspace-ubuntu-lxc'), ws('c', 'grayspace-ghosts-lxc')), roles, images))
+      .toEqual(['b: ghosts-client.client_url']);
   });
 
   it('says which image has it built in, while client_url is missing', () => {

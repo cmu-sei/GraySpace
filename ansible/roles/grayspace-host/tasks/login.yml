@@ -1,0 +1,108 @@
+---
+# The host's login user (login in the spec; gs.login from render.host_logins): an account for the
+# people who use the host, beside the one GraySpace configures it through. Its password is the
+# spec's, or without one the deployment's router password, like every other guest account: read
+# from this run's environment (TF_VAR_router_password, which jobs and task run with), so it is in
+# no file written for Ansible, and set on the guest by chpasswd over stdin, never on a command
+# line. The account accepts the core's key (the web console opens as it) and the spec's ssh_keys.
+# Run at every configure: a password, keys or sudo changed in the spec are applied. An account the
+# spec no longer names is left as it is, without its sudo.
+- name: Look for the login user's name among the guest's accounts
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ gs.login.user }}"
+    fail_key: false
+
+- name: Refuse a system account
+  ansible.builtin.fail:
+    msg: >-
+      {{ gs.login.user }} is a system account on {{ inventory_hostname }}
+      (UID {{ getent_passwd[gs.login.user][1] }}); give the login user another name.
+  when: >-
+    getent_passwd[gs.login.user] | default(none) is not none
+    and getent_passwd[gs.login.user][1] | int < 1000
+
+# A new account's home is made from /etc/skel (on a desktop image, the desktop's settings)
+- name: Create the login user
+  ansible.builtin.user:
+    name: "{{ gs.login.user }}"
+    shell: "{{ '/bin/sh' if gs_family == 'alpine' else '/bin/bash' }}"
+    create_home: true
+    state: present
+  register: gs_login_account
+
+- name: Set the login user's password
+  ansible.builtin.command:
+    cmd: chpasswd
+    stdin: "{{ gs.login.user }}:{{ gs_login_password }}"
+  vars:
+    gs_login_password: "{{ gs.login.password | default(lookup('ansible.builtin.env', 'TF_VAR_router_password'), true) }}"
+  no_log: true
+  # chpasswd salts anew each time, so whether the password changed can't be told
+  changed_when: true
+
+- name: Create the login user's SSH directory
+  ansible.builtin.file:
+    path: "{{ gs_login_account.home }}/.ssh"
+    state: directory
+    owner: "{{ gs.login.user }}"
+    group: "{{ gs_login_account.group }}"
+    mode: "0700"
+
+- name: Authorize the core's key and the spec's
+  ansible.builtin.copy:
+    dest: "{{ gs_login_account.home }}/.ssh/authorized_keys"
+    content: |
+      # Written by GraySpace at every configure: the core's key (the web console), then login.ssh_keys
+      {{ lookup('ansible.builtin.file', ansible_ssh_private_key_file ~ '.pub') | trim }}
+      {% for key in gs.login.ssh_keys | default([]) %}
+      {{ key }}
+      {% endfor %}
+    owner: "{{ gs.login.user }}"
+    group: "{{ gs_login_account.group }}"
+    mode: "0600"
+
+- name: Give the login user sudo
+  when: gs.login.sudo | default(false) | bool
+  block:
+    - name: Install sudo
+      ansible.builtin.include_tasks: packages.yml
+      vars:
+        gs_packages: [sudo]
+      when: gs_pkg != 'apk'
+
+    - name: Check for sudo on Alpine
+      ansible.builtin.command: apk info -e sudo
+      register: gs_login_sudo_check
+      changed_when: false
+      failed_when: false
+      when: gs_pkg == 'apk'
+
+    - name: Install sudo on Alpine
+      community.general.apk:
+        name: sudo
+        state: present
+        update_cache: true
+      when: gs_pkg == 'apk' and gs_login_sudo_check.rc != 0
+
+    - name: Create the sudoers directory
+      ansible.builtin.file:
+        path: /etc/sudoers.d
+        state: directory
+        mode: "0750"
+
+    # Without a password, as grayspace has it on VMs and user on the desktop images
+    - name: Let the login user run anything as root
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-grayspace-login
+        content: "{{ gs.login.user }} ALL=(ALL:ALL) NOPASSWD: ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+- name: Keep sudo from a login user without it
+  ansible.builtin.file:
+    path: /etc/sudoers.d/90-grayspace-login
+    state: absent
+  when: not (gs.login.sudo | default(false) | bool)

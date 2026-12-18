@@ -3,9 +3,9 @@
 - name: Collect role settings
   ansible.builtin.set_fact:
     mail_domain: >-
-      {{ (slice_role_vars.mail | default({})).domain
+      {{ (gs_role_vars.mail | default({})).domain
          | default(slice_domains | first | default(slice_instance ~ '.internal')) }}
-    mail_accounts: "{{ (slice_role_vars.mail | default({})).users | default(mail_users) }}"
+    mail_accounts: "{{ (gs_role_vars.mail | default({})).users | default(mail_users) }}"
 
 - name: Preseed Postfix
   ansible.builtin.debconf:

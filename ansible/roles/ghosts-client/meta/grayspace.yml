@@ -3,6 +3,8 @@ description: >-
   api_url under a hostname-based identity. The grayspace-ghosts-lxc image has the client built in;
   on other images it is installed from client_url.
 os_families: [ubuntu, debian, rocky, kali, windows]
+# per_host: false: the enclave's value makes the management route and firewall rule of every
+# ghosts-client host (render._mgmt_routes, mgmt_firewall.ghosts_rule), so a host can't have its own
 variables:
   # Not required here: the plan asks for it when a host's image has no client built in (an image
   # without the ghosts-client feature; services/slices/plan.py, IMAGE_PROVIDES)
@@ -14,8 +16,10 @@ variables:
   api_url:
     description: The GHOSTS API root, e.g. http://ghosts-api:5000/api
     required: true
+    per_host: false
   api_host:
     description: An address that must stay reachable over the management network (the GHOSTS API); a host route is added for it
+    per_host: false
   executable:
     description: The client program inside the archive (default Ghosts.Client.Universal, or Ghosts.Client.Windows.exe on Windows)
   timeline:

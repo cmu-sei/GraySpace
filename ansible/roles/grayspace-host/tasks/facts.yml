@@ -4,6 +4,12 @@
     gs_edge: "{{ inventory_hostname in slice_edges }}"
     gs: "{{ slice_edges[inventory_hostname] if inventory_hostname in slice_edges else slice_hosts[inventory_hostname] }}"
 
+# What the roles read: the enclave's role_vars, with this host's own in place of whole roles (the
+# backend renders a host's roles complete, its values over the enclave's: render.effective_role_vars)
+- name: Collect this guest's role variables
+  ansible.builtin.set_fact:
+    gs_role_vars: "{{ slice_role_vars | combine(gs.role_vars | default({})) }}"
+
 - name: Choose the simulated default route
   ansible.builtin.set_fact:
     # Hosts route via their segment gateway (or base router, for internet hosts). A NAT edge routes

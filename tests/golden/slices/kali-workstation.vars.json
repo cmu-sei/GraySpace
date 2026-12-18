@@ -37,6 +37,11 @@
       "image": "grayspace-kali-desktop",
       "ip": "192.168.0.10",
       "labels": {},
+      "login": {
+        "ssh_keys": [],
+        "sudo": true,
+        "user": "redteam"
+      },
       "mgmt_interface": "eth1",
       "name": "kali",
       "names": [],

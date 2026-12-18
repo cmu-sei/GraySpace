@@ -228,6 +228,16 @@ queued until then (a minute after the first failure, five after later ones), so 
 meanwhile, and cancelling it stops it. Not retried: a cancelled rollout, one past its limit, a failure at a check (the
 preflight, the guard, an enclave's validation), and a rollout whose draft changed or whose work was destroyed since,
 which ends `cancelled` with the reason in `error`. A rollout interrupted by a restart is retried the same way.
+Since 1.45 a host of an enclave may have `role_vars` of its own, shaped like the enclave's: its value for a variable
+replaces the enclave's for that host, whole (every copy, with `count`). A role's variable with `per_host: false` in
+`GET /api/v1/roles` is the enclave's alone (`ghosts-client`'s `api_url` and `api_host`, `ad-dc`'s), and a host that
+sets one is the error `ENCLAVE_WIDE_ROLE_VAR`. `MISSING_ROLE_VAR` is per host: the enclave's value or its own
+satisfies it. A host's variables for a role it doesn't have are ignored, with the warning `UNUSED_ROLE_VARS`.
+Since 1.46 a host of an enclave may have a `login`: an account for its users (`user`, optional `password` and
+`ssh_keys`, `sudo` off unless true), made when the host is configured, on Linux hosts (on a Windows or OCI host it is
+the error `UNSUPPORTED_FEATURE`). Without a `password` the account takes the deployment's router password, like every
+other guest account; one given is stored in the spec in clear, for everyone who can read the enclave. The web console
+opens as the login user, and a desktop host's session is its own.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -260,7 +270,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.44.0",
+        version="1.46.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

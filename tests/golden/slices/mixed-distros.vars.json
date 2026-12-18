@@ -57,6 +57,11 @@
       "prefixlen": 24,
       "public_ip": null,
       "resolver": "192.168.0.10",
+      "role_vars": {
+        "file": {
+          "share_name": "archive"
+        }
+      },
       "roles": [
         "file"
       ],
@@ -98,6 +103,11 @@
       "prefixlen": 24,
       "public_ip": null,
       "resolver": "192.168.0.10",
+      "role_vars": {
+        "file": {
+          "share_name": "staff"
+        }
+      },
       "roles": [
         "file"
       ],

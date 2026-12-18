@@ -155,6 +155,11 @@
             dest: /etc/ssl/grayspace/host.key
             mode: "0600"
 
+# After the management route: sudo may need installing
+- name: Make the login user
+  ansible.builtin.include_tasks: login.yml
+  when: gs.login is defined and gs_family != 'windows'
+
 - name: Require the desktop credential
   ansible.builtin.include_tasks: desktop.yml
   when: gs.desktop_password is defined
