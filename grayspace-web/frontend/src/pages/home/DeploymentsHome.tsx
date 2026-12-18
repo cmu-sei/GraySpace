@@ -102,6 +102,7 @@ export const DeploymentsHome: React.FC = () => {
       )}
       {creating && (
         <NewDeploymentModal
+          taken={deployments.map((d) => d.id)}
           onClose={() => setParams({})}
           onCreated={async (d) => { await refresh(); navigate(`/d/${d.id}/build`); }}
         />
