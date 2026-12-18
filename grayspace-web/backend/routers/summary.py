@@ -16,7 +16,8 @@ BASE_KINDS = {"deploy_base", "configure_base", "destroy_base"}
 def _brief(job) -> Optional[Dict[str, Any]]:
     if job is None:
         return None
-    return {"id": job.id, "kind": job.kind, "state": job.state, "stage": job.stage, "attempt": job.attempt, "finished": job.finished}
+    return {"id": job.id, "kind": job.kind, "state": job.state, "stage": job.stage, "attempt": job.attempt, "finished": job.finished,
+            "retry_number": job.retry_number, "retry_limit": job.retry_limit, "not_before": job.not_before}
 
 
 def _active(jobs):

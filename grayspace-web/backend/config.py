@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     # Simulated jobs (services/dev_jobs.py): the tfvars a simulated base deploy writes, and each stage's length
     dev_simulation_tfvars: Optional[str] = None
     dev_simulation_stage_seconds: float = 1.0
+    # How long an automatic retry of a failed rollout waits (a deployment's auto_retry option): its first, then the rest
+    auto_retry_delay_seconds: float = 60.0
+    auto_retry_later_delay_seconds: float = 300.0
 
     # Application settings
     secret_key: str = "dev-secret-key-change-in-production"

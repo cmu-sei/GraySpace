@@ -259,6 +259,10 @@ export interface JobRecord {
   cancel_requested: boolean;
   resume_from: string | null;
   retry_of: string | null;
+  /** An automatic retry (contract 1.44): which one, of how many, and when it starts (queued until then) */
+  retry_number?: number | null;
+  retry_limit?: number | null;
+  not_before?: string | null;
   result: Record<string, unknown> | null;
   /** Who submitted it; null for the service token */
   by?: string | null;

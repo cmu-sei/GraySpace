@@ -5,6 +5,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { control } from '../../api/control';
+import { AutoRetryOption } from '../../components/AutoRetryOption';
 import { defaultPlacement, PlacementPicker } from '../../components/PlacementPicker';
 import { APIError } from '../../services/api';
 import { CreateDeployment, Deployment, DeploymentOptions, Placement, Platform } from '../../types/control';
@@ -76,6 +77,7 @@ export const NewDeploymentModal: React.FC<{ taken?: string[]; onClose: () => voi
         </div>
         <PlacementPicker platform={platform} placement={placement} options={options} idPrefix="dep"
           onChange={(p, o) => { setPlacement(p); setOptions(o); }} />
+        <AutoRetryOption options={options} onChange={setOptions} idPrefix="dep" />
         {error && <div className="gs-banner bad" style={{ marginTop: 10 }}>{error}</div>}
         <div className="gs-actions">
           <button type="button" className="gs-btn ghost" onClick={onClose}>Cancel</button>

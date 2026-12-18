@@ -169,6 +169,11 @@ def _exports(record: Dict, secret: Dict) -> Dict[str, str]:
     if secret.get("router_password"):
         exports["TF_VAR_router_password"] = secret["router_password"]
     exports["TF_VAR_write_home_ssh_key"] = "false"
+    # Read by the worker at each failed rollout (services/slices/environment.py auto_retry_attempts): no restart
+    options = record.get("options") or {}
+    exports["GRAYSPACE_AUTO_RETRY"] = "true" if options.get("auto_retry") else "false"
+    if options.get("auto_retry_attempts"):
+        exports["GRAYSPACE_AUTO_RETRY_ATTEMPTS"] = str(options["auto_retry_attempts"])
     return exports
 
 

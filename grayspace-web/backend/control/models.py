@@ -251,6 +251,9 @@ class DeploymentOptions(BaseModel):
         description="Deprecated (contract 1.12), ignored: every deployment's Alpine guests use the GraySpace image")
     player: Optional[bool] = Field(None, description="Give the deployment a Player view")
     player_connection: Optional[str] = Field(None, description="The Crucible connection; the only one when unset")
+    auto_retry: Optional[bool] = Field(None, description="Retry a rollout that failed without being asked: after a minute, then "
+                                       "every five, resuming at the stage that failed. Off unless set. Changes any time, without a restart")
+    auto_retry_attempts: Optional[int] = Field(None, ge=1, le=5, description="How many automatic retries a failed rollout gets (2 unless set)")
 
 
 ROUTER_PASSWORD = ("Root password of the core's containers: routers, core DNS and CAs, Prometheus (TF_VAR_router_password). "
@@ -340,6 +343,9 @@ class JobBrief(BaseModel):
     stage: Optional[str] = None
     attempt: Optional[str] = None
     finished: Optional[str] = None
+    retry_number: Optional[int] = Field(None, description="An automatic retry: which one")
+    retry_limit: Optional[int] = None
+    not_before: Optional[str] = Field(None, description="An automatic retry waits until then")
 
 
 class DraftState(BaseModel):

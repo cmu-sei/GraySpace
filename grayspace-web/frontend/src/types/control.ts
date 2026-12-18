@@ -75,6 +75,10 @@ export interface JobBrief {
   stage?: string | null;
   attempt?: string | null;
   finished?: string | null;
+  /** An automatic retry: which one, of how many, and when it starts */
+  retry_number?: number | null;
+  retry_limit?: number | null;
+  not_before?: string | null;
 }
 
 export interface DeploymentSummary {
@@ -198,6 +202,10 @@ export interface DeploymentOptions {
   /** A Crucible Player view */
   player?: boolean | null;
   player_connection?: string | null;
+  /** Retry a failed rollout without being asked (contract 1.44); changes any time */
+  auto_retry?: boolean | null;
+  /** How many automatic retries (2 unless set, at most 5) */
+  auto_retry_attempts?: number | null;
 }
 
 /** GET /api/v1/deployments/{id}/desktops/{hostname}: deployment, one who may operate it; player, a Player team's member who may open only the desktop. */

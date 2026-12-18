@@ -258,4 +258,17 @@ describe("a deployment's settings", () => {
     expect(screen.getByLabelText('Proxmox connection')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remove the deployment' })).toBeDisabled();
   });
+
+  it('turns automatic retry on while it is deployed', async () => {
+    const d = deployment('ex1', { core: { status: 'healthy' }, placement: { connection: 'site', node: 'pve1' } });
+    const calls = app('/d/ex1/settings', me('builder'), [d], (url, init) => (init?.method === 'PATCH' ? { body: d } : undefined));
+    const box = await screen.findByLabelText('Retry a failed deploy automatically');
+    expect(box).not.toBeDisabled();
+    fireEvent.click(box);
+    expect(screen.getByLabelText('up to')).toHaveValue('2');
+    const save = screen.getAllByRole('button', { name: 'Save' }).find((b) => !(b as HTMLButtonElement).disabled && b.closest('.gs-box')?.textContent?.includes('Deploys'))!;
+    await act(async () => { fireEvent.click(save); });
+    const patch = calls.find((c) => c.init?.method === 'PATCH')!;
+    expect(JSON.parse(String(patch.init?.body))).toEqual({ options: { auto_retry: true, auto_retry_attempts: 2 } });
+  });
 });
