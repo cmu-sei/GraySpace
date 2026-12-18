@@ -73,6 +73,10 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-tabs a { display: flex; align-items: center; gap: 5px; padding: 0 10px; color: var(--gs-muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
 .gs-tabs a:hover { color: var(--gs-text); }
 .gs-tabs a.active { color: #fff; border-bottom-color: var(--gs-accent); }
+.gs-tab-menu { position: relative; display: flex; }
+.gs-tab-menu > button { display: flex; align-items: center; gap: 5px; padding: 0 10px; color: var(--gs-muted); background: none; border: 0; border-bottom: 2px solid transparent; font: inherit; white-space: nowrap; cursor: pointer; }
+.gs-tab-menu > button:hover { color: var(--gs-text); }
+.gs-tab-menu > button.active { color: #fff; border-bottom-color: var(--gs-accent); }
 .gs-tabs .gs-sep { width: 1px; background: var(--gs-line); margin: 10px 6px; }
 .gs-spacer { flex: 1; }
 

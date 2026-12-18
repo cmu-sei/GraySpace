@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../auth/AuthProvider';
 import { RequireAuth } from '../auth/RequireAuth';
@@ -127,6 +127,7 @@ describe('the header', () => {
     expect(await screen.findByRole('link', { name: 'Build' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Jobs' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Map' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Core Services' })).not.toBeInTheDocument();
   });
 
   it("shows only Build while the backend isn't answering", async () => {
@@ -138,7 +139,38 @@ describe('the header', () => {
   it('shows the operate tabs and Configuration once it is', async () => {
     header('/d/ex1/map', deployment('ex1', LIVE));
     expect(await screen.findByRole('link', { name: 'Configuration' })).toBeInTheDocument();
-    for (const name of ['Overview', 'Map', 'Enclaves', 'DNS', 'Certificates', 'Jobs']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    for (const name of ['Overview', 'Map', 'Enclaves', 'Jobs']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Core Services' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'DNS' })).not.toBeInTheDocument();
+  });
+
+  it('keeps DNS and the CAs in the Core Services menu, as links', async () => {
+    header('/d/ex1/map', deployment('ex1', LIVE));
+    const button = await screen.findByRole('button', { name: 'Core Services' });
+    expect(button).not.toHaveClass('active');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((a) => [a.textContent, a.getAttribute('href')]))
+      .toEqual([['DNS', '/d/ex1/dns'], ['Certificate Authorities', '/d/ex1/certificates']]);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    fireEvent.click(button);
+    fireEvent.mouseDown(screen.getByRole('link', { name: 'Map' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    // Choosing one closes the menu, and the tab is the active one on either page
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Certificate Authorities' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button).toHaveClass('active');
+    expect(screen.getByRole('link', { name: 'Map' })).not.toHaveClass('active');
+    fireEvent.click(button);
+    expect(screen.getByRole('menuitem', { name: 'Certificate Authorities' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'DNS' }));
+    expect(button).toHaveClass('active');
   });
 });
 

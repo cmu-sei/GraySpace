@@ -7,8 +7,9 @@ The GraySpace web application provides a browser-based interface for visualizing
 The application's main views, from the navigation:
 
 - **Map** — Interactive world map showing all routers and links
-- **DNS** — DNS server management and zone editing
-- **CAs** — Certificate Authority management and certificate issuance
+- **Core Services** — a menu of the core's services:
+    - **DNS** — DNS server management and zone editing
+    - **Certificate Authorities** — Certificate Authority management and certificate issuance
 - **Slices** — Stored [slices](slices.md): versions, specs, validation, plans, and creating instances
 - **Instances** — Slice instances: state, manifest, jobs with their logs, and destroy
 
@@ -120,7 +121,7 @@ Use **Apply** to commit changes and **Clear** to remove all traffic shaping from
 
 ## DNS View
 
-The DNS tab displays all DNS servers grouped by role:
+**Core Services → DNS** displays all DNS servers grouped by role:
 
 - **Root DNS Servers** — Authoritative for the root zone (`.`)
 - **TLD Servers** — Authoritative for top-level domains (`.com`, `.net`, `.org`, etc.)
@@ -158,7 +159,7 @@ Each DNS server card has a console button that opens an interactive terminal ses
 
 ## CAs View
 
-The CAs tab shows all Certificate Authority servers as clickable cards. Each card displays the CA name, hostname, IP, hosting router, and location.
+**Core Services → Certificate Authorities** shows all Certificate Authority servers as clickable cards. Each card displays the CA name, hostname, IP, hosting router, and location.
 
 ### CA detail modal
 
