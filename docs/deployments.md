@@ -200,7 +200,7 @@ curl -H "$H" -X POST https://grayspace.example/deployments/abd/api/v1/core/deplo
     node when unset). The connection's host, port and credentials, and the node's storage and
     bridges, replace the site's: the file unsets the site's Proxmox settings first, so no site
     credential reaches another cluster.
-  - `options`: `player` (a Crucible Player view) with `player_connection`
+  - `options`: `player` (a Player view) with `player_connection`
     when there is more than one Crucible connection. `use_custom_image` is accepted and ignored
     (contract 1.12): every Alpine guest uses the GraySpace image
   - `router_password`, write-only: only whether it is set is returned. The root password of the
@@ -269,7 +269,7 @@ choose one. Builders read them (to choose), admins (`platform:manage`) change th
   server reaches the guests where it reaches the cluster only over HTTPS; see
   [Reaching management through a tunnel](#reaching-management-through-a-tunnel).
 - **A Player view.** With `options.player`, the deployment's environment file carries the Crucible
-  connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player step then defines the view
+  connection's settings and `GRAYSPACE_PLAYER=true`; the builder's Player view step then defines the view
   ([The Player view](#the-player-view)). Turning it on is allowed any time; turning it off only once
   the view is gone (409 otherwise: deploy the draft without a Player view first).
 
@@ -575,8 +575,8 @@ stay where they were saved: move them to the new version on the server, e.g.
 
 ### The Player view
 
-A deployment with the Player option has a Crucible Player view of its own, defined in its draft
-(`player`, contract 1.10; the builder's Player step) and made in its own Terraform workspace,
+A deployment with the Player option has a Player view of its own, defined in its draft
+(`player`, contract 1.10; the builder's Player view step) and made in its own Terraform workspace,
 `terraform/player/` (`services/player.py`):
 
 ```json

@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import { CopyButton } from '../../components/CopyButton';
 import { apiService } from '../../services/api';
 import { JobRecord } from '../../types/slices';
-import { ago, duration, isFinished, kindLabel, progressShare, progressText, stageStatuses, stageTitle, STATE_TONE, stripAnsi } from './format';
+import { ago, duration, isFinished, kindLabel, progressShare, progressText, stageStatuses, stageTitle, STATE_TONE, stripAnsi, targetLabel } from './format';
 
 const MARK: Record<string, string> = { done: '✓', current: '⟳', failed: '✕', skipped: '↷', pending: '○' };
 
@@ -20,7 +20,7 @@ export const StageList: React.FC<{ job: JobRecord }> = ({ job }) => {
   return (
     <ol className="gs-stages">
       {job.stages.map((stage, i) => (
-        <li key={stage} className={statuses[i]} title={stage}>
+        <li key={stage} className={statuses[i]}>
           <span className="gs-stage-mark">{MARK[statuses[i]]}</span>
           <span>{stageTitle(job, stage)}</span>
           {statuses[i] === 'current' && job.attempt && <span className="gs-muted">· {job.attempt}</span>}
@@ -59,7 +59,7 @@ const Children: React.FC<{ deploymentId: string; job: JobRecord }> = ({ deployme
         const child = byStage(stage);
         return (
           <div key={stage} className={`gs-child ${child?.state ?? 'queued'}`}>
-            <div className="gs-row" title={stage}>
+            <div className="gs-row">
               <span>{stageTitle(job, stage)}</span>
               <span className="gs-spacer" />
               {child ? <StatePill state={child.state} />
@@ -78,7 +78,7 @@ const Children: React.FC<{ deploymentId: string; job: JobRecord }> = ({ deployme
 /** A failed job's details as text, for whoever looks into it: the job, where it failed, the error and the log's end. */
 const failureReport = (deploymentId: string, job: JobRecord, log: string): string => [
   `Deployment: ${deploymentId}`,
-  `Job: ${job.id} (${kindLabel(job.kind)}, ${job.target})`,
+  `Job: ${job.id} (${kindLabel(job.kind)}, ${targetLabel(job.target)})`,
   `State: ${progressText(job)}`,
   `Error: ${job.error ?? ''}`,
   '',
@@ -159,14 +159,15 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
     <div>
       <div className="gs-box">
         <h3>
-          {kindLabel(job.kind)} <span className="gs-tag">{job.target}</span> <StatePill state={job.state} />
+          {kindLabel(job.kind)} <span className="gs-tag">{targetLabel(job.target)}</span> <StatePill state={job.state} />
           <span className="gs-spacer" />
           {canBuild && !finished && !job.cancel_requested && (
             <button className="gs-btn ghost sm" onClick={() => act(async () => setJob(await apiService.cancelJob(job.id)))}>Cancel</button>
           )}
           {canBuild && retryable && (
-            <button className="gs-btn sm" onClick={() => act(async () => onRetried((await apiService.retryJob(job.id)).job.id))}>
-              Retry{job.stage ? ` from ${job.stage}` : ''}
+            <button className="gs-btn sm" title={job.stage ? `Resumes at "${stageTitle(job, job.stage)}"` : undefined}
+              onClick={() => act(async () => onRetried((await apiService.retryJob(job.id)).job.id))}>
+              Retry
             </button>
           )}
         </h3>

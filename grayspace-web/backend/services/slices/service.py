@@ -59,7 +59,7 @@ async def validate(spec: SliceSpec, prefix: Optional[str] = None, exclude: Optio
 
         if environment.crucible_team_id() is None and not player.enabled():
             findings.append(Finding(code="CRUCIBLE_OFF", severity="warning", path="hosts",
-                                    message="Guests are marked crucible: true, but the deployment has no Crucible Player view (its "
+                                    message="Guests are marked crucible: true, but the deployment has no Player view (its "
                                     "Settings); they won't be in one"))
     if allocation is not None:
         from services import mgmt_firewall

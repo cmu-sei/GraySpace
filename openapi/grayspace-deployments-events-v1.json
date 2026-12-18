@@ -235,7 +235,7 @@
             }
           ],
           "default": null,
-          "description": "Give the deployment a Crucible Player view",
+          "description": "Give the deployment a Player view",
           "title": "Player"
         },
         "player_connection": {

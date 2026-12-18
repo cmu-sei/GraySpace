@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
 import { apiService } from '../../services/api';
 import { JobRecord } from '../../types/slices';
-import { ago, kindLabel, KIND_LABELS, stageTitle } from './format';
+import { ago, kindLabel, KIND_LABELS, stageTitle, targetLabel } from './format';
 import { JobDetail, StatePill } from './JobDetail';
 
 const STATES: Record<string, string[] | undefined> = { all: undefined, active: ['queued', 'running'], failed: ['failed', 'cancelled'] };
@@ -93,7 +93,7 @@ export const JobsPage: React.FC<{ deploymentId: string; jobId?: string; canBuild
                         )}
                         {kindLabel(j.kind)}<div className="gs-muted gs-mono" style={{ fontSize: 10.5 }}>{j.id}</div>
                       </td>
-                      <td><span className="gs-tag">{j.target}</span></td>
+                      <td><span className="gs-tag">{targetLabel(j.target)}</span></td>
                       <td><StatePill state={j.state} />{j.state === 'running' && j.stage && <div className="gs-muted" style={{ fontSize: 10.5 }}>{stageTitle(j, j.stage)}</div>}</td>
                       <td className="gs-muted">{j.by || 'service'}</td>
                       <td className="gs-muted">{ago(j.created)}</td>

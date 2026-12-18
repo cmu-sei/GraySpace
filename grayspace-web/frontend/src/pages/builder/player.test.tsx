@@ -48,7 +48,7 @@ describe('the Player step', () => {
     serve();
     wizard('certificates', false);
     expect(await screen.findByRole('button', { name: 'Next: Review & deploy' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Player' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Player view' })).not.toBeInTheDocument();
   });
 
   it('pre-assigns what the spec marks, assigns groups, and saves the view in the draft', async () => {

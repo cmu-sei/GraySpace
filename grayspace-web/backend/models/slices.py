@@ -92,7 +92,7 @@ class Site(SpecModel):
         "true: the site gets a public /24 from the ISP's block and the edge peers with the core over eBGP",
     )
     segments: List[Segment] = Field(..., min_length=1)
-    crucible: bool = Field(False, description="Register the site's edge router in the core's Crucible Player view")
+    crucible: bool = Field(False, description="Register the site's edge router in the core's Player view")
 
     @field_validator("attach")
     @classmethod
@@ -128,7 +128,7 @@ class Host(SpecModel):
     env: Dict[str, str] = Field(default_factory=dict, description="Environment variables for OCI images")
     publish: bool = Field(False, description="Give a site host a public address on its site's WAN (1:1 NAT)")
     crucible: bool = Field(
-        False, description="Register the host (every copy, with count) in the core's Crucible Player view, for participants to see"
+        False, description="Register the host (every copy, with count) in the core's Player view, for participants to see"
     )
 
     @model_validator(mode="after")

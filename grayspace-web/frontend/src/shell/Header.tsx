@@ -10,6 +10,7 @@ import { deploymentState, isLive, STATE_LABELS } from './deployments';
 import { useDeployments } from './DeploymentsProvider';
 import { landing, OPERATE_SECTIONS } from './sections';
 import { ADMIN_TABS } from '../pages/admin/tabs';
+import { briefLabel, kindLabel } from '../pages/jobs/format';
 import { AppSwitcher } from './AppSwitcher';
 
 const useOutsideClose = (open: boolean, close: () => void) => {
@@ -118,7 +119,7 @@ export const Header: React.FC = () => {
           {live && <span className="gs-sep" />}
           <NavLink to={`/d/${current.id}/build`}>{live ? 'Configuration' : 'Build'}</NavLink>
           <NavLink to={`/d/${current.id}/jobs`}>
-            Jobs{current.summary?.active_job && <span className="gs-badge" title={`${current.summary.active_job.kind}: ${current.summary.active_job.stage ?? 'queued'}`}>⟳</span>}
+            Jobs{current.summary?.active_job && <span className="gs-badge" title={current.summary.active_job.stage ? briefLabel(current.summary.active_job) : `${kindLabel(current.summary.active_job.kind)}: queued`}>⟳</span>}
           </NavLink>
           {current.my_access.includes('members:manage') && <><span className="gs-sep" /><NavLink to={`/d/${current.id}/settings`}>Settings</NavLink></>}
         </nav>

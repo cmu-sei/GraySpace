@@ -28,7 +28,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
 
-from models.instances import STAGE_TITLES, InstanceRecord, JobRecord, SliceRef
+from models.instances import STAGE_TITLES, InstanceRecord, JobRecord, SliceRef, job_words, stage_title
 from models.rollout import DeployPlan, Draft, DraftBase, DraftEnclave, DraftUpdate, PlannedBase, PlannedInstance
 from services import base_versions, player, presets, request_user
 from services.mutation_tracker import mutation_tracker
@@ -119,9 +119,9 @@ def put_draft(update: DraftUpdate) -> Draft:
     update = _without_enclave_presets(update.model_copy(update={"player": player.without_retired(update.player)}))
     problems = []
     if update.base is not None and base_versions.get_version(update.base.version) is None:
-        problems.append(f"{base_versions.not_shipped(update.base.version)} (GET /base/versions)")
+        problems.append(f"{base_versions.not_shipped(update.base.version)} (GET /core/versions)")
     elif update.base is not None and update.base.preset and update.base.preset not in (_preset_names(presets.list_base, update.base.version) or ()):
-        problems.append(f"No preset '{update.base.preset}' for {update.base.version} (GET /base/presets?base=)")
+        problems.append(f"No preset '{update.base.preset}' for {update.base.version} (GET /core/presets?core=)")
     seen = set()
     for e in update.enclaves:
         if store.get_slice(e.slug, e.version) is None:
@@ -358,12 +358,12 @@ async def run_rollout(ctx: JobContext, job: JobRecord):
         current = ctx.job
         job = ctx.update(children=current.children + [child.id],
                          result={**(current.result or {}), "children": {**((current.result or {}).get("children") or {}), stage: child.id}})
-        ctx.log(f"{stage}: job {child.id} ({child.kind})")
+        ctx.log(f"{stage_title(KIND, stage)}: {job_words(child)}")
         final = await execute_inline(child.id)
         if final.state == "cancelled":
             raise Cancelled()
         if final.state != "succeeded":
-            raise StageError(f"{stage} ({final.kind} {final.id}) failed at {final.stage}: {final.error}")
+            raise StageError(f"{stage_title(KIND, stage)} failed at \"{stage_title(final.kind, final.stage)}\" ({job_words(final)}): {final.error}")
         if stage.startswith("destroy:"):
             _manage(final.target, False)
 

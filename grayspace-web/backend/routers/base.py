@@ -14,7 +14,7 @@ from models.base import (
     Inventory,
     Preflight,
 )
-from models.instances import JobAccepted, JobRecord
+from models.instances import JobAccepted, JobRecord, job_words
 from services import base_jobs, base_preflight, base_versions, inventory
 from services.auth import require_token
 from services.base_service import get_deployed_base
@@ -95,7 +95,7 @@ async def get_base_version(name: str):
 def _no_active_base_job():
     active = base_jobs.active_base_job()
     if active:
-        raise HTTPException(status_code=409, detail=f"Core job {active.id} ({active.kind}) is {active.state}; wait for it or cancel it")
+        raise HTTPException(status_code=409, detail=f"The {job_words(active)} is {active.state}; wait for it or cancel it")
 
 
 def _gateway(value: Optional[str]) -> Optional[str]:

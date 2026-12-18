@@ -83,7 +83,7 @@ export const EnclavesStep: React.FC<{ b: Builder; readOnly: boolean }> = ({ b, r
               {b.readOnly(spec.slug) ? 'Viewing' : 'Editing'} <span className="gs-mono">{spec.slug}</span>
               {b.library.find((s) => s.slug === spec.slug)?.owner === 'ghosts' && <span className="gs-muted" style={{ fontWeight: 400 }}>GHOSTS owns it: change it in GHOSTS</span>}
             </h3>
-            <EnclaveEditor key={spec.slug} spec={spec} caps={b.capabilities} readOnly={b.readOnly(spec.slug)} onChange={b.updateSpec} />
+            <EnclaveEditor key={spec.slug} spec={spec} caps={b.capabilities} readOnly={b.readOnly(spec.slug)} player={b.playerEnabled} onChange={b.updateSpec} />
             <div style={{ marginTop: 8 }}><Findings validation={b.validations[spec.slug]} /></div>
           </>
         ) : <div className="gs-empty">Choose an enclave to see its spec, or start a new one.</div>}

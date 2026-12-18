@@ -42,7 +42,16 @@ const Segments: React.FC<{ segments: Segment[]; disabled: boolean; onChange: (s:
   );
 };
 
-const Form: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: boolean; onChange: (s: EnclaveSpec) => void }> = ({ spec, caps, readOnly, onChange }) => {
+interface EditorProps {
+  spec: EnclaveSpec;
+  caps: Capabilities | null;
+  readOnly: boolean;
+  /** The deployment has a Player view: only then do hosts have its checkbox. A spec's crucible: true is kept either way */
+  player?: boolean;
+  onChange: (s: EnclaveSpec) => void;
+}
+
+const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange }) => {
   const sites = spec.sites || [];
   const hosts = spec.hosts || [];
   const segments = sites.flatMap((s) => s.segments.map((g) => g.name));
@@ -104,7 +113,7 @@ const Form: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: b
       )}
       <div className="gs-muted" style={{ margin: '12px 0 4px' }}>Hosts</div>
       <table className="gs-table gs-form-table">
-        <thead><tr><th>Host</th><th>Count</th><th>Segment</th><th>Image</th><th>Roles</th><th>Crucible <Tip text="Shown in the Player view by default" /></th><th /></tr></thead>
+        <thead><tr><th>Host</th><th>Count</th><th>Segment</th><th>Image</th><th>Roles</th>{player && <th>Player view <Tip text="In the deployment's Player view by default; its teams are chosen in the Player view step" /></th>}<th /></tr></thead>
         <tbody>
           {hosts.map((host, i) => (
             <tr key={i}>
@@ -128,7 +137,7 @@ const Form: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: b
               <td><RolePicker value={host.roles || []} roles={caps?.roles || []} disabled={disabled}
                 imageType={images.find((im) => im.name === host.image)?.type}
                 onChange={(roles) => setHost(i, { ...host, roles })} /></td>
-              <td><input type="checkbox" aria-label="Crucible" disabled={disabled} checked={Boolean(host.crucible)} onChange={(e) => setHost(i, { ...host, crucible: e.target.checked || undefined })} /></td>
+              {player && <td><input type="checkbox" aria-label="Player view" disabled={disabled} checked={Boolean(host.crucible)} onChange={(e) => setHost(i, { ...host, crucible: e.target.checked || undefined })} /></td>}
               <td>{!disabled && <button className="gs-x" title="Remove the host" onClick={() => onChange({ ...spec, hosts: hosts.filter((_, j) => j !== i) })}>×</button>}</td>
             </tr>
           ))}
@@ -182,7 +191,7 @@ const Yaml: React.FC<{ spec: EnclaveSpec; readOnly: boolean; onChange: (s: Encla
   );
 };
 
-export const EnclaveEditor: React.FC<{ spec: EnclaveSpec; caps: Capabilities | null; readOnly: boolean; onChange: (s: EnclaveSpec) => void }> = (props) => {
+export const EnclaveEditor: React.FC<EditorProps> = (props) => {
   const [tab, setTab] = useState<'form' | 'yaml'>('form');
   return (
     <div>

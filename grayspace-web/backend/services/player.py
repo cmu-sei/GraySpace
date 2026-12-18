@@ -1,4 +1,4 @@
-"""The deployment's Crucible Player view: the draft's player section (models/rollout.py DraftPlayer)
+"""The deployment's Player view: the draft's player section (models/rollout.py DraftPlayer)
 applied in terraform/player/, its own workspace (docs/deployments.md, The Player view).
 
 The view's teams see the VMs the draft assigns them: base guests by hostname, enclave hosts and

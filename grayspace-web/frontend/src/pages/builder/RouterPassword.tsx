@@ -66,7 +66,7 @@ export const RouterPassword: React.FC<{ deployment: Deployment; readOnly: boolea
           </div>
           {problem && <div className="gs-muted" style={{ fontSize: 11 }}>{problem}</div>}
           {deployed && <div className="gs-muted" style={{ fontSize: 11 }}>{isUnreachable(deployment)
-            ? "The deployment's backend isn't answering, so whether its core is deployed can't be told."
+            ? "Can't reach the deployment's backend, so the password can't be changed until it responds."
             : 'The core is deployed: destroy it to change the password.'}</div>}
           {!isSet && !deployed && <div className="gs-muted" style={{ fontSize: 11 }}>Without one, the server's default (TF_VAR_router_password) applies, if it has one.</div>}
         </>

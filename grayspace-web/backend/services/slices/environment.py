@@ -125,7 +125,7 @@ def parallelism(kind: str) -> int:
 
 
 def crucible_team_id() -> Optional[str]:
-    """The base module's Crucible Player view team (modules/crucible, from before terraform/player/),
+    """The base module's Player view team (modules/crucible, from before terraform/player/),
     from the base state's "crucible" output; None when that module is off (every managed deployment:
     their view is services/player.py's) or nothing is deployed. Read from the state file: no Terraform
     run, no Crucible call."""

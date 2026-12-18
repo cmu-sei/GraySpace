@@ -12,6 +12,7 @@ import { isLive, isUnreachable } from './deployments';
 import { useDeployments } from './DeploymentsProvider';
 import { isOperateSection, landing, Section, SECTIONS } from './sections';
 import { lazyNamed } from '../utils/lazy';
+import { deploymentName, Unreachable } from './Unreachable';
 
 // A chunk of its own, so the home page doesn't load the deployment views
 const Workspace = lazyNamed(() => import('../pages/workspace/Workspace'), 'Workspace');
@@ -43,18 +44,14 @@ export const DeploymentShell: React.FC = () => {
   const live = isLive(deployment);
   if (!section || !SECTIONS.includes(section as Section)) return <Navigate to={`/d/${deployment.id}/${landing(live)}`} replace />;
   if (isOperateSection(section) && isUnreachable(deployment)) {
-    return (
-      <div className="gs-page"><div className="gs-banner warn">
-        {deployment.id}'s backend isn't answering, so whether its core is deployed can't be told. This page follows when it answers.
-      </div></div>
-    );
+    return <div className="gs-page"><Unreachable deployment={deployment} /></div>;
   }
   if (isOperateSection(section) && !live) return <Navigate to={`/d/${deployment.id}/build`} replace />;
   if (section === 'settings' && !deployment.my_access.includes('members:manage')) return <Navigate to={`/d/${deployment.id}/${landing(live)}`} replace />;
   if (deployment.worker.state !== 'running') {
     return (
       <div className="gs-page"><div className="gs-banner warn">
-        {deployment.id}'s backend is {deployment.worker.state}{deployment.worker.error ? `: ${deployment.worker.error}` : ''}. It restarts on its own; this page follows.
+        {deploymentName(deployment)}'s backend is {deployment.worker.state}{deployment.worker.error ? `: ${deployment.worker.error}` : ''}. The server restarts it; this page updates when it is back.
       </div></div>
     );
   }

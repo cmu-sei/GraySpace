@@ -1,5 +1,5 @@
 /**
- * Step: the deployment's Crucible Player view (the draft's player section; only with the
+ * Step: the deployment's Player view (the draft's player section; only with the
  * deployment's Player option). The view and its applications, the teams with the applications
  * each gets, and which resources each team sees: the base's, grouped, and the chosen enclaves'
  * sites and hosts. The Base row and each enclave's row are rules (the draft's assign): every
@@ -256,7 +256,7 @@ export const PlayerStep: React.FC<{ b: Builder; readOnly: boolean }> = ({ b, rea
                   <option value="">Player's default</option>
                   {Array.from(new Set([...roles.map((r) => r.name), ...(t.role ? [t.role] : [])])).map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
-                <label className="gs-row" title="Gets the hosts and sites an enclave marks for Crucible"><input type="radio" name="default-team" disabled={readOnly}
+                <label className="gs-row" title="Gets the hosts and sites an enclave marks for the Player view"><input type="radio" name="default-team" disabled={readOnly}
                   checked={defaultTeam === t.name} onChange={() => set({ default_team: t.name })} />default</label>
                 <span className="gs-spacer" />
                 <button className="gs-btn ghost sm" disabled={readOnly || p.teams.length === 1} aria-label={`Remove ${t.name}`} onClick={() => removeTeam(i)}>✕</button>
@@ -327,7 +327,7 @@ export const PlayerStep: React.FC<{ b: Builder; readOnly: boolean }> = ({ b, rea
                                 <td style={{ paddingLeft: 58 }}>
                                   <span className="gs-mono">{r.label}</span>
                                   {r.detail && <span className="gs-muted" style={{ marginLeft: 6, fontSize: 11 }}>{r.detail}</span>}
-                                  {r.hint && <span className="gs-pill info" style={{ marginLeft: 6 }} title="The enclave spec marks it for Crucible">{own ? 'spec hint' : 'from the spec'}</span>}
+                                  {r.hint && <span className="gs-pill info" style={{ marginLeft: 6 }} title="The enclave spec marks it for the Player view">{own ? 'spec hint' : 'from the spec'}</span>}
                                   {own && <span className="gs-pill" style={{ marginLeft: 6 }} title="Its teams differ from the row above">own teams</span>}
                                 </td>
                                 {teamNames.map((t) => (

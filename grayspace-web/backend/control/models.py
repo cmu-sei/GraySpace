@@ -249,7 +249,7 @@ class DeploymentOptions(BaseModel):
     use_custom_image: Optional[bool] = Field(
         None, deprecated=True,
         description="Deprecated (contract 1.12), ignored: every deployment's Alpine guests use the GraySpace image")
-    player: Optional[bool] = Field(None, description="Give the deployment a Crucible Player view")
+    player: Optional[bool] = Field(None, description="Give the deployment a Player view")
     player_connection: Optional[str] = Field(None, description="The Crucible connection; the only one when unset")
 
 
