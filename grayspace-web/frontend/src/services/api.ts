@@ -446,13 +446,15 @@ class APIService {
 
   /** Findings against the deployed base; with base, against that shipped version (a deployment being built). */
   /** instance: check it as the draft's instance with this prefix (the one built from it is its own, not a conflict) */
-  async validateSlice(spec: SliceSpec | EnclaveSpec, base?: { version: string; scope: string } | null, instance?: string): Promise<ValidateResult> {
+  /** coreOnly: against the core alone, whatever the deployment's instances hold (a published enclave, before it is added) */
+  async validateSlice(spec: SliceSpec | EnclaveSpec, base?: { version: string; scope: string } | null, instance?: string, coreOnly = false): Promise<ValidateResult> {
     const params = new URLSearchParams();
     if (base) {
       params.set('core', base.version);
       params.set('scope', base.scope);
     }
     if (instance) params.set('instance', instance);
+    if (coreOnly) params.set('core_only', 'true');
     const query = params.toString() ? `?${params}` : '';
     return this.fetchJSON<ValidateResult>(`/api/v1/enclaves/${spec.slug}/validate${query}`, { method: 'POST', body: JSON.stringify(spec) });
   }

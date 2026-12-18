@@ -3,10 +3,14 @@
  * enclave's latest spec, what the deployment's base can offer (capabilities), and each selected
  * enclave's findings against the draft's base with the preview of what its instance would get,
  * and the Player view (with the deployment's Player option). Nothing is stored until save(): edited
- * specs (each a new version, which the draft then pins) and then the draft.
+ * specs (each a new version, which the draft then pins) and then the draft. One exception: adding a
+ * published enclave copies it into the deployment's store at once (the server does), and the draft
+ * here pins the copy.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { control } from '../../api/control';
 import { apiService } from '../../services/api';
+import { PublishedEnclave } from '../../types/control';
 import { BaseVersion, Capabilities, DraftBase, DraftEnclave, DraftPlayer, EnclaveSpec, Validation } from '../../types/build';
 import { SliceSummary } from '../../types/slices';
 
@@ -37,9 +41,23 @@ export interface Builder {
   remove: (slug: string) => Promise<boolean>;
   save: () => Promise<boolean>;
   readOnly: (slug: string) => boolean;
+  /** The server's library: the enclaves published for every deployment, each version newest first */
+  published: PublishedEnclave[];
+  /** Reads the server's library again (after publishing or unpublishing) */
+  refreshPublished: () => Promise<void>;
+  /**
+   * Copies a published version into this deployment's store (under storeAs when the slug is taken) and
+   * puts it in the draft, pinned; on top of an earlier copy, the draft's entry moves to it. The slug it
+   * is stored under, or null when the server refused (error says why).
+   */
+  addPublished: (slug: string, number: number, storeAs?: string) => Promise<string | null>;
+  /** An editable copy of an enclave under a new slug, in the draft in its place when it was chosen */
+  customize: (slug: string, newSlug: string) => void;
 }
 
 const owned = (s: SliceSummary | undefined) => s?.owner === 'ghosts';
+/** A copy of a published enclave: changed by taking another published version, or by customizing it */
+const copied = (s: SliceSummary | undefined) => Boolean(s?.library);
 
 /** A new view: one team, no applications yet, no VMs but the ones enclave specs mark crucible: true. */
 export const newPlayer = (): DraftPlayer => ({ applications: [], teams: [{ name: 'Blue', role: 'View Member', applications: [] }], guests: [] });
@@ -60,6 +78,13 @@ export const useBuilder = (canBuild: boolean, playerEnabled = false): Builder =>
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [adopted, setAdopted] = useState(false);
   const [player, setPlayerState] = useState<DraftPlayer | null>(null);
+  const [published, setPublished] = useState<PublishedEnclave[]>([]);
+
+  // The library is the server's, not the deployment's: the builder works without it
+  const refreshPublished = useCallback(() => control.library().then(setPublished).catch(() => undefined), []);
+  useEffect(() => {
+    refreshPublished();
+  }, [refreshPublished]);
 
   useEffect(() => {
     let stopped = false;
@@ -185,6 +210,43 @@ export const useBuilder = (canBuild: boolean, playerEnabled = false): Builder =>
     return true;
   };
 
+  const addPublished = async (slug: string, number: number, storeAs?: string): Promise<string | null> => {
+    setError(null);
+    try {
+      const stored = await control.copyPublished(slug, number, apiService.deployment || '', storeAs);
+      const detail = await apiService.getSlice(stored.slug);
+      const spec = detail.spec as unknown as EnclaveSpec;
+      const { spec: _spec, version: _version, base: _base, ...summary } = detail;
+      setLibrary((l) => (l.some((s) => s.slug === stored.slug) ? l.map((s) => (s.slug === stored.slug ? summary : s)) : [...l, summary]));
+      setSpecs((all) => ({ ...all, [stored.slug]: spec }));
+      setDirtySpecs((d) => new Set(Array.from(d).filter((s) => s !== stored.slug)));
+      setDraftDirty(true);
+      setEnclaves((list) => {
+        if (list.some((e) => e.slug === stored.slug)) return list.map((e) => (e.slug === stored.slug ? { ...e, version: stored.version } : e));
+        const used = new Set(list.map((e) => e.prefix));
+        let prefix = spec.prefix;
+        for (let i = 2; used.has(prefix); i++) prefix = `${spec.prefix.slice(0, 6)}${i}`;
+        return [...list, { slug: stored.slug, prefix, version: stored.version }];
+      });
+      validate(spec);
+      return stored.slug;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  };
+
+  const customize = (slug: string, newSlug: string) => {
+    const source = specs[slug];
+    if (!source || specs[newSlug]) return;
+    const entry = enclaves.find((e) => e.slug === slug);
+    updateSpec({ ...source, slug: newSlug });
+    setDraftDirty(true);
+    // In the draft it takes the copy's place, with its prefix: the instance is then built from it
+    if (entry) setEnclaves((list) => list.map((e) => (e.slug === slug ? { slug: newSlug, prefix: e.prefix, version: null } : e)));
+    else select(newSlug, true, source.prefix);
+  };
+
   const save = async (): Promise<boolean> => {
     if (!canBuild) return true;
     setSaving(true);
@@ -213,10 +275,14 @@ export const useBuilder = (canBuild: boolean, playerEnabled = false): Builder =>
     }
   };
 
-  const readOnly = useCallback((slug: string) => !canBuild || owned(library.find((s) => s.slug === slug)), [canBuild, library]);
+  const readOnly = useCallback((slug: string) => {
+    const summary = library.find((s) => s.slug === slug);
+    return !canBuild || owned(summary) || copied(summary);
+  }, [canBuild, library]);
 
   return useMemo(() => ({
     loading, error, versions, base, enclaves, library, specs, validations, capabilities, dirty: draftDirty || dirtySpecs.size > 0, saving,
     savedAt, adopted, setBase, select, setPrefix, playerEnabled, player, setPlayer, updateSpec, remove, save, readOnly,
-  }), [loading, error, versions, base, enclaves, library, specs, validations, capabilities, draftDirty, dirtySpecs, saving, savedAt, adopted, playerEnabled, player, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+    published, refreshPublished, addPublished, customize,
+  }), [loading, error, versions, base, enclaves, library, specs, validations, capabilities, draftDirty, dirtySpecs, saving, savedAt, adopted, playerEnabled, player, readOnly, published, refreshPublished]); // eslint-disable-line react-hooks/exhaustive-deps
 };

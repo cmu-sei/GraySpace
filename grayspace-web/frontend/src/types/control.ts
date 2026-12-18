@@ -2,6 +2,9 @@
  * The control plane's resources: sign-in, users, deployments, the audit log and nodes
  * (openapi/grayspace-v1.json, docs/deployments.md).
  */
+import { EnclaveSpec } from './build';
+import { Finding, LibraryRef } from './slices';
+
 export type Role = 'admin' | 'builder' | 'user';
 
 export interface User {
@@ -286,6 +289,76 @@ export interface AuditEntry {
   status: number;
   detail?: string;
   ip?: string;
+}
+
+/** The enclave library (GET /api/v1/library/enclaves, contract 1.47): enclaves published for every deployment. */
+export interface PublishedVersion {
+  number: number;
+  /** sha256:<hex> of the spec */
+  version: string;
+  published_by: string;
+  published: string;
+  note: string;
+  /** The core version it was valid on when published, and its scope */
+  core: string;
+  scope: string;
+  deployment: string;
+  description: string;
+  sites: number;
+  hosts: number;
+}
+
+export interface PublishedEnclave {
+  slug: string;
+  publisher: string;
+  /** You may publish new versions of it and unpublish it: its publisher, or an admin */
+  mine: boolean;
+  latest: number;
+  /** Newest first */
+  versions: PublishedVersion[];
+}
+
+export interface PublishedSpec extends PublishedVersion {
+  slug: string;
+  spec: EnclaveSpec;
+}
+
+export interface SensitiveValue {
+  path: string;
+  kind: 'secret' | 'address';
+  /** The first address found; never a secret's value */
+  value?: string | null;
+  count: number;
+}
+
+export interface PublishRequest {
+  deployment: string;
+  slug: string;
+  version?: string | null;
+  publish_as?: string | null;
+  note?: string;
+}
+
+export interface PublishResult {
+  slug: string;
+  number: number;
+  version: string;
+  core: string;
+  scope: string;
+  valid: boolean;
+  findings: Finding[];
+  sensitive: SensitiveValue[];
+  /** Null for a dry run */
+  published?: PublishedVersion | null;
+}
+
+export interface UseResult {
+  deployment: string;
+  slug: string;
+  version: string;
+  created: boolean;
+  library: LibraryRef;
+  findings: Finding[];
 }
 
 export interface NodeInfo {

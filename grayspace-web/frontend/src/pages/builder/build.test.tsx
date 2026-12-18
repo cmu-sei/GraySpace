@@ -1,10 +1,12 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../../auth/AuthProvider';
 import { apiService } from '../../services/api';
+import { clearToken, setToken } from '../../services/auth';
 import { ROUTER_FUTURE } from '../../shell/router';
 import { DeploymentsProvider } from '../../shell/DeploymentsProvider';
-import { deployment, fakeServer, SilentWebSocket } from '../../testing';
+import { deployment, fakeServer, me, SilentWebSocket } from '../../testing';
 import { EnclaveSpec } from '../../types/build';
 import { BuildWizard } from './BuildWizard';
 import { newNames } from './CertificatesStep';
@@ -716,5 +718,173 @@ describe('the builder', () => {
     expect(await screen.findByLabelText('Build meridian-bank')).toBeDisabled();
     expect(screen.getByText(/building needs build access/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '＋ New enclave' })).not.toBeInTheDocument();
+  });
+});
+
+describe('published enclaves', () => {
+  const HOSPITAL: EnclaveSpec = { ...BANK, slug: 'city-hospital', prefix: 'ch', description: 'A hospital' };
+  const version = (number: number, extra = {}) => ({ number, version: `sha256:h${number}`, published_by: 'blake', published: '2026-12-01T10:00:00+00:00',
+    note: number === 2 ? 'With the lab network' : '', core: 'grayspace/2026.11', scope: 'full', deployment: 'ex2', description: 'A hospital', sites: 1, hosts: 1, ...extra });
+  const published = (slug = 'city-hospital', versions = [version(2), version(1)]) => ({ slug, publisher: 'blake', mine: false, latest: versions[0].number, versions });
+  const summary = (slug: string, from: string, number: number) => ({ slug, kind: 'slice', description: 'A hospital', latest: `sha256:h${number}`,
+    library: { slug: from, number }, versions: [{ version: `sha256:h${number}`, created: '', library: { slug: from, number } }], instances: [] });
+  const body = (c: { init?: RequestInit }) => JSON.parse(String(c.init!.body));
+
+  /** The server's library, and a deployment that stores what it is given: copied[slug] is the published enclave and version it has. */
+  const library = (list: unknown[], copied: Record<string, [string, number]> = {}, extra: Parameters<typeof serve>[0] = () => undefined) => serve((url, init) => {
+    const answer = extra(url, init);
+    if (answer) return answer;
+    if (url.endsWith('/api/v1/library/enclaves')) return { body: list };
+    const found = url.match(/\/api\/v1\/library\/enclaves\/([a-z-]+)\/versions\/(\d+)(\/use)?$/);
+    if (found && found[3]) {
+      const slug = body({ init }).store_as || found[1];
+      copied[slug] = [found[1], Number(found[2])];
+      return { body: { deployment: 'ex1', slug, version: `sha256:h${found[2]}`, created: true, library: { slug: found[1], number: Number(found[2]) }, findings: [] } };
+    }
+    if (found) return { body: { ...version(Number(found[2])), slug: found[1], spec: { ...HOSPITAL, slug: found[1] } } };
+    const own = [{ slug: 'meridian-bank', kind: 'slice', description: 'A bank', versions: [{ version: 'sha256:1', created: '' }], instances: [] }];
+    if (url.endsWith('/api/v1/enclaves')) return { body: [...own, ...Object.entries(copied).map(([slug, [from, n]]) => summary(slug, from, n))] };
+    const stored = Object.keys(copied).find((slug) => url.endsWith(`/api/v1/enclaves/${slug}`));
+    if (stored) return { body: { ...summary(stored, ...copied[stored]), version: `sha256:h${copied[stored][1]}`, spec: { ...HOSPITAL, slug: stored } } };
+    if (init?.method === 'PUT' && url.includes('/api/v1/enclaves/')) return { body: { slug: body({ init }).slug, version: 'sha256:1', created: true, findings: [] } };
+    return undefined;
+  });
+
+  it('are listed with their versions, checked against this core, and added as a copy the draft pins', async () => {
+    const calls = library([published()]);
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published city-hospital' }));
+    expect(screen.getByText('With the lab network').parentElement)
+      .toHaveTextContent(/Published by blake on .* from ex2 · 1 sites · 1 hosts · valid on grayspace\/2026.11 when published/);
+    expect(await screen.findByText('Valid')).toBeInTheDocument();
+    const checked = calls.find((c) => c.url.includes('/api/v1/enclaves/city-hospital/validate'))!;
+    expect(checked.url).toContain('core=grayspace%2F2026.11');
+    expect(checked.url).toContain('core_only=true');
+    // An older version is one choice away
+    fireEvent.change(screen.getByLabelText('city-hospital version'), { target: { value: '1' } });
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/1'))).toBe(true));
+    fireEvent.change(screen.getByLabelText('city-hospital version'), { target: { value: '2' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    const use = calls.find((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/2/use'))!;
+    expect(body(use)).toEqual({ deployment: 'ex1' });
+    // It is the deployment's now: chosen, read-only, and said to be a copy
+    expect(await screen.findByLabelText('Build city-hospital')).toBeChecked();
+    expect(screen.getByText('Published v2')).toBeInTheDocument();
+    expect(screen.getByText('A copy of the published city-hospital, version 2')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeDisabled();
+    expect(screen.getByText('In this deployment')).toBeInTheDocument();
+    // Without publishing rights (no builder signed in here), nothing is offered to publish
+    expect(screen.queryByRole('button', { name: 'Publish meridian-bank' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next: DNS' }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true));
+    expect(body(calls.find((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')!).enclaves)
+      .toEqual([{ slug: 'city-hospital', prefix: 'ch', version: 'sha256:h2' }]);
+    // The copy was stored by the server: the builder saved no spec
+    expect(calls.some((c) => c.init?.method === 'PUT' && c.url.includes('/api/v1/enclaves/'))).toBe(false);
+  });
+
+  it('asks for another name when the deployment has the slug for something else', async () => {
+    const calls = library([published('meridian-bank')]);
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published meridian-bank' }));
+    const name = screen.getByLabelText('This deployment has an enclave named meridian-bank already. Name the copy:');
+    expect(name).toHaveValue('meridian-bank-2');
+    fireEvent.change(name, { target: { value: 'meridian-bank' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'their-bank' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    expect(body(calls.find((c) => c.url.endsWith('/versions/2/use'))!)).toEqual({ deployment: 'ex1', store_as: 'their-bank' });
+    expect(await screen.findByLabelText('Build their-bank')).toBeChecked();
+    expect(screen.getByText('In this deployment as their-bank')).toBeInTheDocument();
+  });
+
+  it('says why the server refused a copy', async () => {
+    library([published()], {}, (url) => (url.endsWith('/use') ? { status: 409, body: { detail: "An enclave 'city-hospital' is here already" } } : undefined));
+    wizard('enclaves');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open published city-hospital' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); });
+    expect(await screen.findByText("An enclave 'city-hospital' is here already")).toBeInTheDocument();
+    expect(screen.queryByLabelText('Build city-hospital')).not.toBeInTheDocument();
+  });
+
+  it('offers a newer version to a copy, and Customize makes an enclave of your own from it', async () => {
+    const calls = library([published()], { 'city-hospital': ['city-hospital', 1] }, (url) => (url.endsWith('/api/v1/draft')
+      ? { body: { core: { version: 'grayspace/2026.11', scope: 'full', configure: true }, enclaves: [{ slug: 'city-hospital', prefix: 'hosp', version: 'sha256:h1' }] } } : undefined));
+    wizard('enclaves');
+    expect(await screen.findByText('Published v1')).toBeInTheDocument();
+    expect(screen.getByText('v1 here')).toBeInTheDocument();
+    // A copy can be removed from the deployment, though not edited
+    expect(screen.getByRole('button', { name: 'Delete city-hospital' })).toBeEnabled();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeDisabled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use v2' })); });
+    expect(calls.some((c) => c.url.endsWith('/library/enclaves/city-hospital/versions/2/use'))).toBe(true);
+    expect(await screen.findByText('Published v2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use v2' })).not.toBeInTheDocument();
+    // Customize: an editable enclave under a new slug, in the draft in the copy's place
+    fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    expect(screen.getByLabelText('Slug of your copy')).toHaveValue('city-hospital-custom');
+    fireEvent.change(screen.getByLabelText('Slug of your copy'), { target: { value: 'my-hospital' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make my copy' }));
+    expect(screen.getByLabelText('Build my-hospital')).toBeChecked();
+    expect(screen.getByLabelText('Build city-hospital')).not.toBeChecked();
+    expect(screen.getAllByLabelText('Host name')[0]).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Next: DNS' }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true));
+    const stored = calls.find((c) => c.init?.method === 'PUT' && c.url.endsWith('/api/v1/enclaves/my-hospital'))!;
+    expect(body(stored)).toMatchObject({ slug: 'my-hospital', prefix: 'ch' });
+    expect(body(calls.find((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')!).enclaves).toEqual([{ slug: 'my-hospital', prefix: 'hosp', version: 'sha256:1' }]);
+  });
+
+  describe('publishing', () => {
+    const DRY = { slug: 'meridian-bank', number: 1, version: 'sha256:1', core: 'grayspace/2026.11', scope: 'full', valid: true, findings: [], published: null,
+      sensitive: [{ path: 'role_vars.ad-dc.admin_password', kind: 'secret', value: null, count: 1 },
+        { path: 'role_vars.ghosts-client.timeline', kind: 'address', value: 'http://10.4.0.20:5000/api', count: 3 }] };
+    const signedIn = (role: 'builder' | 'user', extra: Parameters<typeof serve>[0] = () => undefined) => {
+      setToken('gss_t');
+      const calls = library([], {}, (url, init) => extra(url, init) || (url.endsWith('/api/v1/me') ? { body: me(role, 'blake') }
+        : url.includes('/api/v1/library/enclaves?dry_run=true') ? { body: DRY }
+          : url.endsWith('/api/v1/library/enclaves') && init?.method === 'POST' ? { status: 201, body: { ...DRY, published: version(1) } } : undefined));
+      render(<MemoryRouter future={ROUTER_FUTURE}><AuthProvider><DeploymentsProvider><BuildWizard deployment={deployment('ex1')} step="enclaves" /></DeploymentsProvider></AuthProvider></MemoryRouter>);
+      return calls;
+    };
+    afterEach(() => clearToken());
+
+    it('shows what looks like a secret or a site address first, then publishes with the note', async () => {
+      const calls = signedIn('builder');
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish meridian-bank' }));
+      expect(await screen.findByText(/Everyone who signs in to this GraySpace can read a published enclave/)).toBeInTheDocument();
+      expect(await screen.findByText('Version 1 of meridian-bank, not published before.')).toBeInTheDocument();
+      expect(screen.getByText('role_vars.ad-dc.admin_password').closest('div')).toHaveTextContent('looks like a secret');
+      expect(screen.getByText('role_vars.ghosts-client.timeline').closest('div')).toHaveTextContent('an address http://10.4.0.20:5000/api (3 values)');
+      const dry = calls.find((c) => c.url.includes('dry_run=true'))!;
+      expect(body(dry)).toEqual({ deployment: 'ex1', slug: 'meridian-bank' });
+      fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'As built for the spring exercise' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Publish' })); });
+      const post = calls.find((c) => c.url.endsWith('/api/v1/library/enclaves') && c.init?.method === 'POST')!;
+      expect(body(post)).toEqual({ deployment: 'ex1', slug: 'meridian-bank', note: 'As built for the spring exercise' });
+      await waitFor(() => expect(screen.queryByLabelText('Publish as')).not.toBeInTheDocument());
+    });
+
+    it("can't publish a spec with errors, or under a slug that is someone else's", async () => {
+      const calls = signedIn('builder', (url, init) => (!url.includes('dry_run=true') ? undefined
+        : body({ init }).publish_as === 'city-hospital' ? { status: 403, body: { detail: "'city-hospital' was published by cara: only they and admins publish new versions of it" } }
+          : { body: { ...DRY, valid: false, sensitive: [], findings: [{ code: 'UNKNOWN_IMAGE', severity: 'error', path: 'hosts[0].image', message: "No image 'nope'" }] } }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Publish meridian-bank' }));
+      expect(await screen.findByText("No image 'nope'")).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+      // What is published is what is stored: the unsaved draft was saved first
+      expect(calls.some((c) => c.url.endsWith('/api/v1/draft') && c.init?.method === 'PUT')).toBe(true);
+      fireEvent.change(screen.getByLabelText('Publish as'), { target: { value: 'city-hospital' } });
+      expect(await screen.findByText(/was published by cara/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+      expect(calls.some((c) => c.url.endsWith('/api/v1/library/enclaves') && c.init?.method === 'POST')).toBe(false);
+    });
+
+    it('is for builders and admins', async () => {
+      signedIn('user');
+      expect(await screen.findByLabelText('Build meridian-bank')).toBeInTheDocument();
+      await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).endsWith('/api/v1/me'))).toBe(true));
+      expect(screen.queryByRole('button', { name: 'Publish meridian-bank' })).not.toBeInTheDocument();
+    });
   });
 });
