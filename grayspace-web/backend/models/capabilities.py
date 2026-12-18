@@ -73,7 +73,7 @@ class CertificateAuthority(BaseModel):
 class IspCapability(BaseModel):
     name: str
     asn: Optional[int]
-    locations: List[str] = Field(..., description="Locations where the ISP has routers")
+    locations: List[str] = Field(..., description="Locations where the ISP has a router with a customer network, which is where an enclave can attach (1.39; before, every location of its routers)")
 
 
 class Capacity(BaseModel):
