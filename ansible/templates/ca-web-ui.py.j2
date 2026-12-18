@@ -1,41 +1,390 @@
 #!/usr/bin/env python3
 """{{ ca_name }} Certificate Authority - Web UI
 
-Simple web interface for requesting and managing SSL certificates.
-Communicates with the local step-ca instance via CLI.
+The page where users of the simulated internet ask this CA for certificates. Each of them
+registers an account here (accounts are this CA's own, not shared with the other CAs) and
+issues, sees and revokes their own certificates and nobody else's. It talks to the local step-ca
+through the step CLI, always as the `admin` provisioner, and records who owns a certificate itself.
+
+- HTTPS on port 8443 (step-ca itself has 443), with a certificate this CA issues to itself and
+  replaces before it expires. Port 80 answers with a redirect there, except to this host itself
+  (GraySpace asks over SSH, with curl) and for the root certificate, which is public.
+- GraySpace is the admin: a request with the token of ADMIN_TOKEN_FILE in ADMIN_HEADER lists
+  every certificate with its owner, issues for an owner and revokes any.
+- Revoking is step-ca's revoke. No CRL or OCSP is configured, so it stops renewal and nothing
+  else: clients accept the certificate until it expires. The page says so.
+
+Flask and the standard library only: the image has no other packages.
 """
+import contextlib
+import hashlib
+import hmac
+import html
+import ipaddress
 import json
+import logging
 import os
 import re
+import secrets
+import sqlite3
+import ssl
 import subprocess
 import tempfile
-from flask import Flask, request, jsonify, render_template_string
+import threading
+import time
+from collections import deque
+from datetime import timedelta
+
+from flask import Flask, g, jsonify, redirect, request, session
+from flask.sessions import SecureCookieSessionInterface
+from werkzeug.serving import ThreadedWSGIServer
 
 app = Flask(__name__)
+log = logging.getLogger("ca-web-ui")
 
 CA_NAME = "{{ ca_name }}"
 SERVICE_IP = "{{ service_ip }}"
+HOSTNAME = "{{ inventory_hostname }}"
 STEPPATH = "/etc/step-ca"
 CA_URL = "https://localhost"
 PASSWORD_FILE = f"{STEPPATH}/secrets/password.txt"
 ROOT_CERT = f"{STEPPATH}/certs/root_ca.crt"
-CERTS_DB = f"{STEPPATH}/issued_certs.json"
 
-HTML_TEMPLATE = """
-<!DOCTYPE html>
+# Everything the app keeps, in a directory only root reads
+WEB_DIR = f"{STEPPATH}/web-ui"
+DB_FILE = f"{WEB_DIR}/ca-web-ui.db"
+SESSION_KEY_FILE = f"{WEB_DIR}/session.key"
+ADMIN_TOKEN_FILE = f"{WEB_DIR}/admin.token"
+TLS_CERT = f"{WEB_DIR}/tls.crt"
+TLS_KEY = f"{WEB_DIR}/tls.key"
+# The list the app kept before it had accounts, and its name once moved into the database
+LEGACY_CERTS = f"{STEPPATH}/issued_certs.json"
+LEGACY_BACKUP = f"{LEGACY_CERTS}.migrated"
+
+HTTP_PORT = 80
+HTTPS_PORT = 8443
+IO_TIMEOUT = 30  # seconds a connection may take over each read or write
+TLS_VALIDITY = "720h"  # of the app's own certificate; the CA's default when it refuses this
+TLS_CHECK = 600  # seconds between looks at that certificate; replaced with a third of its life left
+TLS_RETRY = 10  # seconds between tries while step-ca isn't answering yet
+
+ADMIN_HEADER = "X-GraySpace-CA-Token"
+# What GraySpace issues belongs to this owner. Not a name an account can take
+ADMIN_OWNER = "grayspace"
+RESERVED_NAMES = {ADMIN_OWNER, "admin", "root"}
+# A request that changes something must carry this header. A page of another origin can't add
+# it: a custom header needs a CORS preflight, and nothing here answers one
+CSRF_HEADER = "X-Requested-With"
+PUBLIC_API = {"/api/root", "/api/register", "/api/login"}
+
+USERNAME = re.compile(r"[a-z][a-z0-9._-]{2,31}")
+PASSWORD_MIN, PASSWORD_MAX = 8, 256
+# A name starts with a letter, digit or underscore: one starting with "-" would reach step as a flag
+NAME_OK = re.compile(r"^(\*\.)?[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$")
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
+# Each hash takes 16 MB while it is computed: a few at a time, however many ask at once
+HASHING = threading.BoundedSemaphore(4)
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=64 * 1024,
+)
+
+
+class Sessions(SecureCookieSessionInterface):
+    """Flask's signed cookie, marked Secure whenever the request came over HTTPS (all but this
+    host's own, over plain HTTP)."""
+
+    def get_cookie_secure(self, app):
+        return request.is_secure
+
+
+app.session_interface = Sessions()
+
+
+class Throttle:
+    """At most `limit` events per client address within `window` seconds. In memory: a restart
+    forgets them."""
+
+    def __init__(self, limit, window):
+        self.limit, self.window = limit, window
+        self.events = {}
+        self.lock = threading.Lock()
+
+    def _recent(self, key, now):
+        events = self.events.get(key)
+        while events and events[0] <= now - self.window:
+            events.popleft()
+        if not events:
+            self.events.pop(key, None)
+        return events
+
+    def wait(self, key):
+        """Seconds until `key` may try again; 0 when it may now."""
+        now = time.monotonic()
+        with self.lock:
+            events = self._recent(key, now)
+            if not events or len(events) < self.limit:
+                return 0
+            return int(events[0] + self.window - now) + 1
+
+    def hit(self, key):
+        now = time.monotonic()
+        with self.lock:
+            if len(self.events) > 10000:
+                for other in list(self.events):
+                    self._recent(other, now)
+            self.events.setdefault(key, deque()).append(now)
+
+
+# Wrong passwords (sign-in, change password) and wrong admin tokens; and registrations. A site
+# behind NAT is one address, so the registration limit leaves room for a class
+FAILURES = Throttle(10, 300)
+REGISTRATIONS = Throttle(60, 3600)
+
+ADMIN_TOKEN = None
+DUMMY_HASH = None
+
+
+# --- Storage ---
+
+
+def _secret(path):
+    """A random secret in a file only root reads, made the first time."""
+    try:
+        with open(path) as f:
+            value = f.read().strip()
+        if value:
+            os.chmod(path, 0o600)
+            return value
+    except FileNotFoundError:
+        pass
+    value = secrets.token_urlsafe(32)
+    fd = os.open(f"{path}.new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(value + "\n")
+    os.replace(f"{path}.new", path)
+    return value
+
+
+@contextlib.contextmanager
+def database():
+    """A connection for one piece of work, committed at the end unless it raised."""
+    conn = sqlite3.connect(DB_FILE, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def setup():
+    """The directory, the database, the session key and the admin token; then the certificates
+    issued before the app had accounts."""
+    global ADMIN_TOKEN, DUMMY_HASH
+    os.makedirs(WEB_DIR, mode=0o700, exist_ok=True)
+    os.chmod(WEB_DIR, 0o700)
+    with database() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS users ("
+                   "name TEXT PRIMARY KEY, password TEXT NOT NULL, created TEXT NOT NULL, "
+                   "epoch INTEGER NOT NULL DEFAULT 0)")
+        db.execute("CREATE TABLE IF NOT EXISTS certificates ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, serial TEXT NOT NULL, subject TEXT NOT NULL, "
+                   "names TEXT NOT NULL DEFAULT '[]', not_before TEXT, not_after TEXT, "
+                   "owner TEXT NOT NULL, note TEXT, issued TEXT, "
+                   "status TEXT NOT NULL DEFAULT 'active', revoked_at TEXT)")
+        db.execute("CREATE INDEX IF NOT EXISTS certificates_serial ON certificates (serial)")
+        db.execute("CREATE INDEX IF NOT EXISTS certificates_owner ON certificates (owner)")
+    os.chmod(DB_FILE, 0o600)
+    app.secret_key = _secret(SESSION_KEY_FILE)
+    ADMIN_TOKEN = _secret(ADMIN_TOKEN_FILE)
+    # Checked for a name nobody has, so that answer takes as long as a wrong password's
+    DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+    migrate_legacy()
+
+
+def migrate_legacy():
+    """The certificates of issued_certs.json, the app's list before it had accounts, become
+    GraySpace's, so no account sees them. The file is kept under another name."""
+    if not os.path.exists(LEGACY_CERTS):
+        return 0
+    try:
+        with open(LEGACY_CERTS) as f:
+            certs = json.load(f)
+        if not isinstance(certs, list):
+            raise ValueError("not a list")
+    except (OSError, ValueError) as e:
+        log.warning("Can't read %s (%s): kept as %s.unreadable, nothing moved", LEGACY_CERTS, e, LEGACY_CERTS)
+        os.replace(LEGACY_CERTS, f"{LEGACY_CERTS}.unreadable")
+        return 0
+    moved = 0
+    with database() as db:
+        for cert in certs:
+            if not isinstance(cert, dict):
+                continue
+            # The old list had openssl's hexadecimal serials
+            serial = decimal_serial(cert.get("serial"), hexadecimal=True) or "unknown"
+            subject = str(cert.get("subject") or "")
+            if db.execute("SELECT 1 FROM certificates WHERE serial = ? AND subject = ?", (serial, subject)).fetchone():
+                continue
+            db.execute("INSERT INTO certificates (serial, subject, names, not_before, not_after, owner, note, status) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (serial, subject, json.dumps([subject] if subject else []), str(cert.get("not_before") or ""),
+                        str(cert.get("not_after") or ""), ADMIN_OWNER, "issued before this CA had accounts",
+                        "revoked" if cert.get("status") == "revoked" else "active"))
+            moved += 1
+    os.replace(LEGACY_CERTS, LEGACY_BACKUP)
+    log.info("Moved %s certificates from %s to the database, owned by %s", moved, LEGACY_CERTS, ADMIN_OWNER)
+    return moved
+
+
+# --- Passwords and sessions ---
+
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    with HASHING:
+        digest = hashlib.scrypt(password.encode(), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def check_password(password, stored):
+    try:
+        _, n, r, p, salt, digest = stored.split("$")
+        expected = bytes.fromhex(digest)
+        with HASHING:
+            actual = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p),
+                                    dklen=len(expected))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def username_problem(name):
+    if not USERNAME.fullmatch(name):
+        return ("A name has 3 to 32 characters: lowercase letters, digits, '.', '_' and '-', "
+                "starting with a letter")
+    if name in RESERVED_NAMES:
+        return "That name is taken"
+    return None
+
+
+def password_problem(password):
+    if not isinstance(password, str) or not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+        return f"A password has {PASSWORD_MIN} to {PASSWORD_MAX} characters"
+    return None
+
+
+def sign_in(name, epoch):
+    session.clear()
+    session.permanent = True
+    session["user"] = name
+    session["epoch"] = epoch
+
+
+def signed_in_user():
+    """The session's account. A password change raises the account's epoch, which ends the
+    sessions made before it."""
+    name = session.get("user")
+    if not isinstance(name, str):
+        return None
+    with database() as db:
+        row = db.execute("SELECT epoch FROM users WHERE name = ?", (name,)).fetchone()
+    if row is None or row["epoch"] != session.get("epoch"):
+        session.clear()
+        return None
+    return name
+
+
+def error(code, message):
+    return jsonify({"success": False, "error": message}), code
+
+
+def too_many(wait):
+    response = jsonify({"success": False, "error": f"Too many attempts. Try again in {wait} seconds"})
+    response.headers["Retry-After"] = str(wait)
+    return response, 429
+
+
+def body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def is_local(address):
+    try:
+        return ipaddress.ip_address(address or "").is_loopback
+    except ValueError:
+        return False
+
+
+@app.before_request
+def gate():
+    """HTTPS for everyone but this host; then who is asking. Every /api route but PUBLIC_API
+    needs a session or the admin token, routes added later included."""
+    g.user, g.admin = None, False
+    address = request.remote_addr
+    if not request.is_secure and not is_local(address) and request.path != "/api/root":
+        host = request.host.rsplit(":", 1)[0] if not request.host.endswith("]") else request.host
+        if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+            host = SERVICE_IP
+        return redirect(f"https://{host}:{HTTPS_PORT}{request.full_path.rstrip('?')}", code=308)
+    if not request.path.startswith("/api/"):
+        return None
+    token = request.headers.get(ADMIN_HEADER)
+    if token:
+        wait = FAILURES.wait(address)
+        if wait:
+            return too_many(wait)
+        if not hmac.compare_digest(token.encode(), ADMIN_TOKEN.encode()):
+            FAILURES.hit(address)
+            return error(401, "Wrong admin token")
+        g.admin = True
+    else:
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not request.headers.get(CSRF_HEADER):
+            return error(403, f"The {CSRF_HEADER} header is required")
+        g.user = signed_in_user()
+    if request.path not in PUBLIC_API and not (g.admin or g.user):
+        return error(401, "Sign in")
+    return None
+
+
+@app.after_request
+def response_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+# --- The page ---
+
+PAGE = r"""<!DOCTYPE html>
 <html>
 <head>
-    <title>{{ ca_name }} Certificate Authority</title>
+    <meta charset="utf-8">
+    <title>__CA_NAME__ Certificate Authority</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f7fa; color: #333; }
-        .header { background: #1a365d; color: white; padding: 1.5rem 2rem; }
+        .header { background: #1a365d; color: white; padding: 1.5rem 2rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
         .header h1 { font-size: 1.5rem; }
         .header p { opacity: 0.8; margin-top: 0.25rem; font-size: 0.9rem; }
+        .who { font-size: 0.9rem; white-space: nowrap; }
         .container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
         .card { background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1.5rem; overflow: hidden; }
         .card-header { padding: 1rem 1.5rem; border-bottom: 1px solid #e2e8f0; font-weight: 600; }
         .card-body { padding: 1.5rem; }
+        .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
         .form-group { margin-bottom: 1rem; }
         .form-group label { display: block; margin-bottom: 0.5rem; font-weight: 500; font-size: 0.9rem; }
         .form-group input { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 4px; font-size: 0.9rem; }
@@ -44,6 +393,7 @@ HTML_TEMPLATE = """
         .btn-primary:hover { background: #1d4ed8; }
         .btn-danger { background: #dc2626; color: white; }
         .btn-danger:hover { background: #b91c1c; }
+        .btn-plain { background: rgba(255,255,255,0.15); color: white; margin-left: 0.75rem; }
         .btn-sm { padding: 0.25rem 0.75rem; font-size: 0.8rem; }
         table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
         th, td { padding: 0.75rem; text-align: left; border-bottom: 1px solid #e2e8f0; }
@@ -53,149 +403,371 @@ HTML_TEMPLATE = """
         .alert { padding: 0.75rem 1rem; border-radius: 4px; margin-bottom: 1rem; font-size: 0.9rem; }
         .alert-success { background: #dcfce7; color: #166534; }
         .alert-error { background: #fef2f2; color: #991b1b; }
+        .hint { color: #64748b; font-size: 0.85rem; margin-bottom: 1rem; line-height: 1.4; }
         .cert-download { background: #f8fafc; padding: 1rem; border-radius: 4px; margin-top: 1rem; }
         .cert-download pre { white-space: pre-wrap; word-break: break-all; font-size: 0.75rem; }
         .info-row { display: flex; gap: 2rem; margin-bottom: 0.5rem; font-size: 0.85rem; }
         .info-row strong { min-width: 80px; }
+        [hidden] { display: none !important; }
     </style>
 </head>
 <body>
     <div class="header">
-        <h1>""" + CA_NAME + """ Certificate Authority</h1>
-        <p>IP: """ + SERVICE_IP + """ | Issue and manage SSL/TLS certificates</p>
+        <div>
+            <h1>__CA_NAME__ Certificate Authority</h1>
+            <p>IP: __SERVICE_IP__ | Issue and manage SSL/TLS certificates</p>
+        </div>
+        <div class="who" id="who" hidden>
+            Signed in as <strong id="who-name"></strong>
+            <button type="button" class="btn btn-sm btn-plain" id="sign-out">Sign out</button>
+        </div>
     </div>
     <div class="container">
-        <div class="card">
-            <div class="card-header">Request Certificate</div>
-            <div class="card-body">
-                <div id="request-result"></div>
-                <form id="request-form">
-                    <div class="form-group">
-                        <label for="domain">Domain Name</label>
-                        <input type="text" id="domain" name="domain" placeholder="example.com" required>
+        <div id="signed-out" hidden>
+            <div class="columns">
+                <div class="card">
+                    <div class="card-header">Sign in</div>
+                    <div class="card-body">
+                        <div id="login-result"></div>
+                        <form id="login-form">
+                            <div class="form-group">
+                                <label for="login-name">Name</label>
+                                <input type="text" id="login-name" autocomplete="username" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="login-password">Password</label>
+                                <input type="password" id="login-password" autocomplete="current-password" required>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Sign in</button>
+                        </form>
                     </div>
-                    <button type="submit" class="btn btn-primary">Issue Certificate</button>
-                </form>
-                <div id="cert-output" style="display:none" class="cert-download">
-                    <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">
-                        <a id="download-cert" class="btn btn-primary" style="font-size:0.8rem; text-decoration:none;" download="cert.crt">Download Certificate (.crt)</a>
-                        <a id="download-key" class="btn btn-primary" style="font-size:0.8rem; text-decoration:none;" download="key.key">Download Private Key (.key)</a>
+                </div>
+                <div class="card">
+                    <div class="card-header">Create an account</div>
+                    <div class="card-body">
+                        <p class="hint">An account is for this CA only: the other CAs have their own. You see and revoke the certificates you issue, and nobody else's.</p>
+                        <div id="register-result"></div>
+                        <form id="register-form">
+                            <div class="form-group">
+                                <label for="register-name">Name</label>
+                                <input type="text" id="register-name" autocomplete="username" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="register-password">Password (8 characters or more)</label>
+                                <input type="password" id="register-password" autocomplete="new-password" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="register-again">Password again</label>
+                                <input type="password" id="register-again" autocomplete="new-password" required>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Create account</button>
+                        </form>
                     </div>
-                    <details>
-                        <summary>View PEM contents</summary>
-                        <strong>Certificate:</strong>
-                        <pre id="cert-pem"></pre>
-                        <strong>Private Key:</strong>
-                        <pre id="key-pem"></pre>
-                    </details>
                 </div>
             </div>
         </div>
-        <div class="card">
-            <div class="card-header">Issued Certificates</div>
-            <div class="card-body">
-                <table>
-                    <thead><tr><th>Serial</th><th>Subject</th><th>Issued</th><th>Expires</th><th>Status</th><th></th></tr></thead>
-                    <tbody id="cert-table"></tbody>
-                </table>
+        <div id="signed-in" hidden>
+            <div class="card">
+                <div class="card-header">Request Certificate</div>
+                <div class="card-body">
+                    <div id="request-result"></div>
+                    <form id="request-form">
+                        <div class="form-group">
+                            <label for="domain">Domain Name</label>
+                            <input type="text" id="domain" name="domain" placeholder="example.com" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Issue Certificate</button>
+                    </form>
+                    <div id="cert-output" hidden class="cert-download">
+                        <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">
+                            <a id="download-cert" class="btn btn-primary" style="font-size:0.8rem; text-decoration:none;" download="cert.crt">Download Certificate (.crt)</a>
+                            <a id="download-key" class="btn btn-primary" style="font-size:0.8rem; text-decoration:none;" download="key.key">Download Private Key (.key)</a>
+                        </div>
+                        <details>
+                            <summary>View PEM contents</summary>
+                            <strong>Certificate:</strong>
+                            <pre id="cert-pem"></pre>
+                            <strong>Private Key:</strong>
+                            <pre id="key-pem"></pre>
+                        </details>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">Your Certificates</div>
+                <div class="card-body">
+                    <p class="hint" id="revoke-note">Revoking a certificate stops this CA from renewing it. It does not stop the certificate from working: this CA publishes no revocation list, so clients accept a revoked certificate until it expires.</p>
+                    <div id="revoke-result"></div>
+                    <table>
+                        <thead><tr><th>Serial</th><th>Subject</th><th>Issued</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+                        <tbody id="cert-table"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header">Change password</div>
+                <div class="card-body">
+                    <div id="password-result"></div>
+                    <form id="password-form">
+                        <div class="form-group">
+                            <label for="password-current">Current password</label>
+                            <input type="password" id="password-current" autocomplete="current-password" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="password-new">New password (8 characters or more)</label>
+                            <input type="password" id="password-new" autocomplete="new-password" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Change password</button>
+                    </form>
+                </div>
             </div>
         </div>
         <div class="card">
             <div class="card-header">CA Information</div>
             <div class="card-body">
-                <div class="info-row"><strong>Name:</strong> <span>""" + CA_NAME + """</span></div>
-                <div class="info-row"><strong>Address:</strong> <span>""" + SERVICE_IP + """:443</span></div>
+                <div class="info-row"><strong>Name:</strong> <span>__CA_NAME__</span></div>
+                <div class="info-row"><strong>Address:</strong> <span>__SERVICE_IP__:443</span></div>
                 <div class="info-row"><strong>Root CA:</strong> <a href="/api/root" download="root_ca.crt">Download Root Certificate</a></div>
             </div>
         </div>
     </div>
     <script>
-        document.getElementById('request-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const domain = document.getElementById('domain').value;
-            const resultDiv = document.getElementById('request-result');
-            const certOutput = document.getElementById('cert-output');
-            resultDiv.innerHTML = '<div class="alert">Issuing certificate...</div>';
-            certOutput.style.display = 'none';
-            try {
-                const resp = await fetch('/api/issue', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({domain: domain})
-                });
-                const data = await resp.json();
-                if (data.success) {
-                    resultDiv.innerHTML = '<div class="alert alert-success">Certificate issued for ' + domain + '</div>';
-                    document.getElementById('cert-pem').textContent = data.certificate;
-                    document.getElementById('key-pem').textContent = data.private_key;
-                    const certBlob = new Blob([data.certificate], {type: 'application/x-pem-file'});
-                    const keyBlob = new Blob([data.private_key], {type: 'application/x-pem-file'});
-                    document.getElementById('download-cert').href = URL.createObjectURL(certBlob);
-                    document.getElementById('download-cert').download = domain + '.crt';
-                    document.getElementById('download-key').href = URL.createObjectURL(keyBlob);
-                    document.getElementById('download-key').download = domain + '.key';
-                    certOutput.style.display = 'block';
-                    loadCerts();
-                } else {
-                    resultDiv.innerHTML = '<div class="alert alert-error">' + data.error + '</div>';
-                }
-            } catch(err) {
-                resultDiv.innerHTML = '<div class="alert alert-error">Request failed: ' + err.message + '</div>';
-            }
-        });
+        const HEADERS = {'Content-Type': 'application/json', 'X-Requested-With': 'ca-web-ui'};
+        const REVOKE = 'Revoke this certificate?\n\nThis CA will stop renewing it. It keeps working until it expires: this CA publishes no revocation list.';
+        const el = (id) => document.getElementById(id);
+
+        async function call(path, body) {
+            const resp = await fetch(path, body === undefined ? undefined : {method: 'POST', headers: HEADERS, body: JSON.stringify(body)});
+            let data = null;
+            try { data = await resp.json(); } catch (err) { data = null; }
+            return {ok: resp.ok, status: resp.status, data: data || {}};
+        }
+
+        function say(target, kind, text) {
+            const box = document.createElement('div');
+            box.className = 'alert' + (kind ? ' alert-' + kind : '');
+            box.textContent = text;
+            target.replaceChildren(box);
+        }
+
+        function failed(result) {
+            return result.data.error || ('Request failed (' + result.status + ')');
+        }
+
+        function show(user) {
+            el('signed-out').hidden = !!user;
+            el('signed-in').hidden = !user;
+            el('who').hidden = !user;
+            el('who-name').textContent = user || '';
+            if (user) loadCerts();
+            else el('cert-table').replaceChildren();
+        }
+
+        function cell(row, text, className) {
+            const td = document.createElement('td');
+            td.textContent = text;
+            if (className) td.className = className;
+            row.appendChild(td);
+            return td;
+        }
 
         async function loadCerts() {
-            try {
-                const resp = await fetch('/api/certificates');
-                const data = await resp.json();
-                const tbody = document.getElementById('cert-table');
-                tbody.innerHTML = data.certificates.map(c => `
-                    <tr>
-                        <td>${c.serial.substring(0, 16)}...</td>
-                        <td>${c.subject}</td>
-                        <td>${c.not_before}</td>
-                        <td>${c.not_after}</td>
-                        <td class="status-${c.status}">${c.status}</td>
-                        <td>${c.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="revoke('${c.serial}')">Revoke</button>` : ''}</td>
-                    </tr>
-                `).join('');
-            } catch(err) { console.error(err); }
+            const result = await call('/api/certificates');
+            if (result.status === 401) return show(null);
+            if (!result.ok) return say(el('revoke-result'), 'error', failed(result));
+            el('cert-table').replaceChildren(...(result.data.certificates || []).map((c) => {
+                const row = document.createElement('tr');
+                cell(row, c.serial.length > 16 ? c.serial.substring(0, 16) + '...' : c.serial).title = c.serial;
+                cell(row, c.subject);
+                cell(row, c.not_before);
+                cell(row, c.not_after);
+                cell(row, c.status, 'status-' + c.status);
+                const actions = cell(row, '');
+                if (c.status === 'active') {
+                    const button = document.createElement('button');
+                    button.className = 'btn btn-danger btn-sm';
+                    button.textContent = 'Revoke';
+                    button.title = el('revoke-note').textContent;
+                    button.addEventListener('click', () => revoke(c.serial));
+                    actions.appendChild(button);
+                }
+                return row;
+            }));
         }
 
         async function revoke(serial) {
-            if (!confirm('Revoke this certificate?')) return;
-            try {
-                const resp = await fetch('/api/revoke', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({serial: serial})
-                });
-                const data = await resp.json();
-                if (data.success) loadCerts();
-                else alert('Revoke failed: ' + data.error);
-            } catch(err) { alert('Error: ' + err.message); }
+            if (!confirm(REVOKE)) return;
+            const result = await call('/api/revoke', {serial: serial});
+            if (result.status === 401) return show(null);
+            if (result.ok) el('revoke-result').replaceChildren();
+            else say(el('revoke-result'), 'error', 'Revoke failed: ' + failed(result));
+            loadCerts();
         }
 
-        loadCerts();
+        el('login-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const result = await call('/api/login', {username: el('login-name').value, password: el('login-password').value});
+            if (!result.ok) return say(el('login-result'), 'error', failed(result));
+            el('login-form').reset();
+            el('login-result').replaceChildren();
+            show(result.data.user);
+        });
+
+        el('register-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (el('register-password').value !== el('register-again').value) {
+                return say(el('register-result'), 'error', 'The two passwords differ');
+            }
+            const result = await call('/api/register', {username: el('register-name').value, password: el('register-password').value});
+            if (!result.ok) return say(el('register-result'), 'error', failed(result));
+            el('register-form').reset();
+            el('register-result').replaceChildren();
+            show(result.data.user);
+        });
+
+        el('sign-out').addEventListener('click', async () => {
+            await call('/api/logout', {});
+            el('request-result').replaceChildren();
+            el('cert-output').hidden = true;
+            show(null);
+        });
+
+        el('password-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const result = await call('/api/password', {current_password: el('password-current').value, new_password: el('password-new').value});
+            if (result.status === 401) return show(null);
+            if (!result.ok) return say(el('password-result'), 'error', failed(result));
+            el('password-form').reset();
+            say(el('password-result'), 'success', 'Password changed. Your other sessions are signed out.');
+        });
+
+        el('request-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const domain = el('domain').value.trim();
+            say(el('request-result'), '', 'Issuing certificate...');
+            el('cert-output').hidden = true;
+            let result;
+            try { result = await call('/api/issue', {domain: domain}); }
+            catch (err) { return say(el('request-result'), 'error', 'Request failed: ' + err.message); }
+            if (result.status === 401) return show(null);
+            if (!result.ok || !result.data.success) return say(el('request-result'), 'error', failed(result));
+            say(el('request-result'), 'success', 'Certificate issued for ' + domain);
+            el('cert-pem').textContent = result.data.certificate;
+            el('key-pem').textContent = result.data.private_key;
+            el('download-cert').href = URL.createObjectURL(new Blob([result.data.certificate], {type: 'application/x-pem-file'}));
+            el('download-cert').download = domain + '.crt';
+            el('download-key').href = URL.createObjectURL(new Blob([result.data.private_key], {type: 'application/x-pem-file'}));
+            el('download-key').download = domain + '.key';
+            el('cert-output').hidden = false;
+            loadCerts();
+        });
+
+        call('/api/session').then((result) => show(result.ok ? result.data.user : null)).catch(() => show(null));
     </script>
 </body>
 </html>
-"""
-
-
-def run_step(args, input_data=None):
-    """Run a step CLI command and return stdout."""
-    env = os.environ.copy()
-    env["STEPPATH"] = STEPPATH
-    result = subprocess.run(
-        args, capture_output=True, text=True, env=env, input=input_data
-    )
-    return result
+""".replace("__CA_NAME__", html.escape(CA_NAME)).replace("__SERVICE_IP__", html.escape(SERVICE_IP))
 
 
 @app.route("/")
 def index():
-    return render_template_string(HTML_TEMPLATE)
+    return PAGE
+
+
+# --- Accounts ---
+
+
+@app.route("/api/register", methods=["POST"])
+def register():
+    address = request.remote_addr
+    wait = REGISTRATIONS.wait(address)
+    if wait:
+        return too_many(wait)
+    data = body()
+    name = str(data.get("username") or "").strip().lower()
+    password = data.get("password")
+    problem = username_problem(name) or password_problem(password)
+    if problem:
+        return error(400, problem)
+    REGISTRATIONS.hit(address)
+    hashed = hash_password(password)
+    try:
+        with database() as db:
+            db.execute("INSERT INTO users (name, password, created) VALUES (?, ?, ?)", (name, hashed, now()))
+    except sqlite3.IntegrityError:
+        return error(409, "That name is taken")
+    sign_in(name, 0)
+    log.info("Account %s registered from %s", name, address)
+    return jsonify({"success": True, "user": name}), 201
+
+
+@app.route("/api/login", methods=["POST"])
+def login():
+    address = request.remote_addr
+    wait = FAILURES.wait(address)
+    if wait:
+        return too_many(wait)
+    data = body()
+    name = str(data.get("username") or "").strip().lower()
+    password = data.get("password")
+    if not isinstance(password, str) or len(password) > PASSWORD_MAX:
+        return error(400, "A name and a password are required")
+    with database() as db:
+        row = db.execute("SELECT password, epoch FROM users WHERE name = ?", (name,)).fetchone()
+    if not check_password(password, row["password"] if row else DUMMY_HASH) or row is None:
+        FAILURES.hit(address)
+        log.info("Failed sign-in as %r from %s", name[:32], address)
+        return error(401, "Wrong name or password")
+    sign_in(name, row["epoch"])
+    return jsonify({"success": True, "user": name})
+
+
+@app.route("/api/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return jsonify({"success": True})
+
+
+@app.route("/api/session")
+def who():
+    return jsonify({"user": g.user, "admin": g.admin})
+
+
+@app.route("/api/password", methods=["POST"])
+def change_password():
+    if not g.user:
+        return error(400, "Sign in as the account")
+    address = request.remote_addr
+    wait = FAILURES.wait(address)
+    if wait:
+        return too_many(wait)
+    data = body()
+    current, new = data.get("current_password"), data.get("new_password")
+    problem = password_problem(new)
+    if problem:
+        return error(400, problem)
+    with database() as db:
+        row = db.execute("SELECT password, epoch FROM users WHERE name = ?", (g.user,)).fetchone()
+    if not isinstance(current, str) or len(current) > PASSWORD_MAX or not check_password(current, row["password"]):
+        FAILURES.hit(address)
+        return error(403, "The current password is wrong")
+    hashed = hash_password(new)
+    with database() as db:
+        db.execute("UPDATE users SET password = ?, epoch = epoch + 1 WHERE name = ?", (hashed, g.user))
+    # This session goes on; the account's others ended with the old epoch
+    sign_in(g.user, row["epoch"] + 1)
+    log.info("Account %s changed its password", g.user)
+    return jsonify({"success": True})
+
+
+# --- Certificates ---
+
+
+def run_step(args, input_data=None):
+    """Run a step CLI command."""
+    env = os.environ.copy()
+    env["STEPPATH"] = STEPPATH
+    return subprocess.run(args, capture_output=True, text=True, env=env, input=input_data)
 
 
 @app.route("/api/root")
@@ -208,23 +780,8 @@ def get_root_cert():
         return jsonify({"error": "Root certificate not found"}), 500
 
 
-def _load_certs_db():
-    """Load the issued certificates database."""
-    try:
-        with open(CERTS_DB, "r") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
-
-
-def _save_certs_db(certs):
-    """Save the issued certificates database."""
-    with open(CERTS_DB, "w") as f:
-        json.dump(certs, f, indent=2)
-
-
 def _parse_cert_info(cert_pem):
-    """Extract serial, not_before, not_after from a PEM certificate."""
+    """Extract serial (hexadecimal, as openssl prints it), not_before, not_after from a PEM certificate."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".crt", delete=False) as f:
         f.write(cert_pem)
         tmp_path = f.name
@@ -247,19 +804,57 @@ def _parse_cert_info(cert_pem):
         os.unlink(tmp_path)
 
 
+def decimal_serial(value, hexadecimal=False):
+    """A serial number in decimal, as step-ca and GraySpace name it, or None. Given in decimal,
+    or in hexadecimal when it says so (0x, or a letter) or the caller does."""
+    text = str(value or "").strip().replace(":", "")
+    try:
+        if hexadecimal or text.lower().startswith("0x") or re.search(r"[A-Fa-f]", text):
+            return str(int(text, 16))
+        return str(int(text)) if text.isdigit() else None
+    except ValueError:
+        return None
+
+
+def certificate_json(row):
+    return {
+        "serial": row["serial"],
+        "subject": row["subject"],
+        "names": json.loads(row["names"] or "[]"),
+        "not_before": row["not_before"] or "",
+        "not_after": row["not_after"] or "",
+        "status": row["status"],
+        "revoked_at": row["revoked_at"],
+        "owner": row["owner"],
+        "note": row["note"],
+    }
+
+
 @app.route("/api/issue", methods=["POST"])
 def issue_certificate():
-    data = request.get_json()
-    domain = data.get("domain", "").strip()
+    data = body()
+    domain = str(data.get("domain") or "").strip()
     if not domain:
-        return jsonify({"success": False, "error": "Domain is required"}), 400
+        return error(400, "Domain is required")
     # Optional: more names (subject alternative names) and a validity such as "720h". Slices ask
     # for longer than the UI's default, up to the CA's maximum (ansible/main.yml sets 2160h).
-    sans = [s.strip() for s in data.get("sans") or [] if isinstance(s, str) and s.strip()]
+    sans = data.get("sans") or []
+    if not isinstance(sans, list) or len(sans) > 100:
+        return error(400, "Invalid domain, sans or not_after")
+    sans = [s.strip() for s in sans if isinstance(s, str) and s.strip()]
     not_after = str(data.get("not_after") or "24h")
-    name_ok = re.compile(r"^(\*\.)?[A-Za-z0-9_.-]+$")
-    if not all(name_ok.match(n) for n in [domain] + sans) or not re.fullmatch(r"[0-9]{1,5}h", not_after):
-        return jsonify({"success": False, "error": "Invalid domain, sans or not_after"}), 400
+    if not all(NAME_OK.match(n) for n in [domain] + sans) or not re.fullmatch(r"[0-9]{1,5}h", not_after):
+        return error(400, "Invalid domain, sans or not_after")
+    # The owner is the account. GraySpace names one (itself, unless it says otherwise) and may
+    # add a note, such as the enclave the certificate is for
+    owner, note = g.user, None
+    if g.admin:
+        owner = str(data.get("owner") or ADMIN_OWNER).strip().lower()
+        if owner != ADMIN_OWNER:
+            with database() as db:
+                if not db.execute("SELECT 1 FROM users WHERE name = ?", (owner,)).fetchone():
+                    return error(400, f"No account named {owner[:32]!r}")
+        note = "".join(c for c in str(data.get("note") or "") if c.isprintable())[:200] or None
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".crt", delete=False) as cert_file, \
          tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False) as key_file:
@@ -279,7 +874,7 @@ def issue_certificate():
         ] + [arg for name in ([domain] + sans if sans else []) for arg in ("--san", name)])
 
         if result.returncode != 0:
-            return jsonify({"success": False, "error": result.stderr.strip()}), 500
+            return error(500, result.stderr.strip())
 
         with open(cert_path, "r") as f:
             cert_pem = f.read()
@@ -288,21 +883,21 @@ def issue_certificate():
 
         # Track the issued certificate
         cert_info = _parse_cert_info(cert_pem)
-        certs = _load_certs_db()
-        certs.append({
-            "serial": cert_info.get("serial", "unknown"),
-            "subject": domain,
-            "not_before": cert_info.get("not_before", ""),
-            "not_after": cert_info.get("not_after", ""),
-            "status": "active",
-        })
-        _save_certs_db(certs)
+        serial = decimal_serial(cert_info.get("serial"), hexadecimal=True) or "unknown"
+        with database() as db:
+            db.execute("INSERT INTO certificates (serial, subject, names, not_before, not_after, owner, note, issued) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (serial, domain, json.dumps(sans or [domain]), cert_info.get("not_before", ""),
+                        cert_info.get("not_after", ""), owner, note, now()))
+        log.info("Issued %s (serial %s) for %s", domain, serial, owner)
 
         return jsonify({
             "success": True,
             "certificate": cert_pem,
             "private_key": key_pem,
             "domain": domain,
+            "serial": serial,
+            "owner": owner,
         })
     finally:
         os.unlink(cert_path)
@@ -311,38 +906,165 @@ def issue_certificate():
 
 @app.route("/api/certificates")
 def list_certificates():
-    certs = _load_certs_db()
-    return jsonify({"certificates": certs})
+    """The caller's own certificates, newest first; all of them for GraySpace."""
+    with database() as db:
+        if g.admin:
+            rows = db.execute("SELECT * FROM certificates ORDER BY id DESC").fetchall()
+        else:
+            rows = db.execute("SELECT * FROM certificates WHERE owner = ? ORDER BY id DESC", (g.user,)).fetchall()
+    return jsonify({"certificates": [certificate_json(row) for row in rows]})
+
+
+def step_revoke(serial, reason=None):
+    """Revoke at step-ca: (done, its message). `step ca revoke` takes no provisioner flags: it
+    needs a revocation token, which the admin provisioner's password mints."""
+    ca = ["--ca-url", CA_URL, "--root", ROOT_CERT]
+    token = run_step(["step", "ca", "token", serial, "--revoke", "--provisioner", "admin",
+                      "--password-file", PASSWORD_FILE] + ca)
+    if token.returncode != 0 or not token.stdout.strip():
+        return False, token.stderr.strip() or "step made no revocation token"
+    result = run_step(["step", "ca", "revoke", serial, "--token", token.stdout.strip()] + ca
+                      + (["--reason", reason] if reason else []))
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip()
+        # Revoked already, by step on the host or by GraySpace before it asked the app
+        return bool(re.search(r"already.*revoked", message, re.IGNORECASE)), message
+    return True, ""
 
 
 @app.route("/api/revoke", methods=["POST"])
 def revoke_certificate():
-    data = request.get_json()
-    serial = data.get("serial", "").strip()
-    if not serial:
-        return jsonify({"success": False, "error": "Serial number is required"}), 400
+    data = body()
+    given = str(data.get("serial") or "").strip()
+    if not given:
+        return error(400, "Serial number is required")
+    serial = decimal_serial(given)
+    if serial is None:
+        return error(400, "Invalid serial")
+    # GraySpace may say why, in words step-ca records
+    reason = "".join(c for c in str(data.get("reason") or "") if c.isprintable()).strip()[:200] if g.admin else ""
 
-    result = run_step([
-        "step", "ca", "revoke",
-        serial,
-        "--provisioner", "admin",
-        "--provisioner-password-file", PASSWORD_FILE,
-        "--ca-url", CA_URL,
-        "--root", ROOT_CERT,
-    ])
+    with database() as db:
+        if g.admin:
+            rows = db.execute("SELECT status FROM certificates WHERE serial = ?", (serial,)).fetchall()
+        else:
+            rows = db.execute("SELECT status FROM certificates WHERE serial = ? AND owner = ?", (serial, g.user)).fetchall()
+    # Someone else's is answered as one that doesn't exist. GraySpace may revoke a certificate
+    # the app never listed, issued with step on the host
+    if not rows and not g.admin:
+        return error(404, "No such certificate")
+    if rows and all(row["status"] == "revoked" for row in rows):
+        return jsonify({"success": True, "message": f"Certificate {serial} was revoked already"})
 
-    if result.returncode != 0:
-        return jsonify({"success": False, "error": result.stderr.strip()}), 500
-
-    # Update status in tracking DB
-    certs = _load_certs_db()
-    for cert in certs:
-        if cert.get("serial") == serial:
-            cert["status"] = "revoked"
-    _save_certs_db(certs)
-
+    done, message = step_revoke(serial, reason or None)
+    if not done:
+        return error(500, message)
+    with database() as db:
+        db.execute("UPDATE certificates SET status = 'revoked', revoked_at = ? WHERE serial = ? AND status != 'revoked'",
+                   (now(), serial))
+    log.info("Revoked %s for %s", serial, "GraySpace" if g.admin else g.user)
     return jsonify({"success": True, "message": f"Certificate {serial} revoked"})
 
 
+# --- Serving ---
+
+
+def tls_life():
+    """(seconds left, seconds in all) of the app's own certificate, or None without a usable one."""
+    try:
+        with open(TLS_CERT) as f:
+            info = _parse_cert_info(f.read())
+        start, end = ssl.cert_time_to_seconds(info["not_before"]), ssl.cert_time_to_seconds(info["not_after"])
+    except (OSError, KeyError, ValueError):
+        return None
+    if not os.path.exists(TLS_KEY):
+        return None
+    return end - time.time(), end - start
+
+
+def ensure_tls_certificate(force=False):
+    """Have this CA issue the app's certificate, for its address and hostname, when there is
+    none or a third of its life is left. True when a new one was written."""
+    life = tls_life()
+    if life and life[0] > life[1] / 3 and not force:
+        return False
+    new_cert, new_key = f"{TLS_CERT}.new", f"{TLS_KEY}.new"
+    names = [arg for name in (SERVICE_IP, HOSTNAME) for arg in ("--san", name)]
+    message = ""
+    for validity in (["--not-after", TLS_VALIDITY], []):
+        result = run_step(["step", "ca", "certificate", SERVICE_IP, new_cert, new_key,
+                           "--provisioner", "admin", "--provisioner-password-file", PASSWORD_FILE,
+                           "--ca-url", CA_URL, "--root", ROOT_CERT, "--force"] + validity + names)
+        if result.returncode == 0:
+            os.chmod(new_key, 0o600)
+            os.replace(new_key, TLS_KEY)
+            os.replace(new_cert, TLS_CERT)
+            log.info("This CA issued the web UI's certificate for %s and %s", SERVICE_IP, HOSTNAME)
+            return True
+        message = result.stderr.strip()
+    raise RuntimeError(message or "step issued no certificate")
+
+
+class Listener(ThreadedWSGIServer):
+    """Werkzeug's threaded server with a timeout on every connection, and TLS begun in the
+    connection's own thread: a client that connects and says nothing holds one thread for
+    IO_TIMEOUT, not the listener."""
+
+    tls = None
+
+    def use_tls(self, context):
+        self.tls = context
+        self.ssl_context = context  # what tells werkzeug the request's scheme is https
+
+    def get_request(self):
+        connection, address = self.socket.accept()
+        connection.settimeout(IO_TIMEOUT)
+        if self.tls is not None:
+            connection = self.tls.wrap_socket(connection, server_side=True, do_handshake_on_connect=False)
+        return connection, address
+
+
+def serve_https(server):
+    """Serve HTTPS once this CA has issued the certificate (step-ca may still be starting), and
+    replace the certificate before it expires, without a restart."""
+    context = None
+    force = False
+    while context is None:
+        try:
+            ensure_tls_certificate(force)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(TLS_CERT, TLS_KEY)
+        except Exception as e:
+            # A certificate and key that don't load (or don't match) are issued again
+            context, force = None, isinstance(e, ssl.SSLError)
+            log.warning("No certificate for HTTPS yet (%s): trying again in %ss", e, TLS_RETRY)
+            time.sleep(TLS_RETRY)
+    server.use_tls(context)
+    threading.Thread(target=renew_forever, args=(context,), daemon=True).start()
+    log.info("Serving HTTPS on port %s", server.server_address[1])
+    server.serve_forever()
+
+
+def renew_forever(context):
+    while True:
+        time.sleep(TLS_CHECK)
+        try:
+            if ensure_tls_certificate():
+                context.load_cert_chain(TLS_CERT, TLS_KEY)  # new connections get the new one
+        except Exception as e:
+            log.warning("Could not replace the web UI's certificate (%s): trying again in %ss", e, TLS_CHECK)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup()
+    # Both ports are taken before either serves, so one in use stops the service
+    http = Listener("0.0.0.0", HTTP_PORT, app)
+    https = Listener("0.0.0.0", HTTPS_PORT, app)
+    threading.Thread(target=serve_https, args=(https,), daemon=True).start()
+    http.serve_forever()
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=80)
+    main()

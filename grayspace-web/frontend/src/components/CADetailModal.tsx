@@ -12,6 +12,9 @@ interface CADetailModalProps {
   onOpenConsole: (hostname: string) => void;
 }
 
+/** What revoking does, said where it is done: no CRL or OCSP is configured on the CAs. */
+const REVOKE_MEANS = 'Revoking stops the CA from renewing a certificate. Clients accept it until it expires: the CA publishes no revocation list.';
+
 export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, onOpenConsole }) => {
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,7 +68,7 @@ export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, o
   };
 
   const handleRevoke = async (serial: string) => {
-    if (!window.confirm('Revoke this certificate?')) return;
+    if (!window.confirm(`Revoke this certificate?\n\n${REVOKE_MEANS}`)) return;
     try {
       const result = await apiService.revokeCertificate(server.hostname, serial);
       if (result.success) {
@@ -187,10 +190,15 @@ export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, o
             ) : certificates.length === 0 ? (
               <p style={{ color: 'var(--gs-muted)', fontStyle: 'italic' }}>No certificates issued yet.</p>
             ) : (
+              <>
+              <p style={{ color: 'var(--gs-muted)', fontSize: '0.8rem', marginBottom: '0.5rem' }}>
+                Every certificate this CA's web app issued: its accounts' and GraySpace's own (owner grayspace). {REVOKE_MEANS}
+              </p>
               <table className="zone-records-table">
                 <thead>
                   <tr>
                     <th>Subject</th>
+                    <th>Owner</th>
                     <th>Serial</th>
                     <th>Issued</th>
                     <th>Expires</th>
@@ -199,9 +207,13 @@ export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, o
                   </tr>
                 </thead>
                 <tbody>
-                  {certificates.map((cert) => (
-                    <tr key={cert.serial}>
+                  {certificates.map((cert, index) => (
+                    <tr key={`${cert.serial}-${index}`}>
                       <td><strong>{cert.subject}</strong></td>
+                      <td>
+                        {cert.owner || '-'}
+                        {cert.note && <span style={{ color: 'var(--gs-muted)' }}> ({cert.note})</span>}
+                      </td>
                       <td style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
                         {cert.serial.length > 20 ? cert.serial.substring(0, 20) + '...' : cert.serial}
                       </td>
@@ -216,6 +228,7 @@ export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, o
                         {cert.status === 'active' && (
                           <button
                             className="ca-revoke-btn"
+                            title={REVOKE_MEANS}
                             onClick={() => handleRevoke(cert.serial)}
                           >
                             Revoke
@@ -226,6 +239,7 @@ export const CADetailModal: React.FC<CADetailModalProps> = ({ server, onClose, o
                   ))}
                 </tbody>
               </table>
+              </>
             )}
           </div>
         </div>

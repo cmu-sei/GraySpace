@@ -405,10 +405,12 @@ async def issue_certificates(ctx: JobContext, record: InstanceRecord, spec: Slic
             continue
         if any(c.host == host.hostname and c.names == tls.names and c.ca == tls.ca for c in record.certificates):
             continue
-        result = await ca_service.issue_certificate(tls.names[0], tls.ca, sans=tls.names, not_after=settings.slice_certificate_validity)
+        # The CA's web app records it as GraySpace's, with the enclave: no account there sees it
+        note = f"enclave {record.id}"
+        result = await ca_service.issue_certificate(tls.names[0], tls.ca, sans=tls.names, not_after=settings.slice_certificate_validity, note=note)
         if not result.get("success") and "Invalid" in (result.get("message") or ""):
             ctx.log(f"{tls.ca} refused the SANs or validity ({result.get('message')}); issuing for {tls.names[0]} only")
-            result = await ca_service.issue_certificate(tls.names[0], tls.ca)
+            result = await ca_service.issue_certificate(tls.names[0], tls.ca, note=note)
         if not result.get("success"):
             raise StageError(f"{tls.ca} did not issue a certificate for {', '.join(tls.names)}: {result.get('message')}")
         cert_file = directory / f"{host.hostname}.crt"

@@ -391,6 +391,10 @@ export interface Certificate {
   not_before: string;
   not_after: string;
   status: 'active' | 'revoked';
+  /** Whose it is: an account of the CA's web app, or `grayspace` for GraySpace's own. None from a CA whose app has no accounts yet. */
+  owner?: string | null;
+  /** What GraySpace issued it for, e.g. `enclave mb`. */
+  note?: string | null;
 }
 
 // Console Types

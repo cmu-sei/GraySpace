@@ -48,8 +48,8 @@ class FakeCa:
     def __init__(self):
         self.issued, self.revoked = [], []
 
-    async def issue_certificate(self, domain, ca_hostname=None, sans=None, not_after=None):
-        self.issued.append((domain, ca_hostname, sans, not_after))
+    async def issue_certificate(self, domain, ca_hostname=None, sans=None, not_after=None, owner=None, note=None):
+        self.issued.append((domain, ca_hostname, sans, not_after, owner, note))
         cert, key = self_signed(domain)
         return {"success": True, "certificate": cert, "private_key": key, "ca_hostname": ca_hostname}
 
@@ -324,6 +324,8 @@ class Jobs(unittest.TestCase):
         # Certificates with SANs and the slice validity
         self.assertEqual(sorted(i[0] for i in self.ca.issued), ["www.dailychronicle.com", "www.northwind-trading.com"])
         self.assertTrue(all(i[3] == settings.slice_certificate_validity and i[2] for i in self.ca.issued))
+        # GraySpace's own on the CA (no owner named), with the enclave
+        self.assertEqual({i[4:] for i in self.ca.issued}, {(None, "enclave ie")})
         self.assertEqual({c.serial for c in record.certificates}, {"4242"})
 
         # Checks ran over SSH: edge to its router, resolution, reachability, TLS by name, published answers
