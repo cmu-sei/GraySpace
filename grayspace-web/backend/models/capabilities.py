@@ -30,6 +30,9 @@ class RoleVariable(BaseModel):
     description: str
     required: bool = False
     default: Optional[Any] = None
+    per_host: bool = Field(True, description="Whether a host's role_vars may set it (since 1.45). False: one value for the "
+                           "enclave, since something beside the host reads it (the GHOSTS API's management route and firewall "
+                           "rule, a site's one directory)")
 
 
 class Role(BaseModel):

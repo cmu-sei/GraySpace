@@ -112,6 +112,8 @@ hosts:
     size: { cores: 1, memory: 1024, disk: 8 }      # default: the image's size
     labels: { ghosts.pool: tellers }               # free-form, returned in the manifest
     crucible: true                                 # in the Player view by default (every copy)
+    role_vars:                                     # this host's own values, over the enclave's (every copy)
+      ghosts-client: { timeline: … }
   - name: news
     internet: { isp: Arelion, location: Ashburn }
     image: ghosts-pandora
@@ -129,6 +131,16 @@ conditions:
 role_vars:
   ghosts-client: { client_url: …, api_url: …, api_host: … }
 ```
+
+`role_vars` are the enclave's: every host with a role reads the same values. A host may have
+`role_vars` of its own (contract 1.45), shaped the same: its value for a variable replaces the
+enclave's for that host, and the role's other variables stay the enclave's. A value is replaced
+whole (a host's `mail.users` is its list, not added to the enclave's), and a counted host gives
+every copy the same. Some variables are one value for the enclave, since something beside the host
+reads them (`per_host: false` in the role's metadata and in `GET /api/v1/roles`): `ghosts-client`'s
+`api_url` and `api_host`, which make every client's management route and firewall rule, and
+`ad-dc`'s `realm`, `domain` and `admin_password`. `examples/slices/mixed-distros.yaml` names its
+two file servers' shares this way.
 
 The JSON Schema is `openapi/grayspace-slice-v1.json`. Storing a spec that changes content makes a
 new version (`sha256:…` of its content, defaults left out); instances pin a version.
@@ -167,7 +179,9 @@ warning doesn't.
 | `UNKNOWN_SEGMENT`, `UNKNOWN_HOST`, `UNKNOWN_DOMAIN`, `UNKNOWN_LINK` | A reference to something the spec or core doesn't have |
 | `UNKNOWN_IMAGE`, `UNKNOWN_ROLE` | Not in the catalog (`GET /api/v1/images`, `/roles`) |
 | `INCOMPATIBLE_ROLE` | The role doesn't support the image's OS family or type (a role's `image_types`, e.g. `ad-dc` runs only on VMs); OCI images take no roles |
-| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing, or `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) |
+| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing: every host with the role needs the enclave's value or its own. The path is the enclave's (`role_vars.<role>.<name>`) when no host has one, and the host's (`hosts[n].role_vars.<role>.<name>`) when others set their own. Also `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) and has none of its own |
+| `ENCLAVE_WIDE_ROLE_VAR` | A host's `role_vars` set a variable that is one value for the enclave (`per_host: false`): set it in the enclave's |
+| `UNUSED_ROLE_VARS` | A host's `role_vars` name a role the host doesn't have (warning; they are ignored). A role that doesn't exist is `UNKNOWN_ROLE`, a warning here and in the enclave's `role_vars` |
 | `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, or a certificate for an image that can't serve one |
 | `HOSTNAME_TAKEN`, `PREFIX_TAKEN` | Used by the core or another live instance |
 | `UNKNOWN_TLD`, `UNKNOWN_HOSTING_SERVER`, `UNKNOWN_CA` | Not in the deployed core |
@@ -267,7 +281,8 @@ again. Image builds and configure run one script for it,
 `ansible/roles/grayspace-host/files/motd.sh`. Windows hosts have no such message.
 
 Roles are Ansible roles with a `meta/grayspace.yml` describing them, the OS families they support,
-the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read:
+the image types they run on when not every type (`image_types`: `ad-dc` needs a VM) and the `role_vars` they read
+(each with a description, whether it is required, its default, and `per_host: false` when hosts can't set their own):
 
 | Role | OS families | Does |
 |---|---|---|
@@ -275,7 +290,7 @@ the image types they run on when not every type (`image_types`: `ad-dc` needs a 
 | `ghosts-client` | ubuntu, debian, rocky, kali, windows | Uses the GHOSTS client the image has (`grayspace-ghosts-lxc`), or downloads it from `client_url` (needed for hosts on any other image; a host on `grayspace-ghosts-lxc` keeps the image's client either way). Writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
 | `mail` | ubuntu, debian, rocky | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
 | `dns` | ubuntu, debian, rocky | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
-| `file` | ubuntu, debian, rocky | A Samba share |
+| `file` | ubuntu, debian, rocky | A Samba share (`share_name`, `guest_ok`) |
 | `ad-dc` | ubuntu, debian | A Samba AD domain controller (`realm`, `domain`, `admin_password`); needs a VM image. The other hosts of its site use it as their resolver (the first DC, if several), and it forwards to the core resolver; it serves and registers only its simulated address |
 
 GraySpace also applies internal roles: `grayspace-host` on every managed guest (no management

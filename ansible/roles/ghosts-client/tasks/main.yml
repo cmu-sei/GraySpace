@@ -5,7 +5,7 @@
 # a host that would have neither (services/slices/plan.py, IMAGE_PROVIDES).
 - name: Collect role settings
   ansible.builtin.set_fact:
-    ghosts: "{{ slice_role_vars['ghosts-client'] }}"
+    ghosts: "{{ gs_role_vars['ghosts-client'] }}"
 
 - name: Install on Windows
   ansible.builtin.include_tasks: windows.yml

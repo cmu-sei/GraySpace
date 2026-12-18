@@ -272,6 +272,14 @@
           "description": "Register the host (every copy, with count) in the core's Player view, for participants to see",
           "title": "Crucible",
           "type": "boolean"
+        },
+        "role_vars": {
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "This host's values for its roles' variables (since 1.45; every copy, with count), keyed by role like the enclave's role_vars. A value replaces the enclave's for that variable, whole: lists and objects are not merged. Variables a role marks per_host: false (in /roles) are the enclave's alone",
+          "title": "Role Vars",
+          "type": "object"
         }
       },
       "required": [
@@ -573,7 +581,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)",
+      "description": "Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars replace them variable by variable (since 1.45)",
       "title": "Role Vars",
       "type": "object"
     }

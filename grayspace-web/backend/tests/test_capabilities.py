@@ -73,6 +73,9 @@ class GetCapabilities(Api):
         self.assertEqual({r["name"] for r in body["roles"]}, {"web", "ghosts-client", "mail", "dns", "file", "ad-dc"})
         ghosts = next(r for r in body["roles"] if r["name"] == "ghosts-client")
         self.assertTrue(ghosts["variables"]["api_url"]["required"])
+        # 1.45: api_url is the enclave's alone; a host may have its own timeline
+        self.assertIs(ghosts["variables"]["api_url"]["per_host"], False)
+        self.assertIs(ghosts["variables"]["timeline"]["per_host"], True)
         self.assertIn("windows", ghosts["os_families"])
         pandora = next(i for i in body["images"] if i["name"] == "ghosts-pandora")
         self.assertEqual(pandora["features"], ["tls-kestrel"])

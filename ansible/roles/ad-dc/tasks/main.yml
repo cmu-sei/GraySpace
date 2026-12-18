@@ -5,7 +5,7 @@
 # only the simulated address: the management one is no use to the site.
 - name: Collect role settings
   ansible.builtin.set_fact:
-    ad: "{{ slice_role_vars['ad-dc'] }}"
+    ad: "{{ gs_role_vars['ad-dc'] }}"
 
 - name: Preseed Kerberos
   ansible.builtin.debconf:

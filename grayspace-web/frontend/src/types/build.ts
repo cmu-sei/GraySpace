@@ -36,7 +36,8 @@ export interface Capacity {
 }
 
 /** A role's variable (ansible/roles/<name>/meta/grayspace.yml), set in the spec's role_vars. */
-export interface RoleVariable { description: string; required?: boolean; default?: unknown }
+/** per_host false (contract 1.45): one value for the enclave, which a host's own role_vars can't set. */
+export interface RoleVariable { description: string; required?: boolean; default?: unknown; per_host?: boolean }
 export interface Role { name: string; description: string; os_families: string[]; image_types?: ('lxc' | 'vm')[] | null; variables?: Record<string, RoleVariable> }
 
 export interface Capabilities {
@@ -155,7 +156,10 @@ export interface Attach { isp?: string; location?: string; router?: string }
 export interface Segment { name: string; cidr?: string }
 export interface Site { name: string; attach: Attach | Attach[]; routed?: boolean; segments: Segment[]; crucible?: boolean; [k: string]: unknown }
 export interface Host {
-  name: string; count?: number; segment?: string; internet?: Attach; image: string; roles?: string[]; crucible?: boolean; [k: string]: unknown;
+  name: string; count?: number; segment?: string; internet?: Attach; image: string; roles?: string[]; crucible?: boolean;
+  /** The host's own values for its roles' variables, over the enclave's (contract 1.45) */
+  role_vars?: Record<string, Record<string, unknown>>;
+  [k: string]: unknown;
 }
 export interface DnsDomain { domain: string; hosting_server: string }
 export interface DnsRecord { name: string; type?: 'A' | 'CNAME' | 'TXT' | 'MX'; host?: string; data?: string; ttl?: number }

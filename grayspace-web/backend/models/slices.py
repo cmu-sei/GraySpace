@@ -132,6 +132,12 @@ class Host(SpecModel):
     crucible: bool = Field(
         False, description="Register the host (every copy, with count) in the core's Player view, for participants to see"
     )
+    role_vars: Dict[str, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="This host's values for its roles' variables (since 1.45; every copy, with count), keyed by role like the "
+        "enclave's role_vars. A value replaces the enclave's for that variable, whole: lists and objects are not merged. "
+        "Variables a role marks per_host: false (in /roles) are the enclave's alone",
+    )
 
     @model_validator(mode="after")
     def _placement(self):
@@ -227,7 +233,9 @@ class SliceSpec(SpecModel):
     tls: List[Tls] = Field(default_factory=list)
     conditions: Conditions = Field(default_factory=Conditions)
     role_vars: Dict[str, Dict[str, Any]] = Field(
-        default_factory=dict, description="Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url)"
+        default_factory=dict,
+        description="Variables per role, passed to the role unchanged (e.g. ghosts-client.api_url). A host's own role_vars "
+        "replace them variable by variable (since 1.45)",
     )
 
     @field_validator("slug")

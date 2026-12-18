@@ -497,7 +497,7 @@ until it is deployed. Under the deployment's base URL:
 
 The UI's builder (Build, and Configuration once the core is live) edits the draft in five steps:
 Core, Enclaves (each spec in a form or as YAML; the form asks for the `role_vars` of the roles its
-hosts use, once per role, since every host with a role reads the same values), DNS (the enclaves' `dns`), Certificates (their
+hosts use, once per role, since every host with a role reads the same values; a host's Vars button opens its own values over them), DNS (the enclaves' `dns`), Certificates (their
 `tls`) and Review & deploy. Before the core is deployed, it checks enclaves against the draft's
 core version with `POST /api/v1/enclaves/{slug}/validate?core=<version>&scope=<scope>`.
 Review lists, under each enclave the plan creates or replaces, what its instance is made of: each

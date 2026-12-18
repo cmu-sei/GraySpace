@@ -652,30 +652,67 @@ class Resolver:
                 self.error("LINK_OWNED", path, f"{canonical} already has conditions set by {self.taken.links[canonical]}")
 
         # --- Role variables ---
-        used_roles = {r for h in spec.hosts for r in h.roles}
-        for role_name, values in spec.role_vars.items():
+        # The enclave's role_vars are every host's; a host's own replace them variable by variable
+        # (render.effective_role_vars). A required variable must have a value for each host with
+        # the role, from either. The finding is the enclave's when no host has one, a host's when
+        # others do.
+        for role_name in spec.role_vars:
             if role_name not in self.roles or role_name in INTERNAL_ROLES:
                 self.warning("UNKNOWN_ROLE", f"role_vars.{role_name}", f"No role '{role_name}'; its variables are ignored")
+        for k, host in enumerate(spec.hosts):
+            for role_name, values in host.role_vars.items():
+                path = f"hosts[{k}].role_vars.{role_name}"
+                role = self.roles.get(role_name)
+                if role is None or role_name in INTERNAL_ROLES:
+                    self.warning("UNKNOWN_ROLE", path, f"No role '{role_name}'; its variables are ignored")
+                    continue
+                if role_name not in host.roles:
+                    self.warning("UNUSED_ROLE_VARS", path, f"{host.name} doesn't have the role '{role_name}'; its variables are ignored")
+                    continue
+                for var in values:
+                    meta = role.variables.get(var)
+                    if meta is not None and not meta.per_host:
+                        self.error("ENCLAVE_WIDE_ROLE_VAR", f"{path}.{var}",
+                                   f"{var} of role '{role_name}' is one value for the enclave: set role_vars.{role_name}.{var}, not a host's")
+        used_roles = {r for h in spec.hosts for r in h.roles}
         for role_name in sorted(used_roles):
             role = self.roles.get(role_name)
             if not role:
                 continue
             values = spec.role_vars.get(role_name, {})
+            with_role = [(k, h) for k, h in enumerate(spec.hosts) if role_name in h.roles]
             for var, meta in role.variables.items():
-                if meta.required and var not in values:
+                if not meta.required or var in values:
+                    continue
+                lacking = [(k, h) for k, h in with_role if not meta.per_host or var not in h.role_vars.get(role_name, {})]
+                if len(lacking) == len(with_role):
                     self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}", f"Role '{role_name}' needs {var}: {meta.description}")
+                    continue
+                for k, h in lacking:
+                    self.error("MISSING_ROLE_VAR", f"hosts[{k}].role_vars.{role_name}.{var}",
+                               f"Role '{role_name}' needs {var} for {h.name}, which other hosts set themselves: {meta.description}")
         for (role_name, var), feature in IMAGE_PROVIDES.items():
             if role_name not in self.roles or var in spec.role_vars.get(role_name, {}):
                 continue
             # A host whose image is unknown already has its own finding
-            without = [h for h in spec.hosts if role_name in h.roles and h.image in self.images and feature not in self.images[h.image].features]
-            if without:
-                lacking = sorted({h.image for h in without})
-                built_in = sorted(name for name, image in self.images.items() if feature in image.features)
+            needing = [(k, h) for k, h in enumerate(spec.hosts)
+                       if role_name in h.roles and h.image in self.images and feature not in self.images[h.image].features]
+            without = [(k, h) for k, h in needing if var not in h.role_vars.get(role_name, {})]
+            if not without:
+                continue
+            built_in = sorted(name for name, image in self.images.items() if feature in image.features)
+            has = f" ({', '.join(built_in)} {'have' if len(built_in) > 1 else 'has'})" if built_in else ""
+            if len(without) == len(needing):
+                lacking = sorted({h.image for _, h in without})
                 self.error("MISSING_ROLE_VAR", f"role_vars.{role_name}.{var}",
-                           f"Role '{role_name}' needs {var} for {', '.join(h.name for h in without)}: "
-                           f"{', '.join(lacking)} {'have' if len(lacking) > 1 else 'has'} no built-in {feature}"
-                           + (f" ({', '.join(built_in)} {'have' if len(built_in) > 1 else 'has'})" if built_in else ""))
+                           f"Role '{role_name}' needs {var} for {', '.join(h.name for _, h in without)}: "
+                           f"{', '.join(lacking)} {'have' if len(lacking) > 1 else 'has'} no built-in {feature}{has}")
+                continue
+            # As a required variable: the host's finding when other hosts set their own
+            for k, h in without:
+                self.error("MISSING_ROLE_VAR", f"hosts[{k}].role_vars.{role_name}.{var}",
+                           f"Role '{role_name}' needs {var} for {h.name}, which other hosts set themselves: "
+                           f"{h.image} has no built-in {feature}{has}")
 
         if any(f.severity == "error" for f in self.findings):
             return None

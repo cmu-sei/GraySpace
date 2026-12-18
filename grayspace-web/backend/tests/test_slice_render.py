@@ -50,8 +50,10 @@ def rendered(example):
         f"{example}.tfvars.json": render.dumps(render.instance_tfvars(alloc, IMAGES, ENV)),
         f"{example}.vars.json": render.dumps(render.ansible_vars(alloc, spec.role_vars, [d.domain for d in spec.dns.domains],
                                                                   f"/data/instances/{alloc.prefix}/ca-bundle.pem", certs, neighbors,
+                                                                  host_role_vars=render.host_role_vars(spec),
                                                                   deployment=ENV.environment_id, enclave=spec.slug,
                                                                   names=render.dns_names(spec))),
+
         f"{example}.ini": render.inventory(alloc, mgmt, "/repo/.ssh/terraform_key"),
     }
 
@@ -236,6 +238,41 @@ class Inventory(unittest.TestCase):
         self.assertEqual(edge["mgmt_interface"], "eth3")
 
 
+class HostRoleVars(unittest.TestCase):
+    """A host's role_vars over the enclave's (render.effective_role_vars)."""
+
+    def test_a_hosts_value_replaces_the_enclaves_whole(self):
+        enclave = {"mail": {"domain": "a.com", "users": [{"name": "alice", "password": "x"}]}, "web": {"site_title": "Site"}}
+        host = {"mail": {"users": [{"name": "bob", "password": "y"}]}}
+        self.assertEqual(render.effective_role_vars(enclave, host, ["mail", "web"]),
+                         {"mail": {"domain": "a.com", "users": [{"name": "bob", "password": "y"}]}})
+        # A role the enclave says nothing about, a role the host lacks, and an empty override
+        self.assertEqual(render.effective_role_vars(enclave, {"file": {"share_name": "s"}, "dns": {"zone": "z"}, "web": {}}, ["file", "web"]),
+                         {"file": {"share_name": "s"}})
+        self.assertEqual(enclave["mail"]["users"], [{"name": "alice", "password": "x"}])
+
+    def test_only_hosts_with_overrides_render_role_vars(self):
+        spec, alloc = allocate("mixed-distros")
+        hosts = render.ansible_vars(alloc, spec.role_vars, [], None, {}, host_role_vars=render.host_role_vars(spec))["slice_hosts"]
+        self.assertEqual(hosts["md-files"]["role_vars"], {"file": {"share_name": "staff"}})
+        self.assertEqual(hosts["md-archive"]["role_vars"], {"file": {"share_name": "archive"}})
+        self.assertEqual(sorted(h for h, v in hosts.items() if "role_vars" in v), ["md-archive", "md-files"])
+        # Nothing else changes, for them or for the hosts without
+        plain = render.ansible_vars(alloc, spec.role_vars, [], None, {})["slice_hosts"]
+        self.assertEqual({h: {k: x for k, x in v.items() if k != "role_vars"} for h, v in hosts.items()}, plain)
+
+    def test_every_copy_of_a_counted_host_gets_them(self):
+        spec, alloc = allocate("meridian-bank")
+        counted = next(h for h in spec.hosts if h.count)
+        role = counted.roles[0]
+        hosts = render.ansible_vars(alloc, spec.role_vars, [], None, {}, host_role_vars={counted.name: {role: {"x": 1}}})["slice_hosts"]
+        copies = [h.hostname for h in alloc.hosts if h.spec_name == counted.name]
+        self.assertGreater(len(copies), 1)
+        for hostname in copies:
+            self.assertEqual(hosts[hostname]["role_vars"], {role: {**spec.role_vars.get(role, {}), "x": 1}})
+        self.assertEqual(sorted(h for h, v in hosts.items() if "role_vars" in v), sorted(copies))
+
+
 class UnsafeVars(unittest.TestCase):
     """Spec values reach Ansible as text, never as templates: role_vars come from API callers."""
 
@@ -265,6 +302,32 @@ class UnsafeVars(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertFalse(marker.exists(), "Ansible ran a lookup from a spec value")
             self.assertIn("lookup('pipe'", out.stdout)
+
+
+    @unittest.skipUnless(__import__("shutil").which("ansible-playbook"), "ansible is not installed")
+    def test_ansible_does_not_template_a_hosts_role_vars(self):
+        """Nor through gs_role_vars, the fact grayspace-host makes of the enclave's and the host's."""
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d, "pwned")
+            title = f"{{{{ lookup('pipe', 'touch {marker}') }}}}"
+            host = {"roles": ["web"], "os_family": "ubuntu", "gateway": "192.168.0.1", "sim_interface": "eth0",
+                    "role_vars": {"web": {"site_title": title}}}
+            variables = {"slice_role_vars": {"web": {"site_title": "x"}, "mail": {"domain": title}}, "slice_edges": {},
+                         "slice_hosts": {"localhost": host}}
+            Path(d, "vars.yml").write_text(render.ansible_vars_yaml(variables))
+            facts = REPO / "ansible" / "roles" / "grayspace-host" / "tasks" / "facts.yml"
+            Path(d, "play.yml").write_text(
+                "- hosts: localhost\n  gather_facts: false\n  connection: local\n  tasks:\n"
+                f"    - ansible.builtin.include_tasks: {facts}\n"
+                "    - ansible.builtin.set_fact:\n        web_title: \"{{ (gs_role_vars.web | default({})).site_title }}\"\n"
+                "        mail_domain: \"{{ (gs_role_vars.mail | default({})).domain }}\"\n"
+                "    - ansible.builtin.debug:\n        msg: \"title {{ web_title }} domain {{ mail_domain }}\"\n"
+            )
+            out = subprocess.run(["ansible-playbook", "-i", "localhost,", "-e", f"@{d}/vars.yml", f"{d}/play.yml"],
+                                 capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOG_PATH": f"{d}/a.log"})
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertFalse(marker.exists(), "Ansible ran a lookup from a host's role_vars")
+            self.assertEqual(out.stdout.count("lookup('pipe'"), 2, out.stdout)
 
 
 class RecordData(unittest.TestCase):

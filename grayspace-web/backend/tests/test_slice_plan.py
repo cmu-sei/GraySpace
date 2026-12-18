@@ -295,6 +295,67 @@ class Findings(unittest.TestCase):
         _, findings = resolve(spec(role_vars={"ghosts-client": api}))
         self.assertNotIn("MISSING_ROLE_VAR", codes(findings))
 
+    def test_a_hosts_own_client_url_stands_in_for_a_built_in_client(self):
+        """A host on an image without the client may bring its own client_url; the finding is the
+        host's when another such host has none."""
+        api = {"ghosts-client": {"api_url": "http://ghosts.mgmt.example:5000/api"}}
+        ws = {"segment": "lan", "roles": ["ghosts-client"]}
+        own = {"role_vars": {"ghosts-client": {"client_url": "http://files/c.zip"}}}
+        built_in = {**ws, "name": "g", "image": "grayspace-ghosts-lxc"}
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a", "image": "grayspace-ubuntu-lxc", **own}, built_in], role_vars=api))
+        self.assertEqual(codes(findings), [])
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a", "image": "grayspace-ubuntu-lxc", **own},
+                                          {**ws, "name": "b", "image": "grayspace-debian-lxc"}, built_in], role_vars=api))
+        self.assertEqual([(f.code, f.path, f.message) for f in findings if f.severity == "error"],
+                         [("MISSING_ROLE_VAR", "hosts[1].role_vars.ghosts-client.client_url",
+                           "Role 'ghosts-client' needs client_url for b, which other hosts set themselves: grayspace-debian-lxc has "
+                           "no built-in ghosts-client (grayspace-ghosts-lxc has)")])
+
+    def test_a_hosts_own_value_satisfies_a_required_role_var(self):
+        """A required variable needs a value for every host with the role, the enclave's or its own:
+        the finding is the enclave's when no host has one, and the host's when others do."""
+        own = {"ghosts-client": {"client_url": "http://files/a.tgz"}}
+        api = {"ghosts-client": {"api_url": "http://ghosts/api"}}
+        ws = {"segment": "lan", "image": "grayspace-ubuntu-lxc", "roles": ["ghosts-client"]}
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a", "role_vars": own}, {**ws, "name": "b", "role_vars": own}], role_vars=api))
+        self.assertEqual(codes(findings), [])
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a", "role_vars": own}, {**ws, "name": "b"}, {"name": "c", "segment": "lan",
+                                          "image": "grayspace-ubuntu-lxc"}], role_vars=api))
+        self.assertEqual([(f.code, f.path) for f in findings if f.severity == "error"],
+                         [("MISSING_ROLE_VAR", "hosts[1].role_vars.ghosts-client.client_url")])
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a"}, {**ws, "name": "b"}], role_vars=api))
+        self.assertEqual([(f.code, f.path) for f in findings if f.severity == "error"],
+                         [("MISSING_ROLE_VAR", "role_vars.ghosts-client.client_url")])
+        # The enclave's value is every host's
+        _, findings = resolve(spec(hosts=[{**ws, "name": "a"}, {**ws, "name": "b", "role_vars": own}],
+                                   role_vars={"ghosts-client": {"client_url": "u", "api_url": "a"}}))
+        self.assertEqual(codes(findings), [])
+
+    def test_a_host_cant_set_an_enclave_wide_role_var(self):
+        """api_url and api_host make every ghosts-client host's management route and firewall rule,
+        and a directory is the enclave's: per_host: false in the role's metadata."""
+        self.assertFalse(ROLES["ghosts-client"].variables["api_url"].per_host)
+        self.assertFalse(ROLES["ghosts-client"].variables["api_host"].per_host)
+        self.assertTrue(ROLES["ghosts-client"].variables["timeline"].per_host)
+        self.assertEqual({v.per_host for v in ROLES["ad-dc"].variables.values()}, {False})
+        ws = {"name": "ws", "segment": "lan", "image": "grayspace-ubuntu-lxc", "roles": ["ghosts-client"]}
+        enclave = {"ghosts-client": {"client_url": "u", "api_url": "http://ghosts/api"}}
+        self.assertFinding(spec(hosts=[{**ws, "role_vars": {"ghosts-client": {"api_url": "http://other/api"}}}], role_vars=enclave),
+                           "ENCLAVE_WIDE_ROLE_VAR", "hosts[0].role_vars.ghosts-client.api_url")
+        # Nor does a host's value stand in for the enclave's
+        _, findings = resolve(spec(hosts=[{**ws, "role_vars": {"ghosts-client": {"api_url": "http://other/api", "client_url": "u"}}}]))
+        self.assertEqual(sorted((f.code, f.path) for f in findings if f.severity == "error"),
+                         [("ENCLAVE_WIDE_ROLE_VAR", "hosts[0].role_vars.ghosts-client.api_url"),
+                          ("MISSING_ROLE_VAR", "role_vars.ghosts-client.api_url")])
+
+    def test_a_hosts_vars_for_a_role_it_lacks_are_ignored(self):
+        hosts = [{"name": "ws", "segment": "lan", "image": "grayspace-ubuntu-lxc", "roles": ["web"],
+                  "role_vars": {"file": {"share_name": "x"}, "nope": {"a": 1}, "web": {"site_title": "Intranet"}}}]
+        alloc, findings = resolve(spec(hosts=hosts))
+        self.assertIsNotNone(alloc)
+        self.assertEqual(sorted((f.code, f.path) for f in findings if f.severity == "warning"),
+                         [("UNKNOWN_ROLE", "hosts[0].role_vars.nope"), ("UNUSED_ROLE_VARS", "hosts[0].role_vars.file")])
+
     def test_unsupported_features(self):
         dual_nat = [{"name": "hq", "attach": [{"router": "lum-chi"}, {"router": "are-chi"}], "segments": [{"name": "lan"}]}]
         self.assertFinding(spec(sites=dual_nat), "UNSUPPORTED_FEATURE", "sites[0].attach")

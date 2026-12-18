@@ -255,6 +255,44 @@ class RoleFacts(unittest.TestCase):
                     self.assertEqual(facts["pkg"], pkg, g)
 
 
+    def test_role_vars(self):
+        """gs_role_vars, what the roles read: the enclave's role_vars, with a host's own roles in
+        place of the enclave's."""
+        v = json.loads((GOLDEN / "mixed-distros.vars.json").read_text())
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        guests = list(v["slice_edges"]) + list(v["slice_hosts"])
+        (work / "inv.ini").write_text("[all]\n" + "\n".join(f"{g} ansible_connection=local" for g in guests) + "\n")
+        (work / "vars.json").write_text(json.dumps(v))
+        (work / "play.yml").write_text(f"""
+- hosts: all
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_tasks: {ROOT / 'ansible' / 'roles' / 'grayspace-host' / 'tasks' / 'facts.yml'}
+    - ansible.builtin.set_fact:
+        file_share: "{{{{ (gs_role_vars.file | default({{}})).share_name | default('shared') }}}}"
+    - ansible.builtin.copy:
+        dest: "{work}/{{{{ inventory_hostname }}}}.json"
+        content: "{{{{ {{'vars': gs_role_vars, 'share': file_share}} | to_json }}}}"
+      delegate_to: localhost
+""")
+        r = subprocess.run(["ansible-playbook", "-i", str(work / "inv.ini"), "-e", f"@{work / 'vars.json'}", str(work / "play.yml")],
+                           capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOG_PATH": str(work / "a.log")})
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:])
+        facts = {g: json.loads((work / f"{g}.json").read_text()) for g in guests}
+        enclave = v["slice_role_vars"]
+        self.assertEqual(facts["md-files"]["vars"], {**enclave, "file": {"share_name": "staff"}})
+        self.assertEqual((facts["md-files"]["share"], facts["md-archive"]["share"], facts["md-mail"]["share"]), ("staff", "archive", "shared"))
+        for g in ("md-dc", "md-mail", "md-intranet", "md-office-edge"):
+            self.assertEqual(facts[g]["vars"], enclave, g)
+
+    def test_roles_read_the_hosts_role_vars(self):
+        """No role reads slice_role_vars itself: a host's own values would be lost."""
+        for path in sorted((ROOT / "ansible" / "roles").rglob("*")):
+            if path.is_file() and path.suffix in (".yml", ".j2") and "slice_role_vars" in path.read_text():
+                self.assertEqual(path.relative_to(ROOT / "ansible" / "roles").as_posix(), "grayspace-host/tasks/facts.yml")
+
+
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible is not installed")
 class Playbooks(unittest.TestCase):
     def test_syntax(self):

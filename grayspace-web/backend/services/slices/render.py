@@ -252,20 +252,39 @@ def dns_names(spec) -> Dict[str, List[str]]:
     return out
 
 
+def effective_role_vars(enclave: dict, host: dict, roles: Iterable[str]) -> dict:
+    """A host's variables for the roles it overrides (Host.role_vars), each role's whole set: the
+    enclave's values with the host's replacing them variable by variable. A value is replaced
+    whole (lists and objects are not merged). Roles the host doesn't have, and roles it sets
+    nothing for, are left out: the enclave's apply as they are."""
+    roles = set(roles)
+    return {role: {**(enclave.get(role) or {}), **values} for role, values in host.items() if values and role in roles}
+
+
+def host_role_vars(spec) -> Dict[str, dict]:
+    """A spec's per-host role variables, by the host's name in the spec (HostAllocation.spec_name)."""
+    return {h.name: h.role_vars for h in spec.hosts if h.role_vars}
+
+
 def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca_bundle: Optional[str],
                  certificates: Dict[str, dict], neighbors: Optional[Dict[str, list]] = None,
-                 desktop_passwords: Optional[Dict[str, str]] = None, *, deployment: str = "", enclave: str = "",
+                 desktop_passwords: Optional[Dict[str, str]] = None,
+                 host_role_vars: Optional[Dict[str, dict]] = None, *, deployment: str = "", enclave: str = "",
                  names: Optional[Dict[str, List[str]]] = None) -> dict:
     """ansible/slice-inventory/<id>.vars.json, passed with -e @: everything roles need per host.
 
     certificates: {hostname: {cert, key}} file paths. neighbors: {edge: [{ip, asn, router}]} for
     routed sites' BGP sessions with base routers. desktop_passwords: {hostname: password} for
-    desktop hosts (services/slices/desktop.py); the vars file is written 0600. deployment (its ID),
-    enclave (the slug) and names ({host name: its DNS names}, dns_names) are for the guests' login
-    message (grayspace-host's motd.yml).
+    desktop hosts (services/slices/desktop.py); the vars file is written 0600. host_role_vars:
+    {spec host name: its role_vars}; a host with some gets role_vars, which grayspace-host's
+    facts.yml puts over slice_role_vars (gs_role_vars, what the roles read), and a host without
+    renders as it did before hosts had any. deployment (its ID), enclave (the slug) and names
+    ({host name: its DNS names}, dns_names) are for the guests' login message (grayspace-host's
+    motd.yml).
     """
     neighbors = neighbors or {}
     desktop_passwords = desktop_passwords or {}
+    host_role_vars = host_role_vars or {}
     names = names or {}
     edges = {}
     for site in alloc.sites:
@@ -309,6 +328,9 @@ def ansible_vars(alloc: Allocation, spec_role_vars: dict, domains: List[str], ca
         }
         if h.hostname in desktop_passwords:
             hosts[h.hostname]["desktop_password"] = desktop_passwords[h.hostname]
+        overrides = effective_role_vars(spec_role_vars, host_role_vars.get(h.spec_name) or {}, h.roles)
+        if overrides:
+            hosts[h.hostname]["role_vars"] = overrides
     return {
         "slice_instance": alloc.prefix,
         "slice_deployment": deployment,
