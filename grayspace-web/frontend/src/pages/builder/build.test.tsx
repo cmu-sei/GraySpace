@@ -7,6 +7,7 @@ import { DeploymentsProvider } from '../../shell/DeploymentsProvider';
 import { deployment, fakeServer, SilentWebSocket } from '../../testing';
 import { EnclaveSpec } from '../../types/build';
 import { BuildWizard } from './BuildWizard';
+import { newNames } from './CertificatesStep';
 import { DnsStep } from './DnsStep';
 import { ReadinessChecks } from './ReadinessChecks';
 import { Builder } from './useBuilder';
@@ -99,6 +100,18 @@ describe('the DNS step', () => {
     expect(screen.getByText("Records outside the enclave's domains")).toBeInTheDocument();
     fireEvent.change(screen.getAllByLabelText('Domain')[0], { target: { value: 'meridian.com' } });
     expect(changes[changes.length - 1].dns!.records!.map((r) => r.name)).toEqual(['www.meridian.com', 'mail.corp.net', 'stray.org']);
+  });
+});
+
+describe('a new certificate', () => {
+  const domains = [{ domain: 'bank.com', hosting_server: 'dns-cloudflare' }];
+  it('names a record the enclave has, the host\'s own first', () => {
+    // www.<domain> without a www record was a name nothing resolved (UNREACHABLE_RECORD)
+    const records = [{ name: '*.bank.com', host: 'web01' }, { name: 'portal.bank.com', host: 'web02' }, { name: 'web.bank.com', host: 'web01' }];
+    expect(newNames({ ...BANK, dns: { domains, records } }, 'web01')).toEqual(['web.bank.com']);
+    expect(newNames({ ...BANK, dns: { domains, records } }, 'db01')).toEqual(['portal.bank.com']);
+    expect(newNames({ ...BANK, dns: { domains, records: [] } }, 'web01')).toEqual(['www.bank.com']);
+    expect(newNames({ ...BANK, dns: undefined }, 'web01')).toEqual([]);
   });
 });
 

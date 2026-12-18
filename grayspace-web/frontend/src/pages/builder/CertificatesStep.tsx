@@ -6,6 +6,15 @@ import { Tip } from '../../components/Tip';
 import { toList } from './parts';
 import { Builder } from './useBuilder';
 
+/** A new certificate's names: a name the enclave resolves (the host's own record first), since a name without a record
+ * reaches nothing; www under the first domain only when there are no records yet. */
+export const newNames = (spec: EnclaveSpec, host?: string): string[] => {
+  const records = (spec.dns?.records || []).filter((r) => r.name && !r.name.startsWith('*.'));
+  const name = (records.find((r) => host && r.host === host) || records[0])?.name
+    || (spec.dns?.domains?.[0]?.domain ? `www.${spec.dns.domains[0].domain}` : '');
+  return name ? [name] : [];
+};
+
 export const CertificatesStep: React.FC<{ b: Builder; readOnly: boolean; live: boolean }> = ({ b, readOnly, live }) => {
   const cas = b.capabilities?.cas || [];
   const chosen = b.enclaves.map((e) => b.specs[e.slug]).filter(Boolean) as EnclaveSpec[];
@@ -65,7 +74,7 @@ export const CertificatesStep: React.FC<{ b: Builder; readOnly: boolean; live: b
               ))}</tbody>
             </table>
             {!locked && <button className="gs-btn ghost sm" style={{ marginTop: 6 }}
-              onClick={() => setTls([...tls, { host: hosts[0] || '', names: [spec.dns?.domains?.[0] ? `www.${spec.dns.domains[0].domain}` : ''].filter(Boolean), ca: cas[0]?.hostname || '' }])}>
+              onClick={() => setTls([...tls, { host: hosts[0] || '', names: newNames(spec, hosts[0]), ca: cas[0]?.hostname || '' }])}>
               ＋ Certificate
             </button>}
           </div>
