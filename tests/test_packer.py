@@ -1,7 +1,7 @@
 """packer validate on the Windows slice template (packer/windows/) and the GraySpace images
 (packer/alpine-lxc/, packer/desktop-lxc/, packer/kali-desktop-lxc/, and the enclave host images, one HostImage each),
-that each host image has its roles' packages, and that every image records what it is and has the
-GraySpace login message."""
+that each host image has its roles' packages, that every image records what it is and has the
+GraySpace login message, and that the GHOSTS image has the pinned client where the role looks for it."""
 
 import re
 import shutil
@@ -17,6 +17,7 @@ WINDOWS = ROOT / "packer" / "windows"
 ALPINE = ROOT / "packer" / "alpine-lxc"
 DESKTOP = ROOT / "packer" / "desktop-lxc"
 UBUNTU_LXC = ROOT / "packer" / "ubuntu-lxc"
+GHOSTS_LXC = ROOT / "packer" / "ghosts-lxc"
 UBUNTU_VM = ROOT / "packer" / "ubuntu-vm"
 DEBIAN_LXC = ROOT / "packer" / "debian-lxc"
 DEBIAN_VM = ROOT / "packer" / "debian-vm"
@@ -189,6 +190,7 @@ class HostImage:
     image_type: str  # lxc or vm: the roles whose image_types allow it
     os_family: str  # the roles whose os_families have it
     package_manager = "apt"
+    provision: Path = None  # the script that installs its packages, when not its own
 
     @unittest.skipUnless(shutil.which("packer"), "packer is not installed")
     def test_validate(self):
@@ -209,7 +211,7 @@ class HostImage:
 
     def test_the_image_has_the_roles_packages(self):
         """A role skips its install (and the package index download) only when the image has all of it."""
-        installed = provisioned_packages(self.directory / "scripts" / "provision.sh")
+        installed = provisioned_packages(self.provision or self.directory / "scripts" / "provision.sh")
         names = rpm_names() if self.package_manager == "dnf" else {}
         packages = role_packages(self.image_type, self.os_family)
         self.assertIn("dns", packages)
@@ -223,6 +225,65 @@ class HostImage:
 class UbuntuLxcImage(HostImage, unittest.TestCase):
     directory, catalog, extension, image_type = UBUNTU_LXC, "grayspace-ubuntu-lxc", "tar.zst", "lxc"
     os_family = "ubuntu"
+
+
+class GhostsLxcImage(HostImage, unittest.TestCase):
+    """The Ubuntu LXC image with the GHOSTS client built in."""
+    directory, catalog, extension, image_type = GHOSTS_LXC, "grayspace-ghosts-lxc", "tar.zst", "lxc"
+    os_family = "ubuntu"
+    provision = UBUNTU_LXC / "scripts" / "provision.sh"
+
+    def setUp(self):
+        self.template = (GHOSTS_LXC / "ghosts-lxc.pkr.hcl").read_text()
+        self.script = (GHOSTS_LXC / "scripts" / "provision.sh").read_text()
+        self.versions = yaml.safe_load((ROOT / "ansible" / "versions.yml").read_text())
+
+    def test_it_is_the_ubuntu_lxc_image_and_then_the_client(self):
+        """It runs the Ubuntu LXC image's provisioning, not a copy of it, under its own name."""
+        ubuntu = self.template.index('script           = "${path.root}/../ubuntu-lxc/scripts/provision.sh"')
+        own = self.template.index('script = "${path.root}/scripts/provision.sh"')
+        self.assertLess(ubuntu, own)
+        self.assertIn('"IMAGE_NAME=grayspace-ghosts-lxc"', self.template)
+        self.assertNotIn("apt-get", self.script)
+
+    def test_the_client_is_the_pinned_release(self):
+        """ansible/versions.yml pins the release; the build takes that one, checked, and the image's
+        version and catalog description name it."""
+        version = str(self.versions["ghosts_client_version"])
+        self.assertEqual(variable_default(self.template, "ghosts_client_version"), version)
+        self.assertEqual(variable_default(self.template, "ghosts_client_sha256"), self.versions["ghosts_client_sha256"])
+        self.assertRegex(self.versions["ghosts_client_sha256"], r"^[0-9a-f]{64}$")
+        url = self.versions["ghosts_client_url"].replace("{{ ghosts_client_version }}", "${GHOSTS_CLIENT_VERSION}")
+        self.assertIn(f'url="{url}"', self.script)
+        self.assertIn('echo "${GHOSTS_CLIENT_SHA256}  /tmp/client-release.zip" | sha256sum -c -', self.script)
+        self.assertRegex(variable_default(self.template, "image_version"), rf"^24\.04-{re.escape(version)}-\d+$")
+        row = next(line for line in (ROOT / "images" / "images.csv").read_text().splitlines() if line.startswith("grayspace-ghosts-lxc,"))
+        self.assertIn(f"GHOSTS client {version} built in", row)
+        self.assertEqual(row.split(",")[7], "ghosts-client")  # the feature the plan reads (plan.IMAGE_PROVIDES)
+
+    def test_the_client_is_where_the_role_puts_it(self):
+        """The role unpacks a client_url in ghosts_install_dir and finds the program and its
+        configuration there; the image's client is found the same way, and its unit is the role's."""
+        role = ROOT / "ansible" / "roles" / "ghosts-client"
+        install_dir = yaml.safe_load((role / "defaults" / "main.yml").read_text())["ghosts_install_dir"]
+        self.assertIn(f"\ndir={install_dir}\n", self.script)
+        self.assertIn('unzip -q /tmp/client-release.zip -d "$dir"', self.script)
+        program = re.search(r'\nprogram="\$dir/(\S+)"\n', self.script).group(1)
+        self.assertEqual(program.rsplit("/", 1)[-1], "Ghosts.Client.Universal")  # the role's default executable
+        unit = (GHOSTS_LXC / "files" / "ghosts-client.service").read_text()
+        rendered = (role / "templates" / "ghosts-client.service.j2").read_text() \
+            .replace("{{ ghosts_executable | dirname }}", f"{install_dir}/{program}".rsplit("/", 1)[0]) \
+            .replace("{{ ghosts_executable }}", f"{install_dir}/{program}").replace(" slice {{ slice_instance }}", "")
+        self.assertNotIn("{{", rendered)
+        self.assertEqual(unit[unit.index("[Unit]"):], rendered)
+        # The role reads this to skip its download, and nothing of an instance is in the image
+        tasks = (role / "tasks" / "linux.yml").read_text()
+        self.assertIn("cmd: cat /etc/grayspace/ghosts-client", tasks)
+        self.assertIn("> /etc/grayspace/ghosts-client", self.script)
+        code = "\n".join(line for line in self.script.splitlines() if not line.lstrip().startswith("#"))
+        # The unit is installed, not enabled or started, and the client's configuration is the role's to write
+        self.assertNotIn("systemctl", code)
+        self.assertNotIn(">", code.replace("> /etc/grayspace/ghosts-client", "").replace(">&2", ""))
 
 
 class UbuntuVmImage(HostImage, unittest.TestCase):
@@ -254,7 +315,7 @@ class DockerBuilds(unittest.TestCase):
     def test_the_provisioners_set_a_umask(self):
         """Packer's Docker provisioner runs scripts with umask 0, which left world-writable files in
         the images (/etc/grayspace/image, the desktop's apt keyring)."""
-        for directory in (UBUNTU_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC, KALI_DESKTOP):
+        for directory in (UBUNTU_LXC, GHOSTS_LXC, DEBIAN_LXC, DESKTOP, ROCKY_LXC, KALI_DESKTOP):
             with self.subTest(image=directory.name):
                 self.assertRegex((directory / "scripts" / "provision.sh").read_text(), r"\numask 022\n")
 
@@ -270,7 +331,10 @@ class LoginMessage(unittest.TestCase):
         ALPINE: "grayspace-alpine", DESKTOP: "grayspace-desktop", KALI_DESKTOP: "grayspace-kali-desktop",
         UBUNTU_LXC: "grayspace-ubuntu-lxc", UBUNTU_VM: "grayspace-ubuntu-vm", DEBIAN_LXC: "grayspace-debian-lxc",
         DEBIAN_VM: "grayspace-debian-vm", ROCKY_LXC: "grayspace-rocky-lxc", ROCKY_VM: "grayspace-rocky-vm",
+        GHOSTS_LXC: "grayspace-ghosts-lxc",
     }
+    # The GHOSTS image runs the Ubuntu LXC image's provisioning: that script takes the name from the template
+    NAMED_BY_TEMPLATE = {UBUNTU_LXC: UBUNTU_LXC, GHOSTS_LXC: UBUNTU_LXC}
 
     def test_every_image_is_covered(self):
         built = {p.parent for p in (ROOT / "packer").glob("*/*.pkr.hcl")} - {WINDOWS}
@@ -285,8 +349,12 @@ class LoginMessage(unittest.TestCase):
                 self.assertIn(f'"{self.SOURCE}"', template)
                 self.assertRegex(template, r'destination\s*=\s*"/tmp/(motd\.sh)?"')
                 self.assertIn('"IMAGE_VERSION=${var.image_version}"', template)
-                provision = (directory / "scripts" / "provision.sh").read_text()
-                self.assertIn(f'\nsh /tmp/motd.sh {name} "$IMAGE_VERSION"\n', provision)
+                provision = (self.NAMED_BY_TEMPLATE.get(directory, directory) / "scripts" / "provision.sh").read_text()
+                if directory in self.NAMED_BY_TEMPLATE:
+                    self.assertIn(f'"IMAGE_NAME={name}"', template)
+                    self.assertIn('\nsh /tmp/motd.sh "$IMAGE_NAME" "$IMAGE_VERSION"\n', provision)
+                else:
+                    self.assertIn(f'\nsh /tmp/motd.sh {name} "$IMAGE_VERSION"\n', provision)
                 # Nothing else writes the file, so the name in the catalog is the one recorded
                 self.assertNotIn("> /etc/grayspace/image", provision)
 

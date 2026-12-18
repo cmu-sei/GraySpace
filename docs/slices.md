@@ -167,7 +167,7 @@ warning doesn't.
 | `UNKNOWN_SEGMENT`, `UNKNOWN_HOST`, `UNKNOWN_DOMAIN`, `UNKNOWN_LINK` | A reference to something the spec or core doesn't have |
 | `UNKNOWN_IMAGE`, `UNKNOWN_ROLE` | Not in the catalog (`GET /api/v1/images`, `/roles`) |
 | `INCOMPATIBLE_ROLE` | The role doesn't support the image's OS family or type (a role's `image_types`, e.g. `ad-dc` runs only on VMs); OCI images take no roles |
-| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing |
+| `MISSING_ROLE_VAR` | A role's required `role_vars` entry is missing, or `ghosts-client`'s `client_url` while one of its hosts is on an image without the client built in (any but `grayspace-ghosts-lxc`) |
 | `UNSUPPORTED_FEATURE` | A feature this GraySpace doesn't build (see `slice_features` in `/capabilities`), dual-homing a NAT site, or a certificate for an image that can't serve one |
 | `HOSTNAME_TAKEN`, `PREFIX_TAKEN` | Used by the core or another live instance |
 | `UNKNOWN_TLD`, `UNKNOWN_HOSTING_SERVER`, `UNKNOWN_CA` | Not in the deployed core |
@@ -203,6 +203,16 @@ their instance is created again.
 24.04 template with the packages of the roles that run in a container (`dns`, `file`, `mail`, `web`,
 `ghosts-client`) and their services off, so configuring needs no package index download either. It
 replaced Proxmox's stock `ubuntu-22.04-lxc`, which the catalog no longer has.
+
+`grayspace-ghosts-lxc` (`packer/ghosts-lxc/`) is that container with the GHOSTS client built in:
+the Universal client of a GHOSTS release (9.9.2, pinned with its checksum in `ansible/versions.yml`;
+the image's version, `24.04-9.9.2-1`, carries it), unpacked in `/opt/ghosts` where the
+`ghosts-client` role unpacks a `client_url`. Its hosts need no `client_url` and download nothing:
+the role finds the client (`/etc/grayspace/ghosts-client` says which), writes its configuration and
+starts it. Nothing of an instance is in the image: no API address, and no client ID, since the
+client never runs in the build. The image has the `ghosts-client` feature, which is what the plan
+reads; a host with the role on any other image still needs `client_url` (`MISSING_ROLE_VAR`), and
+the builder says so, naming the image.
 
 `grayspace-ubuntu-vm` (`packer/ubuntu-vm/`) is the VM for hosts whose roles need one (`ad-dc`), or
 any Ubuntu server host: Ubuntu 24.04 with the QEMU guest agent (stock cloud images lack it, and
@@ -262,7 +272,7 @@ the image types they run on when not every type (`image_types`: `ad-dc` needs a 
 | Role | OS families | Does |
 |---|---|---|
 | `web` | ubuntu, debian, rocky | nginx with a placeholder page; HTTPS when the host has a certificate |
-| `ghosts-client` | ubuntu, debian, rocky, kali, windows | Downloads the GHOSTS client from `client_url`, writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
+| `ghosts-client` | ubuntu, debian, rocky, kali, windows | Uses the GHOSTS client the image has (`grayspace-ghosts-lxc`), or downloads it from `client_url` (needed for hosts on any other image; a host on `grayspace-ghosts-lxc` keeps the image's client either way). Writes `application.json` with `ApiRootUrl` = `api_url` and `Id.Format: hostname`, runs it as a service. `api_host` stays reachable over management. With the management firewall on, only a GHOSTS API the Proxmox connection lists in `ghosts_api` is reachable |
 | `mail` | ubuntu, debian, rocky | Postfix and Dovecot for `domain` (default the slice's first domain), mailboxes from `users` |
 | `dns` | ubuntu, debian, rocky | Authoritative for `<prefix>.internal` (every host of the site), forwarding to the host's resolver: BIND, or Samba's DNS on a host that also has `ad-dc` (both need port 53) |
 | `file` | ubuntu, debian, rocky | A Samba share |

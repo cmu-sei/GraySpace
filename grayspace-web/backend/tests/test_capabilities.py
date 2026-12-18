@@ -46,7 +46,7 @@ class GetCapabilities(Api):
     def test_deployed_full(self):
         body = self.get("/api/v1/capabilities").json()
         self.assertEqual(body["base"], {"name": SHIPPED, "csv_sha256": SHA, "scope": "full"})
-        self.assertEqual({i["name"] for i in body["images"]}, {"grayspace-alpine", "grayspace-desktop", "grayspace-ubuntu-vm", "grayspace-ubuntu-lxc",
+        self.assertEqual({i["name"] for i in body["images"]}, {"grayspace-alpine", "grayspace-desktop", "grayspace-ubuntu-vm", "grayspace-ubuntu-lxc", "grayspace-ghosts-lxc",
                                                                   "grayspace-debian-lxc", "grayspace-debian-vm",
                                                                   "grayspace-rocky-lxc", "grayspace-rocky-vm", "grayspace-kali-desktop", "ghosts-pandora"})
         versions = {i["name"]: i["os_version"] for i in body["images"]}

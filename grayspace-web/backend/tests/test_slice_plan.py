@@ -269,6 +269,32 @@ class Findings(unittest.TestCase):
         f = self.assertFinding(spec(hosts=hosts), "MISSING_ROLE_VAR")
         self.assertIn(f.path, ("role_vars.ghosts-client.client_url", "role_vars.ghosts-client.api_url"))
 
+    def test_the_ghosts_image_needs_no_client_url(self):
+        """An image with the ghosts-client feature has the client built in; every other image's hosts
+        (Windows ones too) need client_url, as before the image."""
+        def missing(images, role_vars, catalog=IMAGES):
+            hosts = [{"name": f"ws{i}", "segment": "lan", "image": image, "roles": ["ghosts-client"]} for i, image in enumerate(images)]
+            _, findings = resolve(spec(hosts=hosts, role_vars={"ghosts-client": role_vars}), images=catalog)
+            return {f.path.rsplit(".", 1)[-1]: f for f in findings if f.code == "MISSING_ROLE_VAR"}
+
+        api = {"api_url": "http://ghosts.mgmt.example:5000/api"}
+        self.assertIn("ghosts-client", IMAGES["grayspace-ghosts-lxc"].features)
+        self.assertFalse(catalog.roles()["ghosts-client"].variables["client_url"].required)
+        self.assertEqual(missing(["grayspace-ghosts-lxc"], api), {})
+        self.assertEqual(list(missing(["grayspace-ghosts-lxc"], {})), ["api_url"])
+        # One host on another image is enough to need it, and the finding names it
+        f = missing(["grayspace-ghosts-lxc", "grayspace-ubuntu-lxc", "grayspace-debian-lxc"], api)["client_url"]
+        self.assertEqual(f.path, "role_vars.ghosts-client.client_url")
+        self.assertEqual(f.message, "Role 'ghosts-client' needs client_url for ws1, ws2: grayspace-debian-lxc, grayspace-ubuntu-lxc have "
+                                    "no built-in ghosts-client (grayspace-ghosts-lxc has)")
+        self.assertEqual(missing(["grayspace-ghosts-lxc", "grayspace-ubuntu-lxc"], {**api, "client_url": "http://x/c.zip"}), {})
+        win = {**IMAGES, "win": Image(name="win", type="vm", os_family="windows", source="template:9000", origin="local")}
+        self.assertIn("client_url", missing(["win"], api, win))
+        # An unknown image has its own finding, and no host uses the role: nothing to ask for
+        self.assertEqual(missing(["nope"], api), {})
+        _, findings = resolve(spec(role_vars={"ghosts-client": api}))
+        self.assertNotIn("MISSING_ROLE_VAR", codes(findings))
+
     def test_unsupported_features(self):
         dual_nat = [{"name": "hq", "attach": [{"router": "lum-chi"}, {"router": "are-chi"}], "segments": [{"name": "lan"}]}]
         self.assertFinding(spec(sites=dual_nat), "UNSUPPORTED_FEATURE", "sites[0].attach")

@@ -41,7 +41,7 @@ export interface Role { name: string; description: string; os_families: string[]
 
 export interface Capabilities {
   core: { name: string | null; csv_sha256: string; scope: string };
-  images: { name: string; type: string; os_family: string; description: string }[];
+  images: { name: string; type: string; os_family: string; description: string; features?: string[] }[];
   roles: Role[];
   dns: { tlds: string[]; hosting: { hostname: string; isp: string }[]; resolvers: { hostname: string }[] };
   cas: { hostname: string; name: string; isp: string }[];

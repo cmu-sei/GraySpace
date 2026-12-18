@@ -153,7 +153,7 @@ const Form: React.FC<EditorProps> = ({ spec, caps, readOnly, player, onChange })
           ＋ Host
         </button>
       )}
-      <RoleVariables spec={spec} roles={caps?.roles || []} disabled={disabled} onChange={onChange} />
+      <RoleVariables spec={spec} roles={caps?.roles || []} images={images} disabled={disabled} onChange={onChange} />
       <div className="gs-muted" style={{ marginTop: 10, fontSize: 11 }}>
         Link conditions, internet hosts and dual-homed sites are edited in YAML.
       </div>

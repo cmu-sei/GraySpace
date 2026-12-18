@@ -154,6 +154,21 @@ tasks:
       - packer init .
       - packer build -force .
 
+  image:build:ghosts-lxc:
+    desc: Build the GraySpace GHOSTS LXC template with Packer and Docker (packer/ghosts-lxc, the Ubuntu LXC template with the GHOSTS client of ansible/versions.yml; publish it at images/images.csv's grayspace-ghosts-lxc URL). Downloads the client from GitHub
+    dir: packer/ghosts-lxc
+    vars:
+      # Proxmox's Ubuntu template, the image's base (the Ubuntu LXC image's and the desktop's too)
+      PVE_TEMPLATE: http://download.proxmox.com/images/system/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
+      BASE_IMAGE: grayspace/pve-ubuntu:24.04
+    cmds:
+      - >-
+        docker image inspect {{.BASE_IMAGE}} > /dev/null 2>&1 || curl -fsSL {{.PVE_TEMPLATE}}
+        | docker run --rm -i --network=host -e http_proxy -e https_proxy -e no_proxy alpine:3.24 sh -c 'apk add -q zstd >/dev/null && zstd -dc'
+        | docker import - {{.BASE_IMAGE}}
+      - packer init .
+      - packer build -force .
+
   image:build:ubuntu-vm:
     desc: Build the GraySpace Ubuntu VM image with Packer and QEMU in a container (packer/ubuntu-vm; publish it at images/images.csv's grayspace-ubuntu-vm URL). KVM if the host has /dev/kvm, else software emulation (slow)
     cmds:

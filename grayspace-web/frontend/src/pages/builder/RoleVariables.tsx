@@ -5,9 +5,31 @@
  * Lists and objects (mail users, a GHOSTS timeline) are edited in YAML.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { EnclaveSpec, Role, RoleVariable } from '../../types/build';
+import { Capabilities, EnclaveSpec, Role, RoleVariable } from '../../types/build';
 
 type Vars = Record<string, Record<string, unknown>>;
+type Images = Capabilities['images'];
+
+/**
+ * Role variables an image can stand in for, as "role.variable": the image feature. Required only
+ * when a host with the role is on an image without the feature: grayspace-ghosts-lxc has the GHOSTS
+ * client built in, so its hosts need no client_url. The server's plan has the same (IMAGE_PROVIDES).
+ */
+const IMAGE_PROVIDES: Record<string, string> = { 'ghosts-client.client_url': 'ghosts-client' };
+
+/** The hosts with the role whose image doesn't provide role.name, when some image feature could. */
+const hostsWithout = (spec: EnclaveSpec, images: Images, role: string, name: string) => {
+  const feature = IMAGE_PROVIDES[`${role}.${name}`];
+  if (!feature) return [];
+  return (spec.hosts || []).filter((h) => {
+    const image = images.find((im) => im.name === h.image);
+    return (h.roles || []).includes(role) && image !== undefined && !(image.features || []).includes(feature);
+  });
+};
+
+/** Whether the enclave has to set role.name: the role requires it, or a host's image doesn't provide it. */
+const needed = (spec: EnclaveSpec, images: Images, role: string, name: string, meta: RoleVariable) =>
+  Boolean(meta.required) || hostsWithout(spec, images, role, name).length > 0;
 
 const SECRET = /password|secret|token/i;
 const structured = (v: unknown) => v !== null && typeof v === 'object';
@@ -30,12 +52,12 @@ export const withoutRole = (spec: EnclaveSpec, role: string): EnclaveSpec => {
   return Object.keys(vars).length ? { ...rest, role_vars: vars } : (rest as EnclaveSpec);
 };
 
-/** The required variables no value is set for, as role.name. */
-export const missingRoleVars = (spec: EnclaveSpec, roles: Role[]): string[] => {
+/** The variables the enclave has to set and no value is set for, as role.name. */
+export const missingRoleVars = (spec: EnclaveSpec, roles: Role[], images: Images = []): string[] => {
   const used = new Set((spec.hosts || []).flatMap((h) => h.roles || []));
   return roles.filter((r) => used.has(r.name)).flatMap((r) =>
     Object.entries(r.variables || {})
-      .filter(([name, v]) => v.required && spec.role_vars?.[r.name]?.[name] === undefined)
+      .filter(([name, v]) => needed(spec, images, r.name, name, v) && spec.role_vars?.[r.name]?.[name] === undefined)
       .map(([name]) => `${r.name}.${name}`));
 };
 
@@ -76,14 +98,14 @@ const Field: React.FC<{ role: string; name: string; meta: RoleVariable; value: u
   );
 };
 
-export const RoleVariables: React.FC<{ spec: EnclaveSpec; roles: Role[]; disabled: boolean; onChange: (s: EnclaveSpec) => void }> = ({
-  spec, roles, disabled, onChange,
+export const RoleVariables: React.FC<{ spec: EnclaveSpec; roles: Role[]; images?: Images; disabled: boolean; onChange: (s: EnclaveSpec) => void }> = ({
+  spec, roles, images = [], disabled, onChange,
 }) => {
   const hosts = spec.hosts || [];
   const vars = spec.role_vars || {};
   const used = roles.filter((r) => hosts.some((h) => (h.roles || []).includes(r.name)) && Object.keys(r.variables || {}).length);
   const unused = Object.keys(vars).filter((name) => !hosts.some((h) => (h.roles || []).includes(name)));
-  const missing = missingRoleVars(spec, roles);
+  const missing = missingRoleVars(spec, roles, images);
 
   // Opens by itself when a required value goes missing (a role was added), and otherwise as left
   const [open, setOpen] = useState(missing.length > 0);
@@ -98,6 +120,14 @@ export const RoleVariables: React.FC<{ spec: EnclaveSpec; roles: Role[]; disable
     ? `${missing.length} required ${missing.length === 1 ? 'value' : 'values'} not set`
     : `${used.length} ${used.length === 1 ? 'role' : 'roles'}, all set`;
   const hostsOf = (role: string) => hosts.filter((h) => (h.roles || []).includes(role)).map((h) => (h.count && h.count > 1 ? `${h.name} ×${h.count}` : h.name));
+  // A value that is missing only because of some hosts' image: which hosts, and the images that need none
+  const builtIn = (role: string, name: string) => {
+    const without = hostsWithout(spec, images, role, name);
+    if (!without.length || vars[role]?.[name] !== undefined) return null;
+    const have = images.filter((im) => (im.features || []).includes(IMAGE_PROVIDES[`${role}.${name}`])).map((im) => im.name);
+    if (!have.length) return null;
+    return `Needed for ${without.map((h) => h.name).join(', ')}. ${have.join(', ')} ${have.length > 1 ? 'have' : 'has'} it built in: hosts on ${have.length > 1 ? 'them' : 'it'} need none.`;
+  };
 
   return (
     <div style={{ marginTop: 12 }}>
@@ -119,13 +149,16 @@ export const RoleVariables: React.FC<{ spec: EnclaveSpec; roles: Role[]; disable
                 {Object.entries(role.variables || {}).map(([name, meta]) => (
                   <tr key={name}>
                     <td className="gs-mono" style={{ width: 160, paddingLeft: 16 }}>
-                      {name}{meta.required && <span title="Required" style={{ color: 'var(--gs-bad)' }}> *</span>}
+                      {name}{needed(spec, images, role.name, name, meta) && <span title="Required" style={{ color: 'var(--gs-bad)' }}> *</span>}
                     </td>
                     <td style={{ width: 280 }}>
                       <Field role={role.name} name={name} meta={meta} value={vars[role.name]?.[name]} disabled={disabled}
                         onChange={(v) => onChange(withRoleVar(spec, role.name, name, v))} />
                     </td>
-                    <td className="gs-muted" style={{ fontSize: 11 }}>{meta.description}</td>
+                    <td className="gs-muted" style={{ fontSize: 11 }}>
+                      {meta.description}
+                      {builtIn(role.name, name) && <div role="note" style={{ color: 'var(--gs-text)' }}>{builtIn(role.name, name)}</div>}
+                    </td>
                   </tr>
                 ))}
               </React.Fragment>

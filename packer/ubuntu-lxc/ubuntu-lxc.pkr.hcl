@@ -76,7 +76,7 @@ build {
 
   provisioner "shell" {
     script           = "${path.root}/scripts/provision.sh"
-    environment_vars = concat(local.proxy_env, ["IMAGE_VERSION=${var.image_version}"])
+    environment_vars = concat(local.proxy_env, ["IMAGE_NAME=grayspace-ubuntu-lxc", "IMAGE_VERSION=${var.image_version}"])
   }
 
   # Docker leaves /.dockerenv in the export: strip-dockerenv.py drops it (tar --delete corrupted a

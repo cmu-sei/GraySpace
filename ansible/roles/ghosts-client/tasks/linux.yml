@@ -6,25 +6,47 @@
   vars:
     gs_packages: [unzip, tar, ca-certificates]
 
-- name: Create the install directory
-  ansible.builtin.file:
-    path: "{{ ghosts_install_dir }}"
-    state: directory
-    mode: "0755"
+# The GraySpace GHOSTS image (packer/ghosts-lxc) has the client unpacked in the install directory, as
+# the tasks below would leave it, and says which in this file. Its hosts keep that client whatever
+# client_url says: the enclave has one client_url, which is other hosts' (Windows clients, hosts on
+# other images)
+- name: Look for the client the image has
+  ansible.builtin.command:
+    cmd: cat /etc/grayspace/ghosts-client
+  register: ghosts_built_in
+  changed_when: false
+  failed_when: false
+  check_mode: false
 
-- name: Download the client
-  ansible.builtin.get_url:
-    url: "{{ ghosts.client_url }}"
-    dest: "{{ ghosts_install_dir }}/client-release{{ '.zip' if ghosts.client_url.endswith('.zip') else '.tar.gz' }}"
-    mode: "0644"
-  register: ghosts_download
+- name: Fail without a client
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s image has no GHOSTS client: set role_vars.ghosts-client.client_url,
+      or use an image that has one (grayspace-ghosts-lxc)
+  when: ghosts_built_in.rc != 0 and ghosts.client_url is not defined
 
-- name: Unpack the client
-  ansible.builtin.unarchive:
-    src: "{{ ghosts_download.dest }}"
-    dest: "{{ ghosts_install_dir }}"
-    remote_src: true
-  notify: Restart ghosts-client
+- name: Install the client from client_url
+  when: ghosts_built_in.rc != 0
+  block:
+    - name: Create the install directory
+      ansible.builtin.file:
+        path: "{{ ghosts_install_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the client
+      ansible.builtin.get_url:
+        url: "{{ ghosts.client_url }}"
+        dest: "{{ ghosts_install_dir }}/client-release{{ '.zip' if ghosts.client_url.endswith('.zip') else '.tar.gz' }}"
+        mode: "0644"
+      register: ghosts_download
+
+    - name: Unpack the client
+      ansible.builtin.unarchive:
+        src: "{{ ghosts_download.dest }}"
+        dest: "{{ ghosts_install_dir }}"
+        remote_src: true
+      notify: Restart ghosts-client
 
 - name: Find the client's shipped configuration
   ansible.builtin.find:
@@ -55,7 +77,9 @@
 
 - name: Fail when the archive has no client program
   ansible.builtin.fail:
-    msg: "{{ ghosts.client_url }} has no {{ ghosts_program }}; set role_vars.ghosts-client.executable"
+    msg: >-
+      {{ ghosts.client_url if ghosts_built_in.rc != 0 else 'The image\'s client in ' ~ ghosts_install_dir }} has no {{ ghosts_program }};
+      set role_vars.ghosts-client.executable
   when: ghosts_programs.matched == 0
 
 - name: Create the configuration directory
@@ -70,7 +94,8 @@
     content: "{{ ghosts_base_config | combine(ghosts_overrides, recursive=true) | to_nice_json }}"
     mode: "0644"
   vars:
-    ghosts_base_config: "{{ (ghosts_shipped.content | b64decode | from_json) if ghosts_configs.matched > 0 else {} }}"
+    # utf-8-sig: GHOSTS 9.9.2's application.json starts with a byte order mark, which from_json refuses
+    ghosts_base_config: "{{ (ghosts_shipped.content | b64decode(encoding='utf-8-sig') | from_json) if ghosts_configs.matched > 0 else {} }}"
     ghosts_overrides:
       ApiRootUrl: "{{ ghosts.api_url }}"
       Id:
