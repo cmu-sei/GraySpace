@@ -635,6 +635,21 @@ describe('the builder', () => {
       expect(calls.some((c) => c.url.includes('/api/v1/instances'))).toBe(false);
     });
 
+    it('draws its planned network when asked, as a picture with nothing to select', async () => {
+      review('create');
+      await screen.findByText('mb-hq-edge', undefined, { timeout: 3000 });
+      expect(screen.queryByRole('group', { name: 'Planned network of meridian-bank' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show the network' }));
+      const drawn = screen.getByRole('group', { name: 'Planned network of meridian-bank' });
+      expect(within(drawn).getByRole('img', { name: 'Core router lum-chi, Lumen, Chicago' })).toBeInTheDocument();
+      expect(within(drawn).getByRole('img', { name: /^Edge router mb-hq-edge, site hq, NAT, uplink 209.151.130.2 to lum-chi/ })).toBeInTheDocument();
+      expect(within(drawn).getByRole('img', { name: 'Host mb-web01, on hq-lan, roles web, 192.168.0.11, public 209.151.130.3' })).toBeInTheDocument();
+      expect(within(drawn).getAllByRole('img', { name: /^Host / })).toHaveLength(7);  // all of them, not the list's first rows
+      expect(within(drawn).queryByRole('button')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide the network' }));
+      expect(screen.queryByRole('group', { name: 'Planned network of meridian-bank' })).toBeNull();
+    });
+
     it('keeps it folded for an instance the plan keeps, with a link to its page', async () => {
       review('keep');
       const summary = await screen.findByText('What it is made of', undefined, { timeout: 3000 });

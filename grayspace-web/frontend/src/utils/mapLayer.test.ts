@@ -1,4 +1,4 @@
-import { applyFeatureUpdate, enclavesAt, fallbackLayer, featuresOfKind, mapEnclaves, pointLatLng, pointsToFit, readyToFit, toLatLngs, unwrapLine } from './mapLayer';
+import { applyFeatureUpdate, enclavesAt, fallbackLayer, featuresOfKind, isDoubleClick, mapEnclaves, nearestCopy, pointLatLng, pointsToFit, readyToFit, siteOverlayBox, toggleExpanded, toLatLngs, unwrapLine } from './mapLayer';
 import { Feature, FeatureCollection, Geometry } from '../types/slices';
 
 describe('unwrapLine', () => {
@@ -125,5 +125,41 @@ describe('enclaves on the map', () => {
     expect(pointsToFit([at('a', 'site', 170, 35), at('b', 'site', -170, 21)])).toEqual([[35, 170], [21, 190]]);
     expect(pointsToFit([at('b', 'site', -170, 21), at('a', 'site', 170, 35)])).toEqual([[21, -170], [35, -190]]);
     expect(pointsToFit([])).toEqual([]);
+  });
+});
+
+describe("a site's network on the map", () => {
+  it('is opened and closed by its id, leaving the others open', () => {
+    expect(toggleExpanded([], 'mb/hq')).toEqual(['mb/hq']);
+    expect(toggleExpanded(['mb/hq'], 'mb/branch')).toEqual(['mb/hq', 'mb/branch']);
+    expect(toggleExpanded(['mb/hq', 'mb/branch'], 'mb/hq')).toEqual(['mb/branch']);
+  });
+
+  it('is anchored on the world copy of its diamond nearest the center of the map', () => {
+    expect(nearestCopy(-87.6, 0)).toBe(-87.6);
+    expect(nearestCopy(139.7, -170)).toBeCloseTo(-220.3);  // Tokyo, seen from across the date line
+    expect(nearestCopy(-87.6, 300)).toBeCloseTo(272.4);
+    expect(nearestCopy(10, 190)).toBe(370);
+  });
+
+  it('opens on a double click that begins on the diamond: a second click soon after, at the same place on the screen', () => {
+    const first = { id: 'mb/hq', at: 1000, x: 400, y: 300 };
+    expect(isDoubleClick(first, 1200, 401, 299)).toBe(true);
+    expect(isDoubleClick(first, 1600, 400, 300)).toBe(false);  // two clicks
+    expect(isDoubleClick(first, 1200, 420, 300)).toBe(false);  // a click somewhere else
+    expect(isDoubleClick(first, 900, 400, 300)).toBe(false);
+    expect(isDoubleClick(null, 1200, 400, 300)).toBe(false);
+  });
+
+  it('fits its panel to the map, and brings its diamond only as far into view as the map has room for', () => {
+    expect(siteOverlayBox(1400, 800)).toEqual({ width: 680, height: 440, padTop: 550, padSide: 410 });
+    const small = siteOverlayBox(500, 400);
+    expect(small).toEqual({ width: 440, height: 220, padTop: 330, padSide: 230 });
+    expect(2 * small.padSide).toBeLessThan(500);
+    expect(small.padTop + 30).toBeLessThan(400);
+    const tiny = siteOverlayBox(200, 150);
+    expect(tiny.width).toBe(280);
+    expect(tiny.padTop).toBeLessThanOrEqual(110);
+    expect(tiny.padSide).toBeLessThanOrEqual(80);
   });
 });

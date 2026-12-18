@@ -5,15 +5,18 @@
  * great-circle link curves, ISP and link colors all come from the server, so this map and the
  * GHOSTS map draw the same thing. Features are drawn on multiple "world copies" so trans-Pacific
  * links are visible and the map scrolls seamlessly. Live link states (/ws) update by feature id.
+ * An expanded site's network (SiteNetwork) is a Leaflet popup at its diamond, which follows the
+ * map through pans and zooms and closes only when the site is collapsed.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { LatLngBounds } from 'leaflet';
 import { useTopologyStore } from '../stores/topologyStore';
 import { getLinkColor } from '../utils/colors';
 import { formatBGPType } from '../utils/formatters';
-import { featuresOfKind, LatLng, pointLatLng, routersOf, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
+import { featuresOfKind, isDoubleClick, LatLng, MarkerClick, nearestCopy, pointLatLng, routersOf, siteOverlayBox, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
+import { SiteNetwork } from './topology/SiteNetwork';
 import { Link } from '../types';
 import { Feature, FeatureCollection } from '../types/slices';
 
@@ -30,6 +33,10 @@ interface MapViewProps {
   /** The selected instance: all its markers and attachment lines are highlighted */
   selectedEnclave?: string | null;
   onOpenConsole?: (hostname: string) => void;
+  /** The sites (feature ids, instance/site) whose network is open at their diamond */
+  expandedSites?: string[];
+  /** A site's diamond was double-clicked, or its open network's collapse control used: open it, or close it */
+  onToggleSite?: (site: string) => void;
   /** Whether the map is on screen. The workspace keeps it mounted but hidden on other tabs. */
   visible?: boolean;
   /** A layer to draw instead of the deployment's (a base version's preview): no live state, nothing attached */
@@ -84,6 +91,71 @@ const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null; fit
     }
   }, [fitTo, map]);
 
+  return null;
+};
+
+// A site's network in a panel anchored at its diamond. A popup rather than an element of our own:
+// Leaflet moves it with the map (through zoom animations too) and keeps clicks, double-clicks and
+// the wheel inside it from reaching the map. Nothing closes it but its collapse control (no
+// autoClose, closeOnClick, Escape or close button), and it never pans the map after opening
+// (autoPan would pull the map back whenever it updates); opening brings the diamond far enough
+// into view once. Memoized, so the map's re-renders (a hovered link) don't make Leaflet lay it out again.
+const SiteOverlay: React.FC<{ id: string; instance: string; site: string; lat: number; lng: number; onToggle: (site: string) => void }> = React.memo(({ id, instance, site, lat, lng, onToggle }) => {
+  const map = useMap();
+  const popup = useRef<L.Popup>(null);
+  const box = useMemo(() => {
+    const size = map.getSize();
+    return siteOverlayBox(size.x, size.y);
+  }, [map]);
+  // On the world copy of the diamond that is in view, also after the map jumps to another copy
+  const [copy, setCopy] = useState(() => nearestCopy(lng, map.getCenter().lng));
+  useMapEvents({ moveend: () => setCopy(nearestCopy(lng, map.getCenter().lng)) });
+  const position = useMemo<LatLng>(() => [lat, copy], [lat, copy]);
+  useEffect(() => {
+    map.panInside([lat, nearestCopy(lng, map.getCenter().lng)], { paddingTopLeft: [box.padSide, box.padTop], paddingBottomRight: [box.padSide, 30] });
+  }, [map, lat, lng, box]);
+  return (
+    <Popup ref={popup} position={position} className="gs-site-popup" offset={[0, -4]} minWidth={box.width} maxWidth={box.width}
+      autoClose={false} closeOnClick={false} closeOnEscapeKey={false} closeButton={false} autoPan={false}>
+      {/* The one last touched is on top of the others. A click ends here: Leaflet keeps a popup's clicks from the
+          map by looking up from what was clicked, and the collapse control is gone from the popup by then */}
+      <div onMouseDown={() => popup.current?.bringToFront()} onClick={(e) => e.nativeEvent.stopPropagation()}>
+        <SiteNetwork instanceId={instance} site={site} maxHeight={box.height} onCollapse={() => onToggle(id)} />
+      </div>
+    </Popup>
+  );
+});
+
+// A double click on a site's diamond opens its network, or closes it. Its second click is taken
+// here, before anything else sees it, wherever it lands: the first one's selection opens the pane,
+// which moves the map under the pointer or covers the diamond. So is the browser's dblclick after
+// it, which would zoom the map, and its mousedown is kept from selecting the text it lands on.
+const SiteDoubleClick: React.FC<{ first: React.MutableRefObject<MarkerClick | null>; onToggle: (site: string) => void }> = ({ first, onToggle }) => {
+  useEffect(() => {
+    let taken = 0;
+    const mousedown = (e: MouseEvent) => {
+      if (isDoubleClick(first.current, Date.now(), e.clientX, e.clientY)) e.preventDefault();
+    };
+    const click = (e: MouseEvent) => {
+      const began = first.current;
+      if (!began || !isDoubleClick(began, Date.now(), e.clientX, e.clientY)) return;
+      first.current = null;
+      taken = Date.now();
+      e.stopPropagation();
+      onToggle(began.id);
+    };
+    const dblclick = (e: MouseEvent) => {
+      if (Date.now() - taken < 500) e.stopPropagation();
+    };
+    document.addEventListener('mousedown', mousedown, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('dblclick', dblclick, true);
+    return () => {
+      document.removeEventListener('mousedown', mousedown, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('dblclick', dblclick, true);
+    };
+  }, [first, onToggle]);
   return null;
 };
 
@@ -163,7 +235,7 @@ const MapClickHandler: React.FC<{
   return null;
 };
 
-export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, fitTo, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, visible = true, layer }) => {
+export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, fitTo, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, expandedSites, onToggleSite, visible = true, layer }) => {
   const store = useTopologyStore();
   const mapLayer = layer ?? store.mapLayer;
   const linkStates = layer ? NO_STATES : store.linkStates;
@@ -175,6 +247,7 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
   const selectedMarkerRef = useRef<L.Marker | null>(null);
   const selectedMarkerHostnameRef = useRef<string | null>(null);
   const clickedFeatureRef = useRef(false);
+  const lastSiteClick = useRef<MarkerClick | null>(null);
 
   const routerFeatures = featuresOfKind(mapLayer, 'router');
   const linkFeatures = featuresOfKind(mapLayer, 'link');
@@ -350,11 +423,13 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
             icon={icon}
             zIndexOffset={selected ? 1000 : 0}
             eventHandlers={{
-              // Selects its instance (the enclave pane has the rest); the map's own click would clear the selection
-              click: () => {
+              // Selects its instance (the enclave pane has the rest); the map's own click would clear the selection.
+              // A site's click may be the first of a double click (SiteDoubleClick)
+              click: (e) => {
                 if (!p.instance || !onEnclaveSelect) return;
                 clickedFeatureRef.current = true;
                 onEnclaveSelect(p.instance);
+                lastSiteClick.current = isSite ? { id: feature.id, at: Date.now(), x: e.originalEvent.clientX, y: e.originalEvent.clientY } : null;
               },
             }}
           >
@@ -365,6 +440,13 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
             </Tooltip>
           </Marker>
         ));
+      })}
+
+      {/* The networks of the expanded sites still on the map */}
+      {onToggleSite && <SiteDoubleClick first={lastSiteClick} onToggle={onToggleSite} />}
+      {onToggleSite && featuresOfKind(mapLayer, 'site').filter((f) => expandedSites?.includes(f.id) && f.properties.instance && f.properties.name && enclaveVisible(f)).map((f) => {
+        const [lat, lng] = pointLatLng(f);
+        return <SiteOverlay key={f.id} id={f.id} instance={f.properties.instance as string} site={f.properties.name as string} lat={lat} lng={lng} onToggle={onToggleSite} />;
       })}
 
       {/* Draw router markers on all world copies */}

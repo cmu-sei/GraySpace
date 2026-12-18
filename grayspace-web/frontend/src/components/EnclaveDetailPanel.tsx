@@ -1,7 +1,8 @@
 /**
  * The map's pane for an enclave instance (a site's or an internet host's marker selects it): the
  * enclave and its version, state, each site's edge router and hosts, DNS names and certificates,
- * from the manifest (GET /instances/{id}). Manage opens the instance's page on its Manage panel.
+ * from the manifest (GET /instances/{id}). Manage opens the instance's page on its Manage panel,
+ * and a site's Show network opens its network at its diamond on the map.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,9 +22,13 @@ interface EnclaveDetailPanelProps {
   onClose: () => void;
   onOpenConsole: (hostname: string) => void;
   onOpenDesktop: (hostname: string) => void;
+  /** The sites (instance/site, as the map's features) whose network is open on the map */
+  expandedSites?: string[];
+  /** Opens or closes a site's network on the map; without it the pane doesn't offer to */
+  onToggleSite?: (site: string) => void;
 }
 
-export const EnclaveDetailPanel: React.FC<EnclaveDetailPanelProps> = ({ instanceId, deploymentId, canOperate = false, onClose, onOpenConsole, onOpenDesktop }) => {
+export const EnclaveDetailPanel: React.FC<EnclaveDetailPanelProps> = ({ instanceId, deploymentId, canOperate = false, onClose, onOpenConsole, onOpenDesktop, expandedSites = [], onToggleSite }) => {
   const [view, setView] = useState<InstanceView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,7 +110,13 @@ export const EnclaveDetailPanel: React.FC<EnclaveDetailPanelProps> = ({ instance
 
             {hostGroups(view.sites, view.hosts).map(({ site, hosts }) => (
               <div className="info-section" key={site?.name ?? '(internet)'}>
-                <h3>{site ? `Site ${site.name}` : 'Internet hosts'}</h3>
+                <h3 className="gs-site-heading">
+                  {site ? `Site ${site.name}` : 'Internet hosts'}
+                  {site && onToggleSite && (
+                    <button className="gs-btn ghost sm" aria-pressed={expandedSites.includes(`${instanceId}/${site.name}`)} title="Its edge router, segments and hosts as a diagram, at the site on the map"
+                      onClick={() => onToggleSite(`${instanceId}/${site.name}`)}>{expandedSites.includes(`${instanceId}/${site.name}`) ? 'Hide network' : 'Show network'}</button>
+                  )}
+                </h3>
                 {site && <EdgeRow site={site} onConsole={canOperate ? onOpenConsole : undefined} />}
                 <div className="gs-panel-hosts">
                   {hosts.map((h) => (

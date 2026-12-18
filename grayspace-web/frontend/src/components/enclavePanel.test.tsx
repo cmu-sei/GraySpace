@@ -103,6 +103,35 @@ describe("the map's enclave pane", () => {
     await waitFor(() => expect(fetched()).toBe(3));
   });
 
+  it("opens a site's network on the map, and closes the one that is open", async () => {
+    const onToggleSite = jest.fn();
+    fakeServer((url) => (url.endsWith('/api/v1/instances/mb') ? { body: VIEW } : url.endsWith('/api/v1/images') ? { body: [] } : undefined));
+    const pane = (expandedSites: string[]) => (
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <EnclaveDetailPanel instanceId="mb" deploymentId="ex1" onClose={() => undefined} onOpenConsole={() => undefined} onOpenDesktop={() => undefined}
+          expandedSites={expandedSites} onToggleSite={onToggleSite} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(pane([]));
+    const show = await screen.findByRole('button', { name: 'Show network' });
+    expect(show).toHaveAttribute('aria-pressed', 'false');
+    expect(show.closest('h3')).toHaveTextContent(/^Site hq/);
+    expect(screen.getAllByRole('button', { name: /network$/ })).toHaveLength(1);  // not for the internet hosts
+    fireEvent.click(show);
+    expect(onToggleSite).toHaveBeenLastCalledWith('mb/hq');
+    rerender(pane(['other/hq', 'mb/hq']));
+    const hide = screen.getByRole('button', { name: 'Hide network' });
+    expect(hide).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(hide);
+    expect(onToggleSite).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no network where there is no map to open it on", async () => {
+    open();
+    await screen.findByText('mb-hq-edge');
+    expect(screen.queryByRole('button', { name: 'Show network' })).toBeNull();
+  });
+
   it("says so when the instance isn't there", async () => {
     open('gone');
     expect(await screen.findByText('No enclave gone.')).toBeInTheDocument();

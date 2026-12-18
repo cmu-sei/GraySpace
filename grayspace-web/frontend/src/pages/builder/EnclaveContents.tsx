@@ -2,11 +2,14 @@
  * What an enclave's instance is made of, under its row in Review: each site's edge router, the
  * hosts with their roles and addresses, DNS domains and records, certificates. The sites, hosts
  * and addresses are the validation's preview (planned: the create job allocates again); DNS and
- * certificates are the spec's. Long lists show their first rows, with a toggle to the rest.
+ * certificates are the spec's. Long lists show their first rows, with a toggle to the rest, and
+ * the network's diagram is drawn only once it is asked for (Review lists every enclave).
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { EdgeRow } from '../../components/EdgeRow';
 import { Tip } from '../../components/Tip';
+import { EnclaveTopology } from '../../components/topology/EnclaveTopology';
+import { fromPreview } from '../../components/topology/graph';
 import { EnclaveSpec } from '../../types/build';
 import { AllocationPreview } from '../../types/slices';
 
@@ -22,7 +25,14 @@ const useFirst = <T,>(items: T[], what: string): [T[], React.ReactNode] => {
   ];
 };
 
+/** The planned network as a diagram: nothing to select, the guests don't exist yet */
+const PlannedNetwork: React.FC<{ preview: AllocationPreview; label: string }> = ({ preview, label }) => {
+  const graph = useMemo(() => fromPreview(preview), [preview]);
+  return <EnclaveTopology graph={graph} label={label} />;
+};
+
 export const EnclaveContents: React.FC<{ spec: EnclaveSpec; preview: AllocationPreview }> = ({ spec, preview }) => {
+  const [network, setNetwork] = useState(false);
   const [hosts, moreHosts] = useFirst(preview.hosts, 'hosts');
   const [records, moreRecords] = useFirst(spec.dns?.records ?? [], 'records');
   const [certificates, moreCertificates] = useFirst(spec.tls ?? [], 'certificates');
@@ -35,6 +45,10 @@ export const EnclaveContents: React.FC<{ spec: EnclaveSpec; preview: AllocationP
   };
   return (
     <div className="gs-contents">
+      {preview.sites.length > 0 && (
+        <button className="gs-plain gs-more gs-contents-network" aria-expanded={network} onClick={() => setNetwork(!network)}>{network ? 'Hide the network' : 'Show the network'}</button>
+      )}
+      {network && <PlannedNetwork preview={preview} label={`Planned network of ${spec.slug}`} />}
       {preview.sites.map((site) => (
         <div key={site.name}>
           <h4>Site {site.name}</h4>
