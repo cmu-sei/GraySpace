@@ -500,6 +500,13 @@ Core, Enclaves (each spec in a form or as YAML; the form asks for the `role_vars
 hosts use, once per role, since every host with a role reads the same values), DNS (the enclaves' `dns`), Certificates (their
 `tls`) and Review & deploy. Before the core is deployed, it checks enclaves against the draft's
 core version with `POST /api/v1/enclaves/{slug}/validate?core=<version>&scope=<scope>`.
+Review lists, under each enclave the plan creates or replaces, what its instance is made of: each
+site's edge router (uplink addresses and the core routers they attach to, its address on each
+segment, NAT or routed), the hosts with their roles and planned addresses, the DNS domains and
+records, and the certificates; a long list shows its first rows and a **Show all** toggle. The
+sites, hosts and addresses are the validation's `preview`, the allocation as planned now: the
+create job allocates again, and gets other addresses only if something took these in between. An
+instance the plan keeps has the same list folded, with a link to its page for what it has.
 
 A rollout's stages are `destroy:<id>` for the instances the draft no longer has (or has at
 another version, or that failed), then `base` when the draft's core differs from the deployed one,

@@ -30,7 +30,7 @@ The map draws the **map layer** (`GET /api/v1/map`): the server computes router 
 great-circle links (split at the 180° meridian), ISP colors in the core's ISP order, and link
 colors by state and type, so this map and the GHOSTS map always agree. Slice sites appear as
 diamonds and internet hosts as squares near the routers they attach to, joined by dashed lines;
-click one for its instance, addresses and DNS names.
+hovering one names its instance and state, and clicking it opens the [enclave pane](#enclave-pane).
 
 ### Router markers
 
@@ -45,6 +45,22 @@ Links between routers are drawn as lines on the map, color-coded by relationship
 - **Transit** — Paid transit where one ISP provides route access to another
 
 Click a link line to open the [link traffic panel](#link-traffic-panel).
+
+### Enclave pane
+
+Clicking a site's diamond or an internet host's square selects its enclave instance: all of the
+instance's markers and attachment lines are highlighted, and a pane opens beside the map, in place
+of the router or link panel (one selection at a time; a click on the empty map clears it). The pane
+shows the enclave and its version, the instance's state, each site with its edge router (uplinks
+and the core routers they attach to, its address on each segment, NAT or routed, status and
+**Console**) and its hosts as on the Enclaves page (with **Desktop**, **Console**, **Stop** and
+**Start**), the internet hosts, and the instance's DNS names and certificates. **⚙ Manage** opens
+the instance's Manage panel on the Enclaves page. The pane follows the instance's events.
+
+The **enclave search dropdown** in the sub-bar, beside the routers', lists the instances on the
+map and finds one by its ID, its enclave's slug or the name of a site or internet host. Choosing
+one fits the map to its markers (centers on a single one) and opens its pane. Like the router
+search, it leaves out what the ISP filter hides.
 
 ### ISP filtering
 
@@ -63,11 +79,20 @@ stored through the API or `task slice:up`; the UI doesn't edit them, and slices 
 are shown read-only.
 
 The **Enclaves** page lists instances with their state. A selected instance opens on its sites,
-each with its hosts as cards (address, image, management address, DNS names and roles) and their
-**Desktop**, **Console**, **Stop** and **Start**; internet hosts come last. **Map** jumps to a site.
+each with its edge router first (hostname, status, NAT or routed with the public prefix, each
+uplink's address and the core router it attaches to, its address on each segment, its management
+address and a **Console**), then its hosts as cards (address, image, management address, DNS names
+and roles) and their **Desktop**, **Console**, **Stop** and **Start**; internet hosts come last.
+**Map** jumps to a site.
 **⚙ Manage** has the rest: **Reset actions**, DNS records, certificates, the jobs (stage
 and attempt, the streamed log, **Cancel** and **Retry**) and **Destroy**. An instance with no hosts
 yet (being built, or failed) opens on Manage.
+An instance has its own address, `/d/<deployment>/enclaves/<instance>`, and `?view=manage` opens
+its Manage panel; an address that names no instance says so beside the list.
+Before an enclave is built, the builder's **Review** step lists what its instance will be made of
+(each site's edge router, the hosts with their roles and planned addresses, DNS domains and
+records, certificates), under its row in the plan; see
+[Building a deployment](deployments.md#building-a-deployment-the-draft-and-the-rollout).
 Creating and destroying instances runs jobs where the API runs (the GraySpace container); see
 [Slices](slices.md#jobs).
 
@@ -98,10 +123,13 @@ With operate access, the port button next to the state shuts a backbone interfac
 - **Shutdown** — The same port button as on backbone interfaces (operate access). The customer network goes offline: BGP withdraws it, and the enclaves attached to the router (listed on the card as **Enclaves**) lose the simulated internet, with routed sites' BGP sessions dropping. With enclaves attached, a confirmation names those that will lose connectivity; with none, the interface goes down without asking.
 - **Traffic stats** — View live RX/TX byte counts and rates.
 
-### Attached tab
+### Enclaves tab
 
-Shows the DNS servers and CAs on this router (hostname, type, IP, subnet, and a DNS server's zones),
-each with a console button.
+Lists the enclave instances attached at this router, with how many in the tab's name: each
+instance's ID and state, and what it has here (a NAT or routed site with its uplink address, an
+internet host with its address). The ID opens the instance on the Enclaves page. The core's DNS
+servers and CAs on the router aren't listed here: they are in the marker's badge and summary on
+the map, and on their own pages under **Core Services**.
 
 ## Link Traffic Panel
 

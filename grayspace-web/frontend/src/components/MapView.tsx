@@ -13,7 +13,7 @@ import { LatLngBounds } from 'leaflet';
 import { useTopologyStore } from '../stores/topologyStore';
 import { getLinkColor } from '../utils/colors';
 import { formatBGPType } from '../utils/formatters';
-import { featuresOfKind, pointLatLng, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
+import { featuresOfKind, LatLng, pointLatLng, routersOf, toLatLngs, unwrapLine, WORLD_OFFSETS, readyToFit } from '../utils/mapLayer';
 import { Link } from '../types';
 import { Feature, FeatureCollection } from '../types/slices';
 
@@ -22,7 +22,13 @@ interface MapViewProps {
   onLinkSelect?: (link: Link) => void;
   onMapClick?: () => void;
   centerOn?: { lat: number; lng: number } | null;
+  /** Several places to show at once (an enclave's markers): the map fits to them */
+  fitTo?: LatLng[] | null;
   selectedRouterHostname?: string | null;
+  /** A site's or an internet host's marker was clicked: its instance */
+  onEnclaveSelect?: (instance: string) => void;
+  /** The selected instance: all its markers and attachment lines are highlighted */
+  selectedEnclave?: string | null;
   onOpenConsole?: (hostname: string) => void;
   /** Whether the map is on screen. The workspace keeps it mounted but hidden on other tabs. */
   visible?: boolean;
@@ -36,8 +42,8 @@ const NO_STATES = new Map();
 // Fit the map to the routers once they are known and the map is on screen. A map that starts
 // hidden (display: none) has no size, so Leaflet is told its size when it shows, and the first
 // fit waits for it: fitting a 0x0 map zooms to the street and centers off the routers.
-// centering: the map opened to show one place (a site from Enclaves, a router from the dropdown),
-// which the fit would undo.
+// centering: the map opened to show one place (a site from Enclaves, a router or an enclave from
+// its dropdown), which the fit would undo.
 const MapBoundsSetter: React.FC<{ routers: Feature[]; visible: boolean; centering: boolean }> = ({ routers, visible, centering }) => {
   const map = useMap();
   const fitted = useRef(false);
@@ -58,8 +64,8 @@ const MapBoundsSetter: React.FC<{ routers: Feature[]; visible: boolean; centerin
   return null;
 };
 
-// Component to center map on a specific location
-const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null }> = ({ centerOn }) => {
+// Component to center map on a specific location, or fit it to several
+const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null; fitTo: LatLng[] | null }> = ({ centerOn, fitTo }) => {
   const map = useMap();
 
   useEffect(() => {
@@ -70,21 +76,37 @@ const MapCenterer: React.FC<{ centerOn: { lat: number; lng: number } | null }> =
     }
   }, [centerOn, map]);
 
+  useEffect(() => {
+    if (fitTo?.length) {
+      map.invalidateSize();
+      // No closer than one place is shown at
+      map.fitBounds(new LatLngBounds(fitTo), { padding: [80, 80], maxZoom: 8, animate: true });
+    }
+  }, [fitTo, map]);
+
   return null;
 };
 
-const enclaveIcon = (shape: 'site' | 'internet-host', color: string, routed: boolean) =>
-  L.divIcon({
-    className: `enclave-div-icon enclave-${shape}`,
-    html: `<div class="enclave-icon-${shape}${routed ? ' routed' : ''}" style="background-color: ${color};"></div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
-    popupAnchor: [0, -10],
-  });
-
 // One icon per look, so a marker keeps its element while nothing about it changes: a new icon
 // makes Leaflet replace the element, and one replaced under the pointer never gets its mouseout.
-// Hover is CSS (.router-div-icon:hover) for the same reason.
+// Hover is CSS (.router-div-icon:hover, .enclave-div-icon:hover) for the same reason.
+const enclaveIcons = new Map<string, L.DivIcon>();
+const enclaveIcon = (shape: 'site' | 'internet-host', color: string, routed: boolean, selected: boolean): L.DivIcon => {
+  const key = `${shape}|${color}|${routed}|${selected}`;
+  let icon = enclaveIcons.get(key);
+  if (!icon) {
+    icon = L.divIcon({
+      className: `enclave-div-icon enclave-${shape}${selected ? ' selected' : ''}`,
+      html: `<div class="enclave-icon-${shape}${routed ? ' routed' : ''}" style="background-color: ${color};"></div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+      tooltipAnchor: [0, -10],
+    });
+    enclaveIcons.set(key, icon);
+  }
+  return icon;
+};
+
 const routerIcons = new Map<string, L.DivIcon>();
 const routerIcon = (color: string, selected: boolean, notRunning: boolean, attached: number): L.DivIcon => {
   const key = `${color}|${selected}|${notRunning}|${attached}`;
@@ -141,7 +163,7 @@ const MapClickHandler: React.FC<{
   return null;
 };
 
-export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, selectedRouterHostname, onOpenConsole, visible = true, layer }) => {
+export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, onMapClick, centerOn, fitTo, selectedRouterHostname, onEnclaveSelect, selectedEnclave, onOpenConsole, visible = true, layer }) => {
   const store = useTopologyStore();
   const mapLayer = layer ?? store.mapLayer;
   const linkStates = layer ? NO_STATES : store.linkStates;
@@ -193,10 +215,7 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       target_ip: '',
     };
 
-  const enclaveVisible = (feature: Feature) => {
-    const routers = feature.properties.routers ?? (feature.properties.router ? [feature.properties.router] : []);
-    return !routers.every((r) => hiddenISPs.has(ispOf.get(r) ?? ''));
-  };
+  const enclaveVisible = (feature: Feature) => !routersOf(feature).every((r) => hiddenISPs.has(ispOf.get(r) ?? ''));
 
   return (
     <MapContainer
@@ -212,8 +231,8 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       />
 
-      <MapBoundsSetter routers={routerFeatures} visible={visible} centering={Boolean(centerOn)} />
-      <MapCenterer centerOn={centerOn || null} />
+      <MapBoundsSetter routers={routerFeatures} visible={visible} centering={Boolean(centerOn || fitTo)} />
+      <MapCenterer centerOn={centerOn || null} fitTo={fitTo || null} />
       <MapClickHandler
         onMapClick={onMapClick}
         clickedFeatureRef={clickedFeatureRef}
@@ -304,13 +323,14 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       {/* Enclave attachments: dashed lines from sites and internet hosts to their routers */}
       {featuresOfKind(mapLayer, 'attachment').filter(enclaveVisible).flatMap((feature) => {
         const line = unwrapLine(feature.geometry);
+        const selected = Boolean(selectedEnclave) && feature.properties.instance === selectedEnclave;
         return WORLD_OFFSETS.map((offset) => (
           <Polyline
             key={`${feature.id}-${offset}`}
             positions={toLatLngs(line, offset)}
             color="#ff00aa"
-            weight={2}
-            opacity={0.8}
+            weight={selected ? 4 : 2}
+            opacity={selected ? 1 : 0.8}
             dashArray="4 4"
             interactive={false}
           />
@@ -321,29 +341,28 @@ export const MapView: React.FC<MapViewProps> = ({ onRouterSelect, onLinkSelect, 
       {[...featuresOfKind(mapLayer, 'site'), ...featuresOfKind(mapLayer, 'internet-host')].filter(enclaveVisible).flatMap((feature) => {
         const p = feature.properties;
         const isSite = p.kind === 'site';
-        const icon = enclaveIcon(isSite ? 'site' : 'internet-host', p.color || '#ff00aa', Boolean(p.routed));
+        const selected = Boolean(selectedEnclave) && p.instance === selectedEnclave;
+        const icon = enclaveIcon(isSite ? 'site' : 'internet-host', p.color || '#ff00aa', Boolean(p.routed), selected);
         return WORLD_OFFSETS.map((offset) => (
-          <Marker key={`${feature.id}-${offset}`} position={pointLatLng(feature, offset)} icon={icon}>
-            <Popup>
-              <div style={{ minWidth: '200px' }}>
-                <strong style={{ fontSize: '1.05em' }}>{p.instance}/{p.name}</strong>
-                <br />
-                {isSite ? (p.routed ? 'Routed site' : 'NAT site') : 'Internet host'} — instance {p.instance} ({String(p.state ?? '')})
-                <br />
-                {isSite ? (
-                  <>
-                    Edge: {p.edge}
-                    <br />
-                    Attached to: {(p.routers ?? [p.router]).join(', ')} (WAN {p.wan_ip})
-                  </>
-                ) : (
-                  <>
-                    {p.hostname} {p.ip} on {p.router}
-                    {(p.fqdns ?? []).map((name) => (<div key={name} style={{ fontSize: '0.85em', color: 'var(--gs-muted)' }}>{name}</div>))}
-                  </>
-                )}
-              </div>
-            </Popup>
+          <Marker
+            key={`${feature.id}-${offset}`}
+            position={pointLatLng(feature, offset)}
+            icon={icon}
+            zIndexOffset={selected ? 1000 : 0}
+            eventHandlers={{
+              // Selects its instance (the enclave pane has the rest); the map's own click would clear the selection
+              click: () => {
+                if (!p.instance || !onEnclaveSelect) return;
+                clickedFeatureRef.current = true;
+                onEnclaveSelect(p.instance);
+              },
+            }}
+          >
+            <Tooltip direction="top" opacity={1}>
+              <strong>{p.instance}/{p.name}</strong>
+              <br />
+              {isSite ? (p.routed ? 'Routed site' : 'NAT site') : 'Internet host'} · {String(p.state ?? '')}
+            </Tooltip>
           </Marker>
         ));
       })}

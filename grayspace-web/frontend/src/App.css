@@ -792,6 +792,13 @@
   flex-shrink: 0;
 }
 
+/* An enclave in the map's search: the markers' color and shape */
+.isp-color-indicator.enclave-indicator {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.8);
+  background-color: #ff00aa;
+}
+
 .dropdown-item-label {
   flex: 1;
   color: var(--gs-text);
@@ -1527,7 +1534,7 @@
   font-style: italic;
 }
 
-/* Attached tab (in the router panel): DNS servers and CAs */
+/* The router panel's Enclaves tab: one card per attached instance */
 .attached-tab {
   padding: 1rem;
 }
@@ -1541,16 +1548,9 @@
 .attached-tab-card {
   background-color: var(--gs-panel);
   border: 1px solid var(--gs-line);
+  border-left: 3px solid #ff00aa;
   border-radius: 6px;
   overflow: hidden;
-}
-
-.attached-tab-card.category-dns {
-  border-left: 3px solid #f39c12;
-}
-
-.attached-tab-card.category-ca {
-  border-left: 3px solid #9b59b6;
 }
 
 .attached-tab-card-header {
@@ -1562,6 +1562,15 @@
   border-bottom: 1px solid var(--gs-line);
 }
 
+.attached-tab-card-header a {
+  color: var(--gs-accent);
+  text-decoration: none;
+}
+
+.attached-tab-card-header a:hover {
+  text-decoration: underline;
+}
+
 .attached-tab-card-body {
   padding: 0.6rem 0.75rem;
   font-size: 0.85rem;
@@ -1570,24 +1579,6 @@
 
 .attached-tab-card-body p {
   margin: 0.2rem 0;
-}
-
-.category-badge {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 10px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: white;
-}
-
-.category-badge.dns {
-  background-color: var(--gs-warn);
-}
-
-.category-badge.ca {
-  background-color: var(--gs-purple);
 }
 
 /* Loading spinner for views */
@@ -1934,6 +1925,23 @@
   border: 2px solid white;
   box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
   margin: 1px;
+}
+
+/* The selected instance's markers (MapView.tsx enclaveIcon) */
+.enclave-div-icon.selected {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.9));
+}
+
+.enclave-div-icon.selected .enclave-icon-site,
+.enclave-div-icon.selected .enclave-icon-internet-host {
+  border: 3px solid #000000;
+  transform-origin: center;
+  scale: 1.25;
+}
+
+.enclave-div-icon:hover {
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.8));
+  cursor: pointer;
 }
 
 .enclave-icon-site.routed {

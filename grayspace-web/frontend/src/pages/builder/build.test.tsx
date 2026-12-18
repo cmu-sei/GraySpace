@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { ROUTER_FUTURE } from '../../shell/router';
@@ -390,6 +390,66 @@ describe('the builder', () => {
     await act(async () => { fireEvent.click(button); });
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/v1/deploy') && c.init?.method === 'POST')).toBe(true));
     expect(await screen.findByText('Create instance mb')).toBeInTheDocument();
+  });
+
+  describe('Review, under each enclave', () => {
+    const wan = { router: 'lum-chi', isp: 'Lumen', asn: 3356, location: 'Chicago', customer_net: '209.151.130.0/24', bridge: 'v332', ip: '209.151.130.2', gateway: '209.151.130.1' };
+    const planned = (name: string, extra: object = {}) => ({ name, hostname: `mb-${name}`, site: 'hq', segment: 'hq-lan', ip: `192.168.0.${10 + Number(name.slice(-2))}`, public_ip: null, image: 'grayspace-ubuntu-lxc', roles: [], fqdns: [], ...extra });
+    const PREVIEW = {
+      sites: [{ name: 'hq', edge: 'mb-hq-edge', routed: false, public_prefix: null, wans: [wan], segments: [{ name: 'hq-lan', cidr: '192.168.0.0/24', gateway: '192.168.0.1' }] }],
+      hosts: [planned('web01', { roles: ['web'], public_ip: '209.151.130.3', fqdns: ['www.bank.com'] }), ...[2, 3, 4, 5, 6, 7].map((n) => planned(`ws-0${n}`))],
+    };
+    const SPEC = { ...BANK, dns: { domains: [{ domain: 'bank.com', hosting_server: 'dns-cloudflare' }], records: [{ name: 'www.bank.com', host: 'web01' }, { name: 'bank.com', type: 'TXT', data: 'v=spf1 -all' }] },
+      tls: [{ host: 'web01', names: ['www.bank.com'], ca: 'ca-graytrust' }] };
+    const review = (action: string, checked = 'sha256:1') => {
+      const calls = serve((url, init) => (url.endsWith('/api/v1/draft') && !init?.method
+        ? { body: { core: { version: 'grayspace/2026.11', scope: 'full', configure: true }, enclaves: [{ slug: 'meridian-bank', prefix: 'mb', version: 'sha256:1' }] } }
+        : url.endsWith('/api/v1/enclaves/meridian-bank') ? { body: { slug: 'meridian-bank', kind: 'slice', description: '', versions: [], instances: [], spec: SPEC } }
+          : url.includes('/validate') ? { body: { valid: true, version: checked, findings: [], preview: PREVIEW } }
+            : url.endsWith('/api/v1/deploy/plan') ? { body: { core: { action: 'none', deployed: { name: 'grayspace/2026.11', scope: 'full' }, version: 'grayspace/2026.11', scope: 'full', configure: true },
+              instances: [{ id: 'mb', slug: 'meridian-bank', version: 'sha256:1', action, state: action === 'keep' ? 'ready' : null }], unmanaged: [], problems: [], stages: [], changes: action !== 'keep', capacity: CAPS.capacity } }
+              : undefined));
+      wizard('review');
+      return calls;
+    };
+
+    it('lists what it creates: each edge router, the hosts with planned addresses and roles, DNS and certificates', async () => {
+      const calls = review('create');
+      const edge = (await screen.findByText('mb-hq-edge', undefined, { timeout: 3000 })).closest('.gs-edge') as HTMLElement;
+      expect(within(edge).getByText('Uplink').nextElementSibling).toHaveTextContent('209.151.130.2 → lum-chi (Lumen, Chicago)');
+      expect(within(edge).getByText('NAT')).toBeInTheDocument();
+      expect(within(edge).queryByRole('button', { name: 'Console' })).toBeNull();
+      const web = screen.getAllByRole('cell', { name: 'mb-web01' })[0].closest('tr') as HTMLElement;
+      expect(web).toHaveTextContent('mb-web01hq · hq-lan192.168.0.11 · 209.151.130.3 publicgrayspace-ubuntu-lxcweb');
+      // Long lists start with their first rows
+      expect(screen.getByRole('cell', { name: 'mb-ws-05' })).toBeInTheDocument();
+      expect(screen.queryByRole('cell', { name: 'mb-ws-06' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show all 7 hosts' }));
+      expect(screen.getByRole('cell', { name: 'mb-ws-07' })).toBeInTheDocument();
+      // DNS and certificates are the spec's; a record that names a host gets its reachable address
+      expect(screen.getByText('bank.com', { selector: 'span' }).parentElement).toHaveTextContent('bank.com on dns-cloudflare');
+      expect(screen.getAllByRole('cell', { name: 'www.bank.com' })[0].closest('tr')).toHaveTextContent('www.bank.comA209.151.130.3 (mb-web01)');
+      expect(screen.getByRole('cell', { name: 'v=spf1 -all' })).toBeInTheDocument();
+      expect(screen.getByRole('cell', { name: 'ca-graytrust' }).closest('tr')).toHaveTextContent('mb-web01www.bank.comca-graytrust');
+      // From the validation the builder already runs: once for the enclave
+      expect(calls.filter((c) => c.url.includes('/validate') && c.url.includes('instance=mb'))).toHaveLength(1);
+      expect(calls.some((c) => c.url.includes('/api/v1/instances'))).toBe(false);
+    });
+
+    it('keeps it folded for an instance the plan keeps, with a link to its page', async () => {
+      review('keep');
+      const summary = await screen.findByText('What it is made of', undefined, { timeout: 3000 });
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      expect(screen.getByRole('link', { name: 'its page' })).toHaveAttribute('href', '/d/ex1/enclaves/mb');
+    });
+
+    it("shows nothing when the plan builds another version than the one checked", async () => {
+      const calls = review('create', 'sha256:2');
+      await waitFor(() => expect(calls.some((c) => c.url.includes('/validate'))).toBe(true), { timeout: 3000 });
+      await screen.findByText('+ create');
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(screen.queryByText('mb-hq-edge')).toBeNull();
+    });
   });
 
   it("shows a failed rollout only while retrying it would deploy the draft", async () => {

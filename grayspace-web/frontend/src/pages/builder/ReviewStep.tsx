@@ -1,16 +1,18 @@
 /**
- * Step 5: what deploying would change (GET /deploy/plan), the node's headroom, and Deploy (or Apply
- * changes): one rollout job, shown as it runs, step by step.
+ * Step 5: what deploying would change (GET /deploy/plan), with what each enclave is made of (the
+ * builder's validation previews: no request of its own), the node's headroom, and Deploy (or
+ * Apply changes): one rollout job, shown as it runs, step by step.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { useDeployments } from '../../shell/DeploymentsProvider';
-import { DeployPlan } from '../../types/build';
+import { DeployPlan, PlannedInstance } from '../../types/build';
 import { Tip } from '../../components/Tip';
 import { JobRecord } from '../../types/slices';
 import { ago, isFinished } from '../jobs/format';
 import { JobDetail } from '../jobs/JobDetail';
+import { EnclaveContents } from './EnclaveContents';
 import { Bar } from './parts';
 import { Builder } from './useBuilder';
 
@@ -82,6 +84,15 @@ export const ReviewStep: React.FC<{ b: Builder; deploymentId: string; canBuild: 
   const cap = plan?.capacity;
   // A failed rollout carries out the plan of the draft it deployed: once the draft has changed, retrying it
   // can't help, so it isn't shown (it stays in Jobs). Only failures someone can act on are.
+  // What an instance the plan creates, replaces or keeps is made of: the preview of the draft's enclave
+  // with its prefix, when it is of the version the plan builds
+  const contents = (i: PlannedInstance) => {
+    const entry = i.action !== 'destroy' && b.enclaves.find((e) => e.prefix === i.id && e.slug === i.slug);
+    const checked = entry ? b.validations[i.slug] : undefined;
+    const spec = b.specs[i.slug];
+    if (!checked?.preview || !spec || (i.version && checked.version !== i.version)) return null;
+    return <EnclaveContents spec={spec} preview={checked.preview} />;
+  };
   const stale = Boolean(rollout && (rollout.state === 'failed' || rollout.state === 'cancelled') && plan && plan.resumable_rollout !== rollout.id);
 
   // What is deployed is behind the draft: say so, and don't leave the last deploy's "succeeded" as the status
@@ -120,13 +131,33 @@ export const ReviewStep: React.FC<{ b: Builder; deploymentId: string; canBuild: 
                     </td>
                   </tr>
                 )}
-                {plan.instances.map((i) => (
-                  <tr key={i.id}>
-                    <td><span className={`gs-pill ${ACTION[i.action][0]}`}>{ACTION[i.action][1]}</span></td>
-                    <td><span className="gs-mono">{i.id}</span> · {i.slug}</td>
-                    <td className="gs-muted gs-mono" style={{ fontSize: 10.5 }}>{i.version?.slice(0, 19)}{i.state ? ` · ${i.state}` : ''}</td>
-                  </tr>
-                ))}
+                {plan.instances.map((i) => {
+                  const made = !b.dirty && contents(i);
+                  return (
+                    <React.Fragment key={i.id}>
+                      <tr className={made ? 'gs-with-contents' : undefined}>
+                        <td><span className={`gs-pill ${ACTION[i.action][0]}`}>{ACTION[i.action][1]}</span></td>
+                        <td><span className="gs-mono">{i.id}</span> · {i.slug}</td>
+                        <td className="gs-muted gs-mono" style={{ fontSize: 10.5 }}>{i.version?.slice(0, 19)}{i.state ? ` · ${i.state}` : ''}</td>
+                      </tr>
+                      {made && (
+                        <tr>
+                          <td />
+                          <td colSpan={2}>
+                            {i.action === 'keep' ? (
+                              // Built already: what it has is on its page; this is its spec planned again
+                              <details>
+                                <summary>What it is made of</summary>
+                                <div className="gs-muted">As its enclave plans it. What it has now is on <Link to={`/d/${deploymentId}/enclaves/${i.id}`}>its page</Link>.</div>
+                                {made}
+                              </details>
+                            ) : made}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           )}

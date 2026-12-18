@@ -129,6 +129,13 @@ class ManifestSegment(BaseModel):
     gateway: str
 
 
+class ManifestEdge(BaseModel):
+    hostname: str
+    status: str = Field(..., description="Proxmox status: running, stopped or unknown")
+    mgmt_ip: Optional[str]
+    image: str
+
+
 class ManifestSite(BaseModel):
     name: str
     router: str = Field(..., description="The core router of the (first) WAN")
@@ -139,6 +146,8 @@ class ManifestSite(BaseModel):
     public_prefix: Optional[str] = None
     wans: List[Wan] = Field(default_factory=list, description="Every WAN; more than one when dual-homed")
     edge: str
+    edge_host: Optional[ManifestEdge] = Field(None, description="The site's edge router as a guest (1.43): its status, "
+                                              "management address and image. Its addresses are the WANs' `ip` and the segments' `gateway`")
     segments: List[ManifestSegment]
 
 
@@ -191,6 +200,38 @@ class Manifest(BaseModel):
     hosts: List[ManifestHost]
     dns: List[ManifestRecord]
     certificates: List[ManifestCertificate]
+
+
+# --- The preview of a validated spec: the manifest's shape, before anything exists ---
+
+
+class PlannedSite(BaseModel):
+    name: str
+    edge: str = Field(..., description="The edge router's hostname")
+    routed: bool = False
+    public_prefix: Optional[str] = None
+    wans: List[Wan] = Field(..., description="Each uplink: the core router (with its ISP and location) and the edge's address on its customer network")
+    segments: List[ManifestSegment]
+
+
+class PlannedHost(BaseModel):
+    name: str = Field(..., description="The spec name, expanded for counted hosts (ws-01)")
+    hostname: str
+    site: Optional[str]
+    segment: Optional[str]
+    ip: str
+    public_ip: Optional[str]
+    image: str
+    roles: List[str]
+    fqdns: List[str] = Field(..., description="The spec's DNS records that name the host")
+
+
+class AllocationPreview(BaseModel):
+    """What an instance of a spec would get, as planned now. Not a reservation: creating the
+    instance allocates again, and gets other addresses if something took these in between."""
+
+    sites: List[PlannedSite]
+    hosts: List[PlannedHost]
 
 
 # --- What an instance created outside Terraform, so destroy can undo it ---

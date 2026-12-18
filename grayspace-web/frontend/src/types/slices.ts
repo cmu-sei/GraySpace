@@ -29,6 +29,8 @@ export interface FeatureProperties {
   target?: string;
   // site, internet-host, attachment
   instance?: string;
+  /** site, internet-host: the enclave the instance was built from (contract 1.43) */
+  slug?: string;
   name?: string;
   router?: string;
   routers?: string[];
@@ -112,6 +114,8 @@ export interface ValidateResult {
   valid: boolean;
   version: string;
   findings: Finding[];
+  /** When the spec resolves (contract 1.43) */
+  preview?: AllocationPreview | null;
 }
 
 // --- Instances and their manifests ---
@@ -148,6 +152,14 @@ export interface Wan {
   gateway: string;
 }
 
+/** A site's edge router as a guest (contract 1.43) */
+export interface ManifestEdge {
+  hostname: string;
+  status: string;
+  mgmt_ip: string | null;
+  image: string;
+}
+
 export interface ManifestSite {
   name: string;
   router: string;
@@ -158,6 +170,7 @@ export interface ManifestSite {
   public_prefix: string | null;
   wans: Wan[];
   edge: string;
+  edge_host?: ManifestEdge | null;
   segments: { name: string; cidr: string; gateway: string }[];
 }
 
@@ -192,6 +205,17 @@ export interface InstanceView {
   error: string | null;
   stages_done: string[];
   jobs: string[];
+}
+
+// --- What an instance of a validated spec would get (contract 1.43): planned, not reserved ---
+
+export type PlannedSite = Pick<ManifestSite, 'name' | 'edge' | 'routed' | 'public_prefix' | 'wans' | 'segments'>;
+
+export type PlannedHost = Pick<ManifestHost, 'name' | 'hostname' | 'site' | 'segment' | 'ip' | 'public_ip' | 'image' | 'roles' | 'fqdns'>;
+
+export interface AllocationPreview {
+  sites: PlannedSite[];
+  hosts: PlannedHost[];
 }
 
 // --- Jobs ---

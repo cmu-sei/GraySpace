@@ -1,51 +1,34 @@
 /**
- * Attached tab for the router detail panel: the core DNS servers and CAs on the router's customer
- * network
+ * The router panel's Enclaves tab: the enclave instances attached at the router, from the map layer
+ * (their sites with an uplink here and their internet hosts here), each a link to its page. The
+ * core's DNS servers and CAs here are on their own pages and in the map's badge.
  */
-import React, { useState, useEffect } from 'react';
-import { RouterAttached } from '../types';
-import { ConsoleButton } from './ConsoleButton';
-import { apiService } from '../services/api';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { useTopologyStore } from '../stores/topologyStore';
+import { Feature } from '../types/slices';
+import { enclavesAt } from '../utils/mapLayer';
+import { InstanceState } from './InstanceState';
 
 interface AttachedTabProps {
   hostname: string;
-  onOpenConsole: (hostname: string) => void;
+  deploymentId: string;
 }
 
-export const AttachedTab: React.FC<AttachedTabProps> = ({ hostname, onOpenConsole }) => {
-  const [items, setItems] = useState<RouterAttached[]>([]);
-  const [loading, setLoading] = useState(true);
+/** A site's address is its first uplink's: at another of its routers the layer has none to show */
+const address = (f: Feature, hostname: string): string | undefined =>
+  f.properties.kind === 'site' ? (f.properties.router === hostname ? f.properties.wan_ip : undefined) : f.properties.ip;
 
-  useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      try {
-        setItems(await apiService.getRouterAttached(hostname));
-      } catch (err) {
-        console.error('Error loading what is attached to the router:', err);
-        setItems([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, [hostname]);
+const what = (f: Feature): string =>
+  f.properties.kind === 'site' ? (f.properties.routed ? 'Routed site' : 'NAT site') : 'Internet host';
 
-  if (loading) {
+export const AttachedTab: React.FC<AttachedTabProps> = ({ hostname, deploymentId }) => {
+  const enclaves = enclavesAt(useTopologyStore((s) => s.mapLayer), hostname);
+
+  if (enclaves.length === 0) {
     return (
       <div className="attached-tab">
-        <div className="view-loading">
-          <div className="spinner"></div>
-          <span>Loading...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <div className="attached-tab">
-        <div className="view-empty">No DNS servers or CAs on this router.</div>
+        <div className="view-empty">No enclaves attached here.</div>
       </div>
     );
   }
@@ -53,23 +36,22 @@ export const AttachedTab: React.FC<AttachedTabProps> = ({ hostname, onOpenConsol
   return (
     <div className="attached-tab">
       <div className="attached-tab-list">
-        {items.map((item) => (
-          <div key={item.hostname} className={`attached-tab-card category-${item.category}`}>
+        {enclaves.map((e) => (
+          <div key={e.instance} className="attached-tab-card">
             <div className="attached-tab-card-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className="interface-name">{item.hostname}</span>
-                <span className={`category-badge ${item.category}`}>{item.category}</span>
-              </div>
-              <ConsoleButton hostname={item.hostname} onOpen={onOpenConsole} />
+              <Link className="interface-name" to={`/d/${deploymentId}/enclaves/${e.instance}`} title={`Open enclave ${e.instance}`}>{e.instance}</Link>
+              <InstanceState state={e.state} />
             </div>
             <div className="attached-tab-card-body">
-              <p><strong>Type:</strong> {item.type}</p>
-              <p><strong>IP:</strong> {item.ip_address}</p>
-              <p><strong>Subnet:</strong> {item.subnet}</p>
-              {item.role && <p><strong>Role:</strong> {item.role}</p>}
-              {item.zones && item.zones.length > 0 && (
-                <p><strong>Zones:</strong> {item.zones.join(', ')}</p>
-              )}
+              {e.items.map((f) => {
+                const ip = address(f, hostname);
+                return (
+                  <p key={f.id}>
+                    <strong>{what(f)}:</strong> {f.properties.kind === 'site' ? f.properties.name : f.properties.hostname ?? f.properties.name}
+                    {ip && <> · <span className="gs-mono">{ip}</span></>}
+                  </p>
+                );
+              })}
             </div>
           </div>
         ))}

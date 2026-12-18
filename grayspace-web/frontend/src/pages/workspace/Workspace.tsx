@@ -1,16 +1,19 @@
 /**
  * A deployment's views: the map, enclave instances, DNS, certificates, and the enclave
- * library under Build. The section comes from the route (/d/:dep/:section); the deployment shell
- * remounts this for each deployment, with the API pointed at it.
+ * library under Build. The section comes from the route (/d/:dep/:section[/:item], the item a job,
+ * a build step or an enclave instance); the deployment shell remounts this for each deployment,
+ * with the API pointed at it.
  */
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RouterDetailPanel } from '../../components/RouterDetailPanel';
+import { EnclaveDetailPanel } from '../../components/EnclaveDetailPanel';
 import { LinkTrafficPanel } from '../../components/LinkTrafficPanel';
 import { ResizablePanel } from '../../components/ResizablePanel';
 import { PresetModal } from '../../components/PresetModal';
 import { ISPDropdown } from '../../components/ISPDropdown';
 import { RouterDropdown } from '../../components/RouterDropdown';
+import { EnclaveDropdown } from '../../components/EnclaveDropdown';
 import { DNSView } from '../../components/DNSView';
 import { CAView } from '../../components/CAView';
 import { EnclavesPage } from '../enclaves/EnclavesPage';
@@ -19,9 +22,9 @@ import { useWebSocket } from '../../hooks/useWebSocket';
 import { useTerrainEvents } from '../../hooks/useTerrainEvents';
 import { APIError, apiService } from '../../services/api';
 import { getISPColor, getLinkColor } from '../../utils/colors';
-import { fallbackLayer } from '../../utils/mapLayer';
+import { fallbackLayer, LatLng, pointsToFit } from '../../utils/mapLayer';
 import { Link } from '../../types';
-import { FeatureCollection } from '../../types/slices';
+import { Feature, FeatureCollection } from '../../types/slices';
 import { Section } from '../../shell/sections';
 import { canIn } from '../../auth/AuthProvider';
 import { Deployment } from '../../types/control';
@@ -65,11 +68,16 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   // The map mounts the first time it is shown, then stays mounted (hidden) to keep Leaflet's state
   const [mapShown, setMapShown] = useState(false);
   const [selectedLink, setSelectedLink] = useState<Link | null>(null);
+  // The map's selection is one of a router, a link or an enclave instance
+  const [selectedEnclave, setSelectedEnclave] = useState<string | null>(null);
+  // The router whose detail is being fetched: one that arrives after another selection is dropped
+  const wantedRouter = useRef<string | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   // The active base preset (null: none) and how many changes were made since it
   const [presetName, setPresetName] = useState<string | null>(null);
   const [changesSince, setChangesSince] = useState(0);
   const [mapCenterOn, setMapCenterOn] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapFitTo, setMapFitTo] = useState<LatLng[] | null>(null);
   const navigate = useNavigate();
   const activeTab = SECTION_TAB[section] ?? null;
   if (activeTab === 'map' && !mapShown) setMapShown(true);
@@ -77,7 +85,12 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   const [consoleHostname, setConsoleHostname] = useState<string | null>(null);
   const [desktopHostname, setDesktopHostname] = useState<string | null>(null);
   const [mapBanner, setMapBanner] = useState<string | null>(null);
-  const [selectedInstance, setSelectedInstance] = useState<string | null>(null);
+  // The open enclave is the URL's (/d/:dep/enclaves/:id). Choosing one replaces the entry, so Back
+  // leaves the page; a bare /enclaves goes back to the last one opened.
+  const selectedInstance = section === 'enclaves' ? item ?? null : null;
+  const lastInstance = useRef<string | null>(null);
+  useEffect(() => { if (selectedInstance) lastInstance.current = selectedInstance; }, [selectedInstance]);
+  const selectInstance = useCallback((id: string | null) => navigate(`/d/${deploymentId}/enclaves${id ? `/${id}` : ''}`, { replace: true }), [navigate, deploymentId]);
 
   // The map layer (GET /api/v1/map), or the one already requested. Without it (no token yet, or
   // none configured) the map is built from the topology routes, with a banner saying why.
@@ -160,9 +173,11 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
   // Handle router selection
   const handleRouterSelect = async (hostname: string) => {
     setSelectedLink(null); // Close link panel when selecting router
+    setSelectedEnclave(null);
+    wantedRouter.current = hostname;
     try {
       const detail = await apiService.getRouterDetail(hostname);
-      setSelectedRouter(detail);
+      if (wantedRouter.current === hostname) setSelectedRouter(detail);
     } catch (err) {
       console.error('Error loading router detail:', err);
     }
@@ -170,8 +185,18 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
 
   // Handle link selection
   const handleLinkSelect = (link: Link) => {
+    wantedRouter.current = null;
     setSelectedRouter(null); // Close router panel when selecting link
+    setSelectedEnclave(null);
     setSelectedLink(link);
+  };
+
+  // An enclave's marker (a site or an internet host): its instance, in the enclave pane
+  const handleEnclaveSelect = (instance: string) => {
+    wantedRouter.current = null;
+    setSelectedRouter(null);
+    setSelectedLink(null);
+    setSelectedEnclave(instance);
   };
 
   // Close detail panel
@@ -186,8 +211,10 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
 
   // Clear all selections when clicking empty map space
   const handleMapClick = () => {
+    wantedRouter.current = null;
     setSelectedRouter(null);
     setSelectedLink(null);
+    setSelectedEnclave(null);
   };
 
   // Handle router selection from dropdown (centers map and opens panel)
@@ -197,6 +224,19 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
     // Clear center after animation starts to allow re-centering on same location
     setTimeout(() => setMapCenterOn(null), 100);
     await handleRouterSelect(hostname);
+  };
+
+  // An enclave from the dropdown: the map fits to its markers (centers on a single one, as for a router) and its pane opens
+  const handleEnclaveDropdownSelect = (instance: string, features: Feature[]) => {
+    const points = pointsToFit(features);
+    if (points.length === 1) {
+      setMapCenterOn({ lat: points[0][0], lng: points[0][1] });
+      setTimeout(() => setMapCenterOn(null), 100);
+    } else if (points.length) {
+      setMapFitTo(points);
+      setTimeout(() => setMapFitTo(null), 100);
+    }
+    handleEnclaveSelect(instance);
   };
 
   // Handle console open
@@ -233,6 +273,7 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             </span>
             <ISPDropdown />
             <RouterDropdown onRouterSelect={handleRouterDropdownSelect} />
+            <EnclaveDropdown onEnclaveSelect={handleEnclaveDropdownSelect} />
           </div>
           <div className="map-subbar-right">
           </div>
@@ -250,7 +291,10 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
             onLinkSelect={handleLinkSelect}
             onMapClick={handleMapClick}
             centerOn={mapCenterOn}
+            fitTo={mapFitTo}
             selectedRouterHostname={selectedRouter?.hostname ?? null}
+            onEnclaveSelect={handleEnclaveSelect}
+            selectedEnclave={selectedEnclave}
             onOpenConsole={handleOpenConsole}
           /></Suspense>}
         </div>
@@ -260,9 +304,24 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
           <ResizablePanel defaultWidth={400} minWidth={350} maxWidth={900}>
             <RouterDetailPanel
               router={selectedRouter}
+              deploymentId={deploymentId}
               onClose={handleClosePanel}
               onOpenConsole={handleOpenConsole}
               canOperate={canIn(deployment, 'operate')}
+            />
+          </ResizablePanel>
+        )}
+
+        {/* Enclave detail panel (map tab only) */}
+        {activeTab === 'map' && selectedEnclave && (
+          <ResizablePanel defaultWidth={420} minWidth={350} maxWidth={900}>
+            <EnclaveDetailPanel
+              instanceId={selectedEnclave}
+              deploymentId={deploymentId}
+              canOperate={canIn(deployment, 'operate')}
+              onClose={() => setSelectedEnclave(null)}
+              onOpenConsole={handleOpenConsole}
+              onOpenDesktop={handleOpenDesktop}
             />
           </ResizablePanel>
         )}
@@ -296,7 +355,8 @@ export const Workspace: React.FC<{ deployment: Deployment; section: Section; ite
           <EnclavesPage
             deployment={deployment}
             selectedId={selectedInstance}
-            onSelect={setSelectedInstance}
+            lastId={lastInstance.current}
+            onSelect={selectInstance}
             onOpenConsole={handleOpenConsole}
             onOpenDesktop={handleOpenDesktop}
             onShowOnMap={(lat, lng) => {

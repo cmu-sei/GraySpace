@@ -28,8 +28,8 @@ class Feature(BaseModel):
     properties: Dict[str, Any] = Field(
         ...,
         description="Always id and kind (router, link, site, internet-host, attachment). router: isp, asn, location, color, status. "
-        "link: type, state, color, source, target. site: instance, name, router, routers, wan_ip, routed, edge, color, state. "
-        "internet-host: instance, name, hostname, router, ip, fqdns, color, state. attachment: instance, router, from",
+        "link: type, state, color, source, target. site: instance, slug (its enclave, 1.43), name, router, routers, wan_ip, routed, edge, "
+        "color, state. internet-host: instance, slug, name, hostname, router, ip, fqdns, color, state. attachment: instance, router, from",
     )
 
 

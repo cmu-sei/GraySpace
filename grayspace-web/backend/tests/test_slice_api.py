@@ -110,6 +110,41 @@ class Slices(Api):
         self.assertTrue(body["version"].startswith("sha256:"))
         self.assertEqual(self.client.get("/api/v1/slices/meridian-bank").status_code, 404)
 
+    def test_validate_previews_what_an_instance_would_get(self):
+        """The allocation validation computes, as the manifest's sites and hosts: planned, nothing is held."""
+        body = self.client.post("/api/v1/enclaves/meridian-bank/validate", json=EXAMPLE).json()
+        preview = body["preview"]
+        hq, branch = preview["sites"]
+        self.assertEqual((hq["name"], hq["edge"], hq["routed"], hq["public_prefix"]), ("hq", "mb-hq-edge", False, None))
+        wan = hq["wans"][0]
+        self.assertEqual((wan["router"], wan["isp"], wan["location"], wan["ip"], wan["gateway"]),
+                         ("lum-chi", "Lumen", "Chicago", "209.151.130.2", "209.151.130.1"))
+        self.assertEqual(hq["segments"], [{"name": "hq-lan", "cidr": "192.168.0.0/24", "gateway": "192.168.0.1"},
+                                          {"name": "hq-dmz", "cidr": "192.168.20.0/24", "gateway": "192.168.20.1"}])
+        self.assertEqual((branch["edge"], branch["wans"][0]["isp"]), ("mb-branch-edge", "Comcast"))
+        self.assertEqual(len(preview["hosts"]), 46)
+        web = preview["hosts"][0]
+        self.assertEqual(web, {"name": "web01", "hostname": "mb-web01", "site": "hq", "segment": "hq-dmz", "ip": "192.168.20.10",
+                               "public_ip": web["public_ip"], "image": "grayspace-ubuntu-lxc", "roles": ["web"],
+                               "fqdns": ["www.meridian-bank.com"]})
+        self.assertTrue(web["public_ip"].startswith("209.151.130."))
+        ws = next(h for h in preview["hosts"] if h["name"] == "ws-01")
+        self.assertEqual((ws["hostname"], ws["ip"], ws["public_ip"], ws["fqdns"]), ("mb-ws-01", "192.168.0.10", None, []))
+        # As a draft's instance, it is planned with that prefix; on the deprecated route too
+        named = self.client.post("/api/v1/slices/meridian-bank/validate?instance=bank", json=EXAMPLE).json()["preview"]
+        self.assertEqual((named["sites"][0]["edge"], named["hosts"][0]["hostname"]), ("bank-hq-edge", "bank-web01"))
+        # Against a shipped version, before anything is deployed
+        with patch.object(service, "tfvars", return_value={}):
+            shipped = self.client.post("/api/v1/enclaves/meridian-bank/validate?core=grayspace/2026.11&scope=full", json=EXAMPLE).json()
+        self.assertEqual(shipped["preview"]["sites"][0]["wans"][0]["router"], "lum-chi")
+        # Nothing was allocated, and a spec that doesn't resolve has no preview
+        self.assertEqual(store.list_instances(), [])
+        broken = copy.deepcopy(EXAMPLE)
+        broken["hosts"][0]["image"] = "nope"
+        refused = self.client.post("/api/v1/enclaves/meridian-bank/validate", json=broken).json()
+        self.assertFalse(refused["valid"])
+        self.assertIsNone(refused["preview"])
+
     def test_an_enclave_without_a_site_is_stored_and_refused(self):
         # Specs saved before contract 1.37 may have no site: they still load, and validation refuses them
         siteless = {**MINIMAL, "sites": [], "hosts": [{"name": "news", "internet": {"router": "lum-ash"}, "image": "ghosts-pandora"}]}
@@ -223,6 +258,9 @@ class Instances(Api):
         ws = next(h for h in view["hosts"] if h["name"] == "ws-01")
         self.assertEqual((ws["hostname"], ws["ip"], ws["labels"]), ("mb-ws-01", "192.168.0.10", {"ghosts.pool": "tellers"}))
         self.assertEqual(view["jobs"], [created["job"]["id"]])
+        # The edge router as a guest: the status every instance guest is looked up for, its management address and image
+        self.assertEqual(view["sites"][0]["edge_host"],
+                         {"hostname": "mb-hq-edge", "status": "running", "mgmt_ip": "10.0.0.7", "image": "grayspace-alpine"})
         r = self.client.delete("/api/v1/instances/mb")
         self.assertEqual(r.status_code, 202)
         # The queued create is cancelled; a second destroy is refused

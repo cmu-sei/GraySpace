@@ -2,85 +2,38 @@
  * The deployment's enclave instances. An instance opens on its sites and their hosts (cards with
  * Desktop, Console, Stop); Manage has its reset, DNS records, certificates, jobs and
  * Destroy. Which enclaves are built is the builder's (Configuration); here they are used.
+ * The open instance is the URL's (/d/:dep/enclaves/:id), and ?view=manage its Manage panel.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { canIn } from '../../auth/AuthProvider';
+import { EdgeRow } from '../../components/EdgeRow';
+import { HostCard, hostGroups } from '../../components/HostCard';
+import { ACTIVE, InstanceState } from '../../components/InstanceState';
 import { Tip } from '../../components/Tip';
 import { TERRAIN_EVENT } from '../../hooks/useTerrainEvents';
-import { apiService } from '../../services/api';
+import { APIError, apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
-import { ActionRequest, InstanceSummary, InstanceView, JobRecord, ManifestHost, ManifestSite } from '../../types/slices';
+import { ActionRequest, InstanceSummary, InstanceView, JobRecord } from '../../types/slices';
 import { ago, kindLabel } from '../jobs/format';
 import { JobDetail, StatePill } from '../jobs/JobDetail';
 
-const ACTIVE = ['pending', 'provisioning', 'configuring', 'destroying'];
-const TONE: Record<string, string> = { ready: 'ok', failed: 'bad', destroying: 'warn', destroyed: '', pending: '', provisioning: 'info', configuring: 'info' };
-
 const enclaveOf = (i: { enclave?: { slug: string; version: string }; slice: { slug: string; version: string } }) => i.enclave ?? i.slice;
-
-export const InstanceState: React.FC<{ state: string }> = ({ state }) => (
-  <span className={`gs-pill ${TONE[state] ?? ''}`}>{ACTIVE.includes(state) ? '⟳ ' : ''}{state}</span>
-);
 
 type Panel = 'hosts' | 'manage';
 
-/** Hosts under their sites, in the spec's order; hosts on no site (internet hosts) last */
-const hostGroups = (sites: ManifestSite[], hosts: ManifestHost[]) => {
-  const groups: { site: ManifestSite | null; hosts: ManifestHost[] }[] = sites.map((site) => ({ site, hosts: hosts.filter((h) => h.site === site.name) }));
-  const elsewhere = hosts.filter((h) => !sites.some((s) => s.name === h.site));
-  if (elsewhere.length) groups.push({ site: null, hosts: elsewhere });
-  return groups;
-};
-
-const HOST_TONE: Record<string, string> = { running: 'ok', stopped: 'warn' };
-
-const HostCard: React.FC<{
-  host: ManifestHost; multiSegment: boolean; canOperate: boolean; ready: boolean; busy: boolean; desktop: boolean;
-  onDesktop: (hostname: string) => void; onConsole: (hostname: string) => void; onPower: (action: 'host.stop' | 'host.start') => void;
-}> = ({ host: h, multiSegment, canOperate, ready, busy, desktop, onDesktop, onConsole, onPower }) => {
-  const running = h.status === 'running';
-  return (
-    <div className={`dns-card gs-host-card ${HOST_TONE[h.status] ?? ''}`}>
-      <div className="dns-card-header">
-        <span className="dns-card-hostname">{h.hostname}</span>
-        <span className={`gs-pill ${HOST_TONE[h.status] ?? ''}`}>{h.status}</span>
-      </div>
-      <div className="dns-card-body">
-        <p><strong>IP:</strong> <span className="gs-mono">{h.ip}</span>{h.public_ip && <> · <span className="gs-mono">{h.public_ip}</span> public</>}</p>
-        {multiSegment && h.segment && <p><strong>Segment:</strong> {h.segment}</p>}
-        <p><strong>Image:</strong> {h.image}</p>
-        {h.mgmt_ip && <p><strong>Management:</strong> <span className="gs-mono">{h.mgmt_ip}</span></p>}
-        {(h.fqdns.length > 0 || h.roles.length > 0) && (
-          <div className="dns-card-zones">
-            {h.roles.map((r) => <span key={r} className="gs-tag">{r}</span>)}
-            {h.fqdns.map((f) => <span key={f} className="zone-tag">{f}</span>)}
-          </div>
-        )}
-      </div>
-      {canOperate && (
-        <div className="gs-host-card-actions">
-          {h.mgmt_ip && running && desktop && <button className="gs-btn sm" onClick={() => onDesktop(h.hostname)}>Desktop</button>}
-          {h.mgmt_ip && running && <button className="gs-btn ghost sm" onClick={() => onConsole(h.hostname)}>Console</button>}
-          <span className="gs-spacer" />
-          {ready && running && <button className="gs-btn ghost sm" disabled={busy} onClick={() => onPower('host.stop')}>Stop</button>}
-          {ready && h.status === 'stopped' && <button className="gs-btn ghost sm" disabled={busy} onClick={() => onPower('host.start')}>Start</button>}
-        </div>
-      )}
-    </div>
-  );
-};
-
 interface Props {
   deployment: Deployment;
+  /** The instance in the URL; none opens lastId when it is still listed, else the first */
   selectedId: string | null;
+  lastId?: string | null;
   onSelect: (id: string | null) => void;
   onShowOnMap: (lat: number, lng: number) => void;
   onOpenConsole: (hostname: string) => void;
   onOpenDesktop: (hostname: string) => void;
 }
 
-export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect, onShowOnMap, onOpenConsole, onOpenDesktop }) => {
+export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, lastId, onSelect, onShowOnMap, onOpenConsole, onOpenDesktop }) => {
   const [instances, setInstances] = useState<InstanceSummary[]>([]);
   const [showDestroyed, setShowDestroyed] = useState(false);
   const [view, setView] = useState<InstanceView | null>(null);
@@ -91,8 +44,13 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
   const [busy, setBusy] = useState<string | null>(null);
   // Images with a desktop in the browser (the `desktop` feature, e.g. grayspace-desktop)
   const [desktopImages, setDesktopImages] = useState<Set<string>>(new Set());
-  // Hosts (sites and their hosts) or Manage (actions, records, jobs, Destroy); null follows the state
-  const [panel, setPanel] = useState<Panel | null>(null);
+  // The URL names an instance there isn't
+  const [missing, setMissing] = useState(false);
+  // Hosts (sites and their hosts) or Manage (actions, records, jobs, Destroy), from ?view=; without it, it follows the state
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('view');
+  const panel: Panel | null = asked === 'manage' || asked === 'hosts' ? asked : null;
+  const setPanel = useCallback((view: Panel) => setParams({ view }, { replace: true }), [setParams]);
   const canBuild = canIn(deployment, 'build');
   const canOperate = canIn(deployment, 'operate');
 
@@ -112,7 +70,8 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
       setJobs(j);
       setJobId((current) => current ?? j[0]?.id ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof APIError && err.status === 404) setMissing(true);
+      else setError(err instanceof Error ? err.message : String(err));
     }
   }, [selectedId]);
 
@@ -126,10 +85,10 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
       .catch(() => undefined);
   }, []);
 
-  // Open the first instance when none is chosen
+  // Open the last instance, or the first, when the URL names none
   useEffect(() => {
-    if (!selectedId && instances.length) onSelect(instances[0].id);
-  }, [selectedId, instances, onSelect]);
+    if (!selectedId && instances.length) onSelect((instances.find((i) => i.id === lastId) ?? instances[0]).id);
+  }, [selectedId, lastId, instances, onSelect]);
 
   useEffect(() => {
     setView(null);
@@ -137,7 +96,7 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
     setJobId(null);
     setError(null);
     setMessage(null);
-    setPanel(null);
+    setMissing(false);
     loadSelected();
   }, [selectedId, loadSelected]);
 
@@ -227,6 +186,7 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
         </div>
 
         <div>
+          {missing && <div className="gs-box"><div className="gs-muted">No enclave <span className="gs-mono">{selectedId}</span>.</div></div>}
           {view && (
             <>
               <div className="gs-box">
@@ -253,12 +213,12 @@ export const EnclavesPage: React.FC<Props> = ({ deployment, selectedId, onSelect
                       <h3>
                         {site ? site.name : 'Internet'}
                         {site && <span className="gs-muted gs-mono" style={{ fontWeight: 400, fontSize: 11 }}>
-                          {site.wans.map((w) => w.ip).join(', ')} · {site.segments.map((g) => `${g.name} ${g.cidr}`).join(', ')}
+                          {site.segments.map((g) => `${g.name} ${g.cidr}`).join(', ')}
                         </span>}
-                        {site && <Tip text={`Edge ${site.edge}, attached to ${site.wans.map((w) => `${w.router} (${w.isp}${w.location ? `, ${w.location}` : ''})`).join(', ')}${site.routed ? `. Routed ${site.public_prefix}` : ''}`} />}
                         <span className="gs-spacer" />
                         {site && <button className="gs-btn ghost sm" onClick={() => showSite(site.name)}>Map</button>}
                       </h3>
+                      {site && <EdgeRow site={site} onConsole={canOperate ? onOpenConsole : undefined} />}
                       {hosts.length === 0 ? <div className="gs-muted">No hosts.</div> : (
                         <div className="dns-cards-grid">
                           {hosts.map((h) => <HostCard key={h.hostname} host={h} multiSegment={(site?.segments.length ?? 0) > 1}
