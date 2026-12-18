@@ -509,8 +509,15 @@ and `GET /api/v1/jobs?parent=<id>` returns them. It stops at the first child tha
 the rollout resumes there, the child at the stage it failed. Cancelling it cancels the running child.
 A rollout carries out the plan of the draft it deployed, so it resumes only while the draft is still
 that one (who saved it and when don't count): after the draft changes, a retry is refused and Deploy
-plans the draft as it is. The plan's `resumable_rollout` names the last rollout while it can be
-retried. Review shows a failed rollout only then: one Retry can't help is left to Jobs.
+plans the draft as it is. The same goes once the core or an instance has been destroyed since: the
+retry would resume at a stage whose work is gone. The plan's `resumable_rollout` names the last
+rollout while it can be retried. Review shows a failed rollout only then: one Retry can't help is
+left to Jobs.
+
+A core deploy that fails after it started making guests (at apply or configure) leaves a core that
+is deployed, if incomplete: the deployment opens on its overview, which says the last core job
+failed and leads to the rollout to retry, and Destroy removes what was made. A failure before that
+(preflight, the guard) deploys nothing.
 
 Only instances the draft **manages** are ever destroyed: those rollouts created, and the ones the
 first draft was made from. An instance stops being managed when it is destroyed, by a rollout or

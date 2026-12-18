@@ -11,7 +11,7 @@ import { apiService } from '../../services/api';
 import { Deployment } from '../../types/control';
 import { useTopologyStore } from '../../stores/topologyStore';
 import { DeployedBase, InstanceSummary, JobRecord } from '../../types/slices';
-import { ago, kindLabel } from '../jobs/format';
+import { ago, kindLabel, stageTitle } from '../jobs/format';
 import { StatePill } from '../jobs/JobDetail';
 
 const INSTANCE_TONE: Record<string, string> = { ready: 'ok', failed: 'bad', destroying: 'warn', pending: '', provisioning: 'info', configuring: 'info' };
@@ -139,6 +139,10 @@ export const OverviewPage: React.FC<{ deployment: Deployment }> = ({ deployment 
   };
 
   const failedInstances = instances.filter((i) => i.state === 'failed');
+  // The rollout it ran in, when it is among the recent jobs: that is the job a retry resumes
+  const lastCore = deployment.summary?.last_core_job;
+  const failedJob = lastCore?.state === 'failed' ? lastCore : null;
+  const failedIn = failedJob && jobs.find((j) => j.id === failedJob.id);
   const routers = base?.routers;
   const bgp = base?.bgp;
   const problems = Boolean(routers?.not_running.length || bgp?.not_established.length || failedInstances.length || base?.status === 'unknown');
@@ -165,6 +169,13 @@ export const OverviewPage: React.FC<{ deployment: Deployment }> = ({ deployment 
         )}
       </div>
       {error && <div className="gs-banner bad">{error}</div>}
+      {failedJob && (
+        <div className="gs-banner bad">
+          {kindLabel(failedJob.kind)} failed{failedIn?.stage ? ` at "${stageTitle(failedIn, failedIn.stage)}"` : ''}, so the core may be incomplete.{' '}
+          <Link to={`/d/${id}/jobs/${failedIn?.parent ?? failedJob.id}`}>See why and retry</Link>
+          {canIn(deployment, 'delete') && ', or destroy what is there (Lifecycle, below)'}.
+        </div>
+      )}
       <div className="gs-box">
         <h3>
           Core {base?.version?.name ? <span className="gs-mono">{base.version.name}</span> : null}

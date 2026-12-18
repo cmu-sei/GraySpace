@@ -192,6 +192,10 @@ Since 1.37 an enclave has at least one site: validating one without any is the e
 can't be created. A draft that would create or replace an instance with one has a problem in `GET /api/v1/deploy/plan`
 and can't be rolled out, so no destroy stage runs first. Internet hosts go beside a site, not instead of one. An
 enclave saved without a site is still stored, and gets the finding when it is validated.
+Since 1.38 a core deploy that fails once it has made guests leaves the core deployed (`core.status` is its health, not
+`not_deployed`, without waiting for the server to restart), so it can be retried or destroyed. A rollout no longer
+resumes after the core or an instance was destroyed: its retry is refused (409; deploy instead) and
+`resumable_rollout` is null, as after a change to the draft.
 
 Tear down in reverse: `DELETE /api/v1/instances/{id}`, then `DELETE /api/v1/core`. Long-running work is always a
 job: poll it, read its log, cancel it, or retry it from the stage that failed."""
@@ -224,7 +228,7 @@ def contract_app() -> FastAPI:
     app = FastAPI(
         title="GraySpace Terrain API",
         description=DESCRIPTION,
-        version="1.37.0",
+        version="1.38.0",
         openapi_tags=TAGS,
         servers=SERVERS,
     )

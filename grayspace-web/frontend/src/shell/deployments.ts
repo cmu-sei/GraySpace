@@ -8,19 +8,20 @@ export const isUnreachable = (d: Deployment | null | undefined): boolean => d?.c
 export const isLive = (d: Deployment | null | undefined): boolean =>
   Boolean(d?.core && d.core.status !== 'not_deployed' && d.core.status !== 'unreachable');
 
-/** Whether something may be deployed, so settings fixed at creation are locked: also while that can't be told. */
+/** Whether something may be deployed, so settings fixed at creation are locked: also while that can't be told,
+ * and after a failure, which may have left guests behind. */
 export const mayHaveDeployed = (d: Deployment): boolean =>
-  isLive(d) || isUnreachable(d) || deploymentState(d) === 'deploying' || Boolean(d.summary?.instances_live);
+  isLive(d) || isUnreachable(d) || ['deploying', 'failed'].includes(deploymentState(d))
+  || Boolean(d.summary?.instances_live || d.summary?.instances_failed);
 
 export const deploymentState = (d: Deployment): DeploymentState => {
   if (d.worker.state !== 'running') return 'down';
   if (isUnreachable(d)) return 'unreachable';
   const summary = d.summary;
   if (summary?.active_job && ['rollout', 'deploy_base', 'destroy_base'].includes(summary.active_job.kind)) return 'deploying';
-  if (!isLive(d)) {
-    if (summary?.last_core_job?.state === 'failed') return 'failed';
-    return summary?.draft?.saved ? 'draft' : 'none';
-  }
+  // Live or not: a deploy that failed partway leaves a core that is deployed, and still failed
+  if (summary?.last_core_job?.state === 'failed') return 'failed';
+  if (!isLive(d)) return summary?.draft?.saved ? 'draft' : 'none';
   return d.core?.status === 'degraded' ? 'degraded' : 'live';
 };
 

@@ -134,5 +134,6 @@ class DeployPlan(BaseModel):
     capacity: Optional[Capacity] = Field(None, description="The Proxmox node's headroom now; null when Proxmox is unavailable")
     player: Optional[PlannedPlayer] = Field(None, description="The Player view; null when the deployment has no Player option")
     resumable_rollout: Optional[str] = Field(
-        None, description="The last rollout, when it failed or was cancelled and the draft is still the one it deployed: retrying it "
-        "resumes where it stopped (since 1.22). Null otherwise; after the draft changes, deploy instead (a retry is refused)")
+        None, description="The last rollout, when it failed or was cancelled, the draft is still the one it deployed and nothing was "
+        "destroyed since: retrying it resumes where it stopped (since 1.22). Null otherwise; after the draft changes or a destroy "
+        "(1.38), deploy instead (a retry is refused)")
