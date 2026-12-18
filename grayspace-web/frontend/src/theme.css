@@ -205,6 +205,7 @@ body { background: var(--gs-bg); color: var(--gs-text); }
 .gs-child { border: 1px solid var(--gs-line); border-radius: 7px; padding: 7px 10px; margin: 6px 0; background: #121820; }
 .gs-child.running { border-color: #1f3a55; background: #0f1d2c; }
 .gs-child.failed { border-color: #5a2422; background: #1d1010; }
+.gs-child.shown { box-shadow: inset 3px 0 0 var(--gs-accent, #4c9be8); }
 .gs-chips { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 5px; }
 .gs-chips span { font-size: 10.5px; padding: 0 5px; border-radius: 3px; background: #1d2630; color: var(--gs-muted); font-family: var(--gs-mono); }
 .gs-chips span.done { background: #1d3b27; color: var(--gs-ok); }

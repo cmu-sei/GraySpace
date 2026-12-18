@@ -1,6 +1,7 @@
 /**
  * One job: what it does stage by stage (the stage titles from the API), a rollout's jobs, the log
- * as it streams, and Cancel and Retry for those who build here.
+ * as it streams, and Cancel and Retry for those who build here. A rollout shows the log of the step
+ * it is at, and of any step chosen, in place.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -30,8 +31,18 @@ export const StageList: React.FC<{ job: JobRecord }> = ({ job }) => {
   );
 };
 
-/** A rollout's jobs, each with where it is, linking to its detail. */
-const Children: React.FC<{ deploymentId: string; job: JobRecord }> = ({ deploymentId, job }) => {
+/** The jobs a rollout's stages ran, by stage. */
+const childIds = (job: JobRecord): Record<string, string> => ((job.result as { children?: Record<string, string> } | null)?.children) || {};
+
+/**
+ * The stage whose log a rollout shows unless one is chosen: the one it is at or stopped at, when a job runs
+ * it. Null is the rollout's own log: what it did step by step, and all there is of a preset or the Player view.
+ */
+export const logStage = (job: JobRecord): string | null =>
+  (job.kind === 'rollout' && job.state !== 'succeeded' && job.stage && childIds(job)[job.stage] ? job.stage : null);
+
+/** A rollout's jobs, each with where it is; Log shows a step's log below, Open its own page. */
+const Children: React.FC<{ deploymentId: string; job: JobRecord; shown: string | null; onShow: (stage: string) => void }> = ({ deploymentId, job, shown, onShow }) => {
   const [children, setChildren] = useState<JobRecord[]>([]);
   useEffect(() => {
     let stopped = false;
@@ -48,22 +59,22 @@ const Children: React.FC<{ deploymentId: string; job: JobRecord }> = ({ deployme
   const own = stageStatuses(job);
   const OWN: Record<string, string> = { done: 'succeeded', skipped: 'succeeded', current: 'running', failed: 'failed', pending: 'waiting' };
   const inline = (stage: string) => stage === 'player' || stage === 'preset' || stage.startsWith('preset:');
-  const byStage = (stage: string) => {
-    const ids = ((job.result as { children?: Record<string, string> } | null)?.children) || {};
-    return children.find((c) => c.id === ids[stage]);
-  };
+  const byStage = (stage: string) => children.find((c) => c.id === childIds(job)[stage]);
   return (
     <div className="gs-box">
       <h3>Steps</h3>
       {planned.map((stage, i) => {
         const child = byStage(stage);
         return (
-          <div key={stage} className={`gs-child ${child?.state ?? 'queued'}`}>
+          <div key={stage} className={`gs-child ${child?.state ?? 'queued'}${shown === stage ? ' shown' : ''}`}>
             <div className="gs-row">
               <span>{stageTitle(job, stage)}</span>
               <span className="gs-spacer" />
               {child ? <StatePill state={child.state} />
                 : inline(stage) && OWN[own[i]] !== 'waiting' ? <StatePill state={OWN[own[i]]} /> : <span className="gs-pill">waiting</span>}
+              {childIds(job)[stage] && (
+                <button className="gs-btn ghost sm" aria-pressed={shown === stage} aria-label={`Log of ${stageTitle(job, stage)}`} onClick={() => onShow(stage)}>Log</button>
+              )}
               {child && <Link className="gs-btn ghost sm" to={`/d/${deploymentId}/jobs/${child.id}`}>Open</Link>}
             </div>
             {child && child.state !== 'succeeded' && <div className="gs-muted" style={{ marginTop: 4, fontSize: 11 }}>{progressText(child)}</div>}
@@ -87,6 +98,34 @@ const failureReport = (deploymentId: string, job: JobRecord, log: string): strin
 ].join('\n');
 
 /**
+ * A job's log as it streams. It follows the log's end until the reader scrolls up, and again once they
+ * scroll back down: decided from their scrolling, not after a chunk lands, since a chunk of Terraform or
+ * Ansible output is often taller than any "near the end" margin.
+ */
+const useJobLog = (jobId: string | null) => {
+  const [log, setLog] = useState('');
+  const ref = useRef<HTMLPreElement>(null);
+  const following = useRef(true);
+  useEffect(() => {
+    setLog('');
+    following.current = true;
+    if (!jobId) return undefined;
+    const controller = new AbortController();
+    apiService.streamJobLog(jobId, (text) => setLog((prev) => prev + text), controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [jobId]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [log]);
+  const onScroll = () => {
+    const el = ref.current;
+    if (el) following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
+  return { log, ref, onScroll };
+};
+
+/**
  * summary: where the job is in one line with a progress bar, its error, and the steps and log behind
  * Details (Review's deploy); otherwise all of it.
  */
@@ -94,19 +133,19 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
   deploymentId, jobId, canBuild, onRetried, summary = false,
 }) => {
   const [job, setJob] = useState<JobRecord | null>(null);
-  const [log, setLog] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const logRef = useRef<HTMLPreElement>(null);
-  // Follow the log's end until the reader scrolls up, and again once they scroll back down. Decided
-  // from their scrolling, not after a chunk lands: a chunk of Terraform or Ansible output is often
-  // taller than any "near the end" margin.
-  const following = useRef(true);
+  // A rollout's step whose log was chosen ('' for the rollout's own); null follows the step it is at
+  const [picked, setPicked] = useState<string | null>(null);
+  const following = picked === null;
+  const stage = !job ? null : following ? logStage(job) : picked || null;
+  const { log, ref: logRef, onScroll: onLogScroll } = useJobLog(!job ? null : (stage && childIds(job)[stage]) || job.id);
 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setJob(null);
     setError(null);
+    setPicked(null);
     const poll = async () => {
       try {
         const current = await apiService.getJob(jobId);
@@ -125,23 +164,6 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
     };
   }, [jobId]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLog('');
-    following.current = true;
-    apiService.streamJobLog(jobId, (text) => setLog((prev) => prev + text), controller.signal).catch(() => undefined);
-    return () => controller.abort();
-  }, [jobId]);
-
-  useLayoutEffect(() => {
-    const el = logRef.current;
-    if (el && following.current) el.scrollTop = el.scrollHeight;
-  }, [log]);
-  const onLogScroll = () => {
-    const el = logRef.current;
-    if (el) following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-  };
-
   const act = async (fn: () => Promise<void>) => {
     setError(null);
     try {
@@ -154,6 +176,20 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
   if (!job) return <div className="gs-box">{error ? <div className="gs-banner bad">{error}</div> : <span className="gs-muted">Loading {jobId}…</span>}</div>;
   const finished = isFinished(job);
   const retryable = (job.state === 'failed' || job.state === 'cancelled') && !job.parent;
+  const rollout = job.kind === 'rollout';
+  const steps = rollout
+    ? <Children deploymentId={deploymentId} job={job} shown={stage} onShow={(chosen) => setPicked(chosen === picked ? null : chosen)} />
+    : null;
+  // Which log this is, for a rollout: its own, or a step's, and a way back to the one that is running
+  const logHead = rollout && (
+    <div className="gs-row" style={{ gap: 6, marginBottom: 6 }}>
+      <span className="gs-muted">{stage ? stageTitle(job, stage) : 'The deploy, step by step'}{following && stage && !finished ? ' (the running step)' : ''}</span>
+      <span className="gs-spacer" />
+      {stage !== null && <button className="gs-btn ghost sm" onClick={() => setPicked('')}>The deploy's own log</button>}
+      {!following && logStage(job) !== stage && <button className="gs-btn ghost sm" onClick={() => setPicked(null)}>{finished ? 'Back' : 'Follow the running step'}</button>}
+    </div>
+  );
+  const logText = <pre ref={logRef} className="gs-log" onScroll={onLogScroll}>{stripAnsi(log) || (finished ? 'No output.' : 'Waiting for output…')}</pre>;
 
   return (
     <div>
@@ -205,15 +241,17 @@ export const JobDetail: React.FC<{ deploymentId: string; jobId: string; canBuild
       {summary ? (
         <details className="gs-box">
           <summary style={{ cursor: 'pointer' }}>Details</summary>
-          {job.kind === 'rollout' ? <Children deploymentId={deploymentId} job={job} /> : <StageList job={job} />}
-          <pre ref={logRef} className="gs-log" onScroll={onLogScroll}>{stripAnsi(log) || (finished ? 'No output.' : 'Waiting for output…')}</pre>
+          {steps ?? <StageList job={job} />}
+          {logHead}
+          {logText}
         </details>
       ) : (
         <>
-          {job.kind === 'rollout' ? <Children deploymentId={deploymentId} job={job} /> : <div className="gs-box"><h3>Stages</h3><StageList job={job} /></div>}
+          {steps ?? <div className="gs-box"><h3>Stages</h3><StageList job={job} /></div>}
           <div className="gs-box">
             <h3>Log</h3>
-            <pre ref={logRef} className="gs-log" onScroll={onLogScroll}>{stripAnsi(log) || (finished ? 'No output.' : 'Waiting for output…')}</pre>
+            {logHead}
+            {logText}
           </div>
         </>
       )}

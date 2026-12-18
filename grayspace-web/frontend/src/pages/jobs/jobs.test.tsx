@@ -8,7 +8,7 @@ import { JobRecord } from '../../types/slices';
 import { OverviewPage } from '../overview/OverviewPage';
 import { useTopologyStore } from '../../stores/topologyStore';
 import { stageStatuses, stripAnsi } from './format';
-import { JobDetail } from './JobDetail';
+import { JobDetail, logStage } from './JobDetail';
 
 const job = (extra: Partial<JobRecord>): JobRecord => ({
   id: 'j1', kind: 'create_instance', target: 'mb', slice: null, state: 'running', stages: ['validate', 'allocate', 'apply', 'ready'],
@@ -171,6 +171,36 @@ describe('a job', () => {
     expect(await screen.findByText('Create instance mb')).toBeInTheDocument();
     expect(await screen.findByText('waiting')).toBeInTheDocument();
     expect(screen.getByText('succeeded')).toBeInTheDocument();
+  });
+
+  it("shows the log of the step a rollout is at, and of a step chosen, in place", async () => {
+    const stream = jest.spyOn(apiService, 'streamJobLog').mockImplementation(async (id, onText) => onText(`log of ${id}\n`));
+    const core = job({ id: 'c1', kind: 'deploy_base', target: 'base', state: 'succeeded', stages: ['parse'], stage: 'parse', parent: 'r1' });
+    const create = job({ id: 'c2', parent: 'r1' });
+    renderDetail(job({ id: 'r1', kind: 'rollout', target: 'deployment', stages: ['base', 'create:mb', 'player'], stage: 'create:mb', children: ['c1', 'c2'],
+      result: { children: { base: 'c1', 'create:mb': 'c2' } }, stage_titles: { base: 'Deploy or update the core', 'create:mb': 'Create instance mb', player: 'Apply the Player view' } }), true, [core, create]);
+    // The running step's log, without a click
+    expect(await screen.findByText('log of c2')).toBeInTheDocument();
+    expect(screen.getByText('Create instance mb (the running step)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Log of Create instance mb' })).toHaveAttribute('aria-pressed', 'true');
+    // A step the rollout runs itself has no job, so no log of its own
+    expect(screen.queryByRole('button', { name: 'Log of Apply the Player view' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Log of Deploy or update the core' }));
+    expect(await screen.findByText('log of c1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: "The deploy's own log" }));
+    expect(await screen.findByText('log of r1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Follow the running step' }));
+    expect(await screen.findByText('log of c2')).toBeInTheDocument();
+    stream.mockRestore();
+  });
+
+  it("shows a finished rollout's own log, and a failed one's failed step", () => {
+    const rollout = (extra: Partial<JobRecord>) => job({ kind: 'rollout', stages: ['base', 'create:mb'], stage: 'create:mb', result: { children: { base: 'c1', 'create:mb': 'c2' } }, ...extra });
+    expect(logStage(rollout({ state: 'succeeded' }))).toBeNull();
+    expect(logStage(rollout({ state: 'failed' }))).toBe('create:mb');
+    expect(logStage(rollout({ state: 'running', stage: 'player' }))).toBeNull();
+    expect(logStage(job({}))).toBeNull();
   });
 });
 
