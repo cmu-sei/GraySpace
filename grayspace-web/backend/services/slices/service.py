@@ -121,7 +121,23 @@ async def validate_on(spec: SliceSpec, version: str, scope: str, prefix: Optiona
     deployed = version_ref(tfvars())
     if deployed is not None and deployed.name == version and deployed.scope == scope:
         return await validate_as(spec, instance) if instance else await validate(spec, prefix)
-    target = await asyncio.to_thread(shipped_tfvars, version, scope)
+    return await validate_alone(spec, version, scope, prefix)
+
+
+async def validate_alone(spec: SliceSpec, version: Optional[str] = None, scope: str = "full",
+                         prefix: Optional[str] = None) -> Tuple[Optional[Allocation], List[Finding]]:
+    """Findings for a spec against a core alone, the deployed one unless a shipped version is named: no
+    instance or overlay holds anything and capacity isn't checked. Whether the spec fits the core, not
+    whether this deployment has room for it now, which is what publishing an enclave asks."""
+    from services.base_service import version_ref
+
+    deployed = version_ref(tfvars())
+    if version is None or (deployed is not None and deployed.name == version and deployed.scope == scope):
+        target = tfvars()
+        if not target.get("routers"):
+            return None, [Finding(code="INVALID_SPEC", severity="error", path="", message="No core is deployed: name a shipped core version")]
+    else:
+        target = await asyncio.to_thread(shipped_tfvars, version, scope)
     empty = plan.Taken.from_instances([], overlay_domains=[], overlay_links=[])
     return await asyncio.to_thread(plan.resolve, spec, base.from_tfvars(target), catalog.images(), catalog.roles(), empty, plan_settings(), prefix)
 

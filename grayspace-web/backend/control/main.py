@@ -3,6 +3,7 @@
     /api/v1/deployments[...]          the registry (control/api.py)
     /api/v1/auth, me, users, audit, nodes   sign-in, accounts and admin (control/accounts.py)
     /api/v1/platform[...]             the Proxmox and Crucible connections (control/platform_api.py)
+    /api/v1/library/enclaves[...]     the enclaves published for every deployment (control/library_api.py)
     /deployments/{id}/{path}          the deployment's worker: {path} unchanged (HTTP and websockets)
     /api/apps                         the apps in the header's app switcher (settings.apps)
     /api/docs, /api/openapi.json      the contract's Swagger page and spec, without a token
@@ -27,7 +28,7 @@ from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import api_docs_page
-from control import accounts, api, audit, auth, oidc, platform, platform_api, proxy, registry, users
+from control import accounts, api, audit, auth, library_api, oidc, platform, platform_api, proxy, registry, users
 from control.models import CreateDeployment
 from control.settings import SwitcherApp, settings
 from control.storage_health import storage_health
@@ -249,6 +250,7 @@ app.include_router(accounts.me_router)
 app.include_router(accounts.users_router)
 app.include_router(accounts.admin_router)
 app.include_router(platform_api.router)
+app.include_router(library_api.router)
 
 
 @app.get("/health", include_in_schema=False)

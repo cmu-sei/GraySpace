@@ -1,7 +1,7 @@
 """Who may do what: roles, deployment access, and the class of every worker route (docs/deployments.md, Access).
 
 Roles are the server's: admin (everything), builder (creates deployments, builds and deploys the
-ones they own or build), user (uses the deployments they are a member of). Access to a deployment
+ones they own or build, publishes enclaves to the library), user (uses the deployments they are a member of). Access to a deployment
 is its owner, or a member with build or use access. What that allows there:
 
     read      see it: every GET, the topology and events websockets
@@ -19,8 +19,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 ADMIN_PERMISSIONS = ["deployments:create", "deployments:all", "users:manage", "keys:manage", "catalog:write", "nodes:read", "audit:read",
-                     "platform:manage"]
-SERVER_PERMISSIONS = {"admin": ADMIN_PERMISSIONS, "builder": ["deployments:create"], "user": []}
+                     "platform:manage", "library:publish", "library:manage"]
+SERVER_PERMISSIONS = {"admin": ADMIN_PERMISSIONS, "builder": ["deployments:create", "library:publish"], "user": []}
 DEPLOYMENT_PERMISSIONS = ["read", "operate", "build", "members:manage", "delete"]
 ACCESS_PERMISSIONS = {
     "admin": DEPLOYMENT_PERMISSIONS,

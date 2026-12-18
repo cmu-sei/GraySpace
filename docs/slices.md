@@ -437,13 +437,37 @@ sessions; without a configured token they return 503. Browsers may call the API 
 | `GET /core/dns` | Every zone the simulated DNS serves with its records (all but the SOA), and the resolvers. Each zone and record has an `origin`: `base`, `overlay` (web UI or core preset) or `instance` |
 | `GET /capabilities`, `/attachment-points` | What a slice can use: images, roles, `slice_features`, `jobs` (slice jobs) and `core_jobs`, management subnet, slice pool, DNS, CAs, ISPs, capacity (CPU, memory, storage); routers with free static addresses |
 | `GET /enclaves`, `GET/PUT/DELETE /enclaves/{slug}` | Stored enclaves and versions. `PUT` returns the version and findings. Also at the deprecated `/slices` |
-| `POST /enclaves/{slug}/validate`, `/plan` | Findings, with a preview of the sites and hosts an instance would get (planned, nothing is held); a plan job |
+| `POST /enclaves/{slug}/validate`, `/plan` | Findings, with a preview of the sites and hosts an instance would get (planned, nothing is held); a plan job. `?core_only=true` checks against the core alone, without what live instances hold or capacity |
 | `POST /instances`, `GET /instances`, `GET/DELETE /instances/{id}` | Create (a job), list, manifest, destroy (a job) |
 | `POST /instances/{id}/actions` | Runtime actions |
 | `GET /jobs`, `/jobs/{id}`, `/jobs/{id}/log`; `POST /jobs/{id}/cancel`, `/retry` | Progress, streamed log, cancel, retry |
 | `GET/POST /images`, `DELETE /images/{name}`, `GET /roles` | The catalog and local images |
 | `GET /ca/bundle` | The core CAs' root certificates (PEM) |
 | `GET /map` | The map layer |
+
+### Published enclaves
+
+An enclave's spec lives in its deployment's store. The server also keeps a library of **published**
+enclaves that every deployment can add ([Deployments, The enclave library](deployments.md#the-enclave-library);
+`/api/v1/library/enclaves`, at the server's root, not under a deployment):
+
+- **Publish** one of a deployment's stored enclaves (the builder's Enclaves step, Publish…; builders
+  and admins). It must have no errors on that deployment's core, which is recorded with the
+  version: on another core the same spec may get `UNKNOWN_*` findings. Everyone who signs in can read
+  a published spec, so the form first lists the role variables and container environment variables
+  that look like secrets or addresses of the site.
+- **Add** a published version to a deployment (the Published list in the same step, which checks it
+  against this deployment's core first). The server copies the spec into the deployment's store and
+  the draft pins the copy's version, so nothing else changes: instances are built from the store
+  as before, and later versions or unpublishing never reach a deployment. The enclave's `library`
+  (`GET /enclaves`) says which published enclave and version it is a copy of; that is kept beside
+  the spec, whose hash it doesn't change.
+- A copy is read-only in the builder. **Customize** makes an enclave of the deployment's own from it
+  under a new slug; a newer published version is offered as it appears and goes on top of the copy.
+- When the deployment already has the slug for something else, the copy is stored under another.
+  The slug is part of the spec, so that copy's version (hash) differs from the published one.
+
+The examples in `examples/slices/` aren't published by default.
 
 ## Living alongside the core
 

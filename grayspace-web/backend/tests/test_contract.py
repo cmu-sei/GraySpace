@@ -92,6 +92,11 @@ PATHS = {
     "/api/v1/platform/crucible",
     "/api/v1/platform/crucible/{connection_id}",
     "/api/v1/platform/crucible/{connection_id}/test",
+    # Since 1.46 (control/library_api.py)
+    "/api/v1/library/enclaves",
+    "/api/v1/library/enclaves/{slug}",
+    "/api/v1/library/enclaves/{slug}/versions/{number}",
+    "/api/v1/library/enclaves/{slug}/versions/{number}/use",
 }
 
 

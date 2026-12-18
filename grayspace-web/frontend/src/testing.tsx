@@ -31,7 +31,7 @@ export class SilentWebSocket {
 
 export const me = (role: Me['role'], username: string = role, extra: Partial<Me> = {}): Me => ({
   user: { username, name: username, email: '', role, source: 'local', disabled: false, must_change_password: false },
-  kind: 'user', role, permissions: role === 'admin' ? ['deployments:create', 'deployments:all', 'users:manage', 'keys:manage', 'catalog:write', 'nodes:read', 'audit:read', 'platform:manage'] : role === 'builder' ? ['deployments:create'] : [],
+  kind: 'user', role, permissions: role === 'admin' ? ['deployments:create', 'deployments:all', 'users:manage', 'keys:manage', 'catalog:write', 'nodes:read', 'audit:read', 'platform:manage', 'library:publish', 'library:manage'] : role === 'builder' ? ['deployments:create', 'library:publish'] : [],
   must_change_password: false, providers: ['local'], ...extra,
 });
 

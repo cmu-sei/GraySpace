@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from models.instances import JobAccepted, SliceRef
-from models.slices import PREFIX, PutSliceResult, SliceSpec, SliceSummary, ValidateResult
+from models.slices import LIBRARY_REF, PREFIX, PutSliceResult, SliceSpec, SliceSummary, ValidateResult
 from services.auth import require_token
 from services.base_service import version_ref
 from services.jobs_api import require_jobs
@@ -38,6 +38,13 @@ def _base_slice() -> SliceDetail:
                        base=ref.model_dump() if ref else None)
 
 
+def _library_ref(library: Optional[str]) -> Optional[dict]:
+    if not library:
+        return None
+    slug, _, number = library.rpartition("@")
+    return {"slug": slug, "number": int(number)}
+
+
 def _check_slug(slug: str, spec: SliceSpec):
     if spec.slug != slug:
         raise HTTPException(status_code=422, detail=f"The spec's slug '{spec.slug}' doesn't match the path's '{slug}'")
@@ -60,15 +67,24 @@ async def get_slice(slug: str, version: Optional[str] = Query(None, description=
     return SliceDetail(**summary.model_dump(), version=stored[0], spec=stored[1])
 
 
-@routes.put("/{slug}", response_model=PutSliceResult)
-async def put_slice(slug: str, spec: SliceSpec = Body(...)):
+@routes.put("/{slug}", response_model=PutSliceResult,
+            responses={409: {"description": "With `library`: the slug holds a spec that isn't a copy of that published enclave"}})
+async def put_slice(slug: str, spec: SliceSpec = Body(...),
+                    library: Optional[str] = Query(None, pattern=LIBRARY_REF, description="Since 1.47: the published enclave "
+                                                   "and version this spec is a copy of, as `<slug>@<number>`. The server sends it when it copies one "
+                                                   "in from its library (POST /api/v1/library/enclaves/{slug}/versions/{number}/use). Kept beside "
+                                                   "the spec, not in it, and returned with the enclave (`library`)")):
     """
     Store a spec. A new version is stored whenever the content changes; storing the same content
     again returns the same version (content hash). Returns the findings against the deployed
     core: a spec with errors is stored, but can't be instantiated until they are resolved.
     """
     _check_slug(slug, spec)
-    version, created = store.put_slice(spec)
+    try:
+        version, created = store.put_slice(spec, _library_ref(library))
+    except store.SlugTaken:
+        raise HTTPException(status_code=409, detail=f"An enclave '{slug}' is here already, and isn't a copy of the published "
+                            f"'{library.rpartition('@')[0]}': add it under another name") from None
     _, findings = await service.validate(spec)
     return PutSliceResult(slug=slug, version=version, created=created, findings=findings)
 
@@ -94,15 +110,19 @@ async def validate_slice(slug: str, spec: SliceSpec = Body(...),
                          scope: Literal["full", "tier1"] = Query("full", description="With `core`: its scope"),
                          instance: Optional[str] = Query(None, pattern=PREFIX, description="Check it as this instance (a draft's prefix): "
                                                          "with that prefix, and when that instance is live and of this enclave, "
-                                                         "what it holds is its own")):
+                                                         "what it holds is its own"),
+                         core_only: bool = Query(False, description="Since 1.47: check it against the core alone, leaving out what live "
+                                                 "instances hold and the node's capacity: whether the spec fits the core, which is what "
+                                                 "publishing it asks")):
     """Findings for a spec against the deployed core, live instances and the node's capacity; or,
     with `core`, against that shipped version as it would deploy. Nothing is stored. A spec that
     resolves also gets a `preview`: the sites and hosts an instance would have, as planned now."""
     _check_slug(slug, spec)
     base = core or base
-    if base:
+    if base or core_only:
         try:
-            allocation, findings = await service.validate_on(spec, base, scope, prefix=instance, instance=instance)
+            allocation, findings = await (service.validate_alone(spec, base, scope, instance) if core_only
+                                          else service.validate_on(spec, base, scope, prefix=instance, instance=instance))
         except ValueError as e:
             raise HTTPException(status_code=404 if "No shipped" in str(e) else 422, detail=str(e)) from None
     else:

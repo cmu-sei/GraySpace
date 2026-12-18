@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from models.slices import SLUG, Finding, LibraryRef, SliceSpec
+
 ID_PATTERN = r"^[a-z][a-z0-9]{0,3}$"
 CONNECTION_ID = r"^[a-z][a-z0-9-]{0,31}$"
 
@@ -544,3 +546,83 @@ class Node(BaseModel):
     capacity: Optional[Capacity] = Field(None, description="From Proxmox, or a running deployment's capabilities; null when neither answers")
     locked: bool = Field(..., description="Whether a job holds the cluster's lock now (locks/<host>.lock)")
     lock_holder: Optional[str] = Field(None, description="The deployment whose job is running, when one is")
+
+
+# ----- The enclave library (control/library.py): enclaves published for every deployment -----
+
+VERSION_HASH = r"^sha256:[0-9a-f]{64}$"
+
+
+class PublishedVersion(BaseModel):
+    number: int = Field(..., description="1, 2, …: never used twice for a slug, also after unpublishing")
+    version: str = Field(..., description="sha256:<hex> of the spec: the version a deployment gets when it stores the copy under the same slug")
+    published_by: str
+    published: str
+    note: str = ""
+    core: str = Field(..., description="The core version it resolved on without errors when it was published, e.g. grayspace/2026.11. "
+                      "On another core, validate it there first")
+    scope: str = Field(..., description="That core's scope: full or tier1")
+    deployment: str = Field(..., description="The deployment it was published from")
+    description: str = ""
+    sites: int = 0
+    hosts: int = 0
+
+
+class PublishedEnclave(BaseModel):
+    slug: str
+    publisher: str = Field(..., description="Who published it first. Only they and admins publish new versions of it or unpublish it; "
+                           "`service` for the service token, whose enclaves are the admins' alone")
+    mine: bool = Field(..., description="Whether that is you (or you are an admin)")
+    latest: int = Field(..., description="The newest version's number")
+    versions: List[PublishedVersion] = Field(..., description="Newest first")
+
+
+class PublishedSpec(PublishedVersion):
+    slug: str
+    spec: SliceSpec
+
+
+class PublishRequest(BaseModel):
+    deployment: str = Field(..., pattern=ID_PATTERN, description="A deployment you can build")
+    slug: str = Field(..., pattern=SLUG, description="One of its stored enclaves")
+    version: Optional[str] = Field(None, pattern=VERSION_HASH, description="A stored version; the latest when unset")
+    publish_as: Optional[str] = Field(None, pattern=SLUG, description="The slug to publish it under, when not its own: a new version of "
+                                      "a published enclave from a copy that was renamed, or a name that is free")
+    note: str = Field("", max_length=500, description="What this version is, or what changed")
+
+
+class SensitiveValue(BaseModel):
+    path: str = Field(..., description="The variable, e.g. role_vars.ghosts-client.api_url, hosts[2].env.DB_PASSWORD, "
+                      "hosts[0].role_vars.mail.users or hosts[1].login.password")
+    kind: Literal["secret", "address"] = Field(..., description="secret: its name (or a key inside it) says password, secret, token, key "
+                                               "or credential. address: its value has a URL or an IP address")
+    value: Optional[str] = Field(None, description="The first address found; a secret's value is never returned")
+    count: int = Field(1, description="How many values inside the variable look so")
+
+
+class PublishResult(BaseModel):
+    slug: str = Field(..., description="The slug in the library")
+    number: int = Field(..., description="The version it became, or with dry_run would become")
+    version: str = Field(..., description="sha256:<hex> of the published spec")
+    core: str = Field(..., description="The deployment's core it was checked against (its draft's)")
+    scope: str
+    valid: bool = Field(..., description="No errors on that core. Publishing needs it")
+    findings: List[Finding]
+    sensitive: List[SensitiveValue] = Field(..., description="Variables that look like secrets or site addresses. Everyone who signs in "
+                                            "can read a published spec: a warning, nothing is refused for it")
+    published: Optional[PublishedVersion] = Field(None, description="Null for a dry run")
+
+
+class UseRequest(BaseModel):
+    deployment: str = Field(..., pattern=ID_PATTERN, description="A deployment you can build")
+    store_as: Optional[str] = Field(None, pattern=SLUG, description="The slug to store the copy under, when the deployment uses the "
+                                    "published one for something else. A renamed copy is another spec, so its version (hash) differs")
+
+
+class UseResult(BaseModel):
+    deployment: str
+    slug: str = Field(..., description="The slug the copy is stored under in the deployment")
+    version: str = Field(..., description="The stored version, for the draft to pin")
+    created: bool = Field(..., description="False when the deployment had this content under that slug already")
+    library: LibraryRef
+    findings: List[Finding] = Field(..., description="The copy's findings against the deployment's deployed core")

@@ -1,7 +1,7 @@
 /**
  * The admin area, from the user menu: it applies to the whole GraySpace server, every deployment
  * it runs. The platform's Proxmox and Crucible connections, users and roles, API keys, the image and
- * role catalog, the audit log. The Proxmox nodes are on Platform.
+ * role catalog, the library of published enclaves, the audit log. The Proxmox nodes are on Platform.
  */
 import React from 'react';
 import { Navigate, NavLink, useParams } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { ApiKeysPage } from './ApiKeysPage';
 import { AuditPage } from './AuditPage';
 import { CatalogPage } from './CatalogPage';
+import { LibraryPage } from './LibraryPage';
 import { PlatformPage } from './PlatformPage';
 import { ADMIN_TABS } from './tabs';
 import { UsersPage } from './UsersPage';
@@ -30,6 +31,7 @@ export const AdminPage: React.FC = () => {
       {current.key === 'users' && <UsersPage />}
       {current.key === 'keys' && <ApiKeysPage />}
       {current.key === 'catalog' && <CatalogPage />}
+      {current.key === 'library' && <LibraryPage />}
       {current.key === 'audit' && <AuditPage />}
     </div>
   );
